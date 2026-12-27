@@ -35,7 +35,7 @@ Index a new source folder or check for changes within the requested scope. Revie
 & $cut --json analyze --library --recap --project $projectId
 ```
 
-Both adaptive strategies measure motion, local contrast loss and audio levels at 5 Hz. General sampling adds detail around uncertain or important events and uses saved speech and sound cues. Legacy sampling uses blocks of up to 108 seconds. The native world-oriented overhead view is projected into four horizon views locally. Luna receives up to twelve reduced samples from one recording per request. Source paths, metadata and audio stay local. Repeating the adaptive command resumes missing work. The separate [dense library pass](LIBRARY.md) has its own cache and independent status. Check the `recap` field for adaptive progress.
+Both adaptive strategies measure motion, local contrast loss and audio levels at 5 Hz. General sampling adds detail around uncertain or important events and uses saved speech and sound cues. Legacy sampling uses blocks of up to 108 seconds. For spherical sources, the overhead view is projected into four horizon views locally. Check the [camera reference frame](GOPRO-MAX.md#camera-and-cache-boundaries) before planning a pan. Luna receives up to twelve reduced samples from one recording per request. Source paths, metadata and audio stay local. Repeating the adaptive command resumes missing work. The separate [dense library pass](LIBRARY.md) has its own cache and independent status. Check the `recap` field for adaptive progress.
 
 The local HTML and JSON reports are in the project directory under the configured data root. A missing event can fall between samples. A helmet can resemble a short selfie pole. Check the physical evidence and movement in the preview. High spray can indicate a fall, and depth ratings do not measure snow depth. Preserve the before and after frames of the strongest hits.
 
@@ -47,9 +47,11 @@ The JSON script binds a numbered source list to its manifest digest. Each cut gi
 |---|---|
 | `route` | Track the travel direction. The default snow POV starts at a horizontal field of view of 171° and pitch −34° in landscape, 98° and −31° in portrait. Check both the next turn and exposed ski tips. Adjust these values for other activities. |
 | `selfie` | Track the near skier against snow. Check full-body coverage and equipment. For other backgrounds, trailing poles or a different subject, inspect the evidence and use manual keys as needed. |
-| `keys` | Use 2–64 rows of `[shot-relative seconds, world yaw, pitch, horizontal FOV]`. Times increase from zero to the shot duration. Angles are in degrees. Use for deliberate holds, unusual rigs, people, details and corrections through occlusion. |
+| `keys` | Use 2–64 rows of `[shot-relative seconds, yaw, pitch, horizontal FOV]`. Times increase from zero to the shot duration. Angles are in degrees. Use for deliberate holds, unusual rigs, people, details and corrections through occlusion. |
 | `flat` | Use FFmpeg with upright fit and deliberate padding. |
-| `track` | Follow the focal subject on X4 or ordinary footage. Supply a [target or manual box](EDITING-TOOLS.md#following-a-subject). Inspect the preview for gaps, identity changes and clipping. |
+| `track` | Follow the focal subject on spherical or ordinary footage. Supply a [target or manual box](EDITING-TOOLS.md#following-a-subject). Inspect the preview for gaps, identity changes and clipping. |
+
+X4 yaw uses the world reference. A stitched MP4 uses the orientation of its exported panorama.
 
 For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]` with an optional fourth value for maximum yaw deviation from the guide. Tracking still needs usable measurements. Inspect each preview before accepting the camera path. Both formats can share physical measurements for the same source interval and tracking method.
 

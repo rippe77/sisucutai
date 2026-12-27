@@ -23,8 +23,9 @@ def cache(cfg):
 
 
 def path_for(a, shot):
-    return digest(a["sha256"], a.get("proxy", {}).get("sha256"), shot["source_in_ms"],
-                  shot["source_out_ms"], shot["mode"], tracking.FOV, tracking.SIDE, "path1")
+    key = digest(a["sha256"], a.get("proxy", {}).get("sha256"), shot["source_in_ms"],
+                 shot["source_out_ms"], shot["mode"], tracking.FOV, tracking.SIDE, "path1")
+    return camera.projection_key(a, key)
 
 
 def measure(cat, a, shot):
@@ -178,6 +179,7 @@ def clips(cat, data, original=False):
             key = digest(key,"tracked-flat-1",shot["framing"])
         if a["kind"] == "equirect":
             key = digest(key, "equirect-projection-3")
+        key = camera.projection_key(a, key)
         if cfg.nvidia:
             key = digest(key, engines[a["kind"]])
         path = cache(cfg)/(key+".mp4")
@@ -199,7 +201,7 @@ def clips(cat, data, original=False):
             stream = next(s for s in cfg.probe(tmp)["streams"] if s["codec_type"] == "video")
             require(abs(float(stream["duration"])-length) < .09, "Wrong native duration.")
             require(not original or (stream["width"],stream["height"]) == size, "Original dimensions mismatch.")
-            if cfg.nvidia:
+            if cfg.nvidia or a["kind"] == "gopro_max":
                 cat.put("clip_verification", key, facts)
             tmp.replace(path)
         result.append(path)

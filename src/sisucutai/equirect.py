@@ -169,7 +169,8 @@ def clip(cfg, asset, path, keys, size):
                         pose = aim(keys, start + i / float(fps))
                         if previous is None or pose["fov"] != previous["fov"]:
                             directions = rays(size, pose["fov"])
-                        if pose != previous or levels is not None:
+                        if pose != previous or (levels is not None and
+                                                not np.array_equal(levels[first+i], levels[first+i-1])):
                             if native_max:
                                 level = levels[first + i] if levels is not None else None
                                 mapping = gopro_max.projection_map(rotate(directions, pose, level))

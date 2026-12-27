@@ -134,6 +134,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 continue
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
                                 [384, 216, 2, 2] if a["kind"] in camera.SPHERICAL_KINDS else camera.size(a), 768)
+            projection = camera.projection_key(a, projection)
             pending = {}
             for target in targets:
                 t, pts = camera.nearest(frames, target)

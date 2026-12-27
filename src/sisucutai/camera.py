@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageOps
 from .core import digest, publish, require, run
 
 SPHERICAL_KINDS = ("x4", "equirect", "gopro_max")
+MAX_PROJECTION = "max-eac-level-2"
 VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
 FIT = {"mode": "fit", "rotation_applied": True}
@@ -18,6 +19,11 @@ FIT = {"mode": "fit", "rotation_applied": True}
 
 def view_map(a):
     return VIEWS if a["kind"] in SPHERICAL_KINDS else {"flat": FIT}
+
+
+def projection_key(a, key):
+    """Version MAX projections separately from source metadata and model prompts."""
+    return digest(key, MAX_PROJECTION) if a.get("kind") == "gopro_max" else key
 
 
 def measurement_input(media, lo, hi, filters):
@@ -161,12 +167,16 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
     require(a["kind"] in SPHERICAL_KINDS and a["mapping"]["verified"], "Unverified spherical input.")
     if a["kind"] in ("equirect", "gopro_max"):
         from . import equirect
+        facts = {"decoder": "software"}
+        if a["kind"] == "gopro_max":
+            from . import gopro_max
+            facts["horizon"] = "gravity" if gopro_max.levels(cfg, a) is not None else "camera"
         if command == "inspect-sphere" and times:
             samples = project(cfg, a, times, VIEWS)
             images = [samples[t][view] for t in times for view in VIEWS]
             labels = [f"{t / 1000:.3f}s {view}" for t in times for view in VIEWS]
             mosaic(images, labels, 4).save(path, quality=92)
-            return {"projection": "four-directions"}
+            return dict(facts, projection="four-directions")
         if a["kind"] == "gopro_max":
             projection = "gopro-eac-stereographic"
         else:
@@ -176,7 +186,7 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
         else:
             require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
             equirect.sheet(cfg, a, path, keys, times, size)
-        return {"projection": projection, "decoder": "software"}
+        return dict(facts, projection=projection)
     if command == "reframe-clip" and cfg.nvidia:
         return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original)
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.

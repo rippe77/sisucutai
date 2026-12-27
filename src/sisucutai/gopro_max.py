@@ -6,7 +6,7 @@ import struct
 import cv2
 import numpy as np
 
-from .core import require
+from .core import ScoutError, require
 
 
 # The 5.6K mode stores three faces per track. Each outer face includes a
@@ -64,18 +64,41 @@ def level_matrices(gravity):
     """Make an upright camera basis while preserving the original heading."""
     up = gravity.astype(np.float32) * np.array([-1, 1, -1], dtype=np.float32)
     lengths = np.linalg.norm(up, axis=1, keepdims=True)
-    if np.any(lengths == 0):
+    gaps = np.flatnonzero(lengths[:, 0] == 0)
+    if len(gaps) == len(up) or np.any(np.diff(gaps) == 1):
         return None
-    up /= lengths
+    up /= np.where(lengths == 0, 1, lengths)
+    for i in gaps:
+        # Interpolate isolated bad samples only. Larger gaps have no reliable basis.
+        value = up[max(i-1, 0)] + up[min(i+1, len(up)-1)]
+        length = np.linalg.norm(value)
+        if length < .001:
+            return None
+        up[i] = value / length
     right = np.cross(up, np.array([0, 0, 1], dtype=np.float32))
     horizontal = np.linalg.norm(right, axis=1)
-    # Looking straight up or down leaves the heading undefined.
-    valid = np.flatnonzero(horizontal > .01)
-    if not len(valid):
-        return None
-    right[valid] /= horizontal[valid, None]
-    for i in np.flatnonzero(horizontal <= .01):
-        right[i] = right[i - 1 if i else valid[0]]
+    right /= np.maximum(horizontal[:, None], 1e-6)
+    # Within 20 degrees of a vertical lens the projected heading is unstable.
+    # Transport the right axis on the sphere and recover the closest heading
+    # gradually on exit. Crossing the pole must not turn a held key by 180°.
+    near = np.flatnonzero(horizontal < .342)
+    if len(near):
+        if near[0] == 0:
+            right[0] = [1, 0, 0] - up[0, 0] * up[0]
+            right[0] /= np.linalg.norm(right[0])
+        for i in range(max(1, near[0]), len(up)):
+            previous, current = up[i-1], up[i]
+            denom = 1 + previous @ current
+            if denom < .001:
+                return None
+            carried = right[i-1] - (right[i-1] @ current / denom) * (previous + current)
+            if horizontal[i] < .342:
+                right[i] = carried
+            else:
+                target = right[i] if right[i] @ carried >= 0 else -right[i]
+                delta = target - carried
+                right[i] = carried + delta * (.1 / max(.1, np.linalg.norm(delta)))
+            right[i] /= np.linalg.norm(right[i])
     forward = np.cross(right, up)
     forward /= np.linalg.norm(forward, axis=1, keepdims=True)
     return np.stack((np.cross(up, forward), up, forward), axis=2)
@@ -84,11 +107,16 @@ def level_matrices(gravity):
 @lru_cache(maxsize=2)
 def _levels(cfg, path, source_hash, track, count):
     # The source hash invalidates the cache when a file is replaced in place.
-    raw = cfg.ff("-i", path, "-map", f"0:{track}", "-c", "copy", "-f", "data", "-")
+    try:
+        raw = cfg.ff("-i", path, "-map", f"0:{track}", "-c", "copy", "-f", "data", "-")
+    except ScoutError:
+        return None
     groups = list(gravity_samples(memoryview(raw)))
     if not groups:
         return None
     samples = np.concatenate(groups)
+    if len(samples) == count - 1:
+        samples = np.concatenate((samples, samples[-1:]))
     if not count <= len(samples) <= count + 2:
         return None
     return level_matrices(samples[:count])

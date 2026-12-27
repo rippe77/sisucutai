@@ -54,11 +54,20 @@ def signals(cat, a):
         return cached
     m = a.get("proxy", a)
     lo, hi = a["range"]
-    args = camera.measurement_input(m, lo, hi, f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray")
-    try:
-        raw = cat.cfg.ff("-hwaccel", "cuda", *args)
-    except ScoutError:
-        raw = cat.cfg.ff(*args)
+    def decode(start, end):
+        args = camera.measurement_input(m, start, end,
+                                        f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray")
+        try:
+            return cat.cfg.ff("-hwaccel", "cuda", *args)
+        except ScoutError:
+            return cat.cfg.ff(*args)
+
+    # A MAX scan decodes two full-resolution HEVC streams. Bound each job
+    # while keeping motion and contrast continuous across the windows.
+    if m.get("kind") == "gopro_max" and hi - lo > 120_000:
+        raw = b"".join(decode(t, min(t + 120_000, hi)) for t in range(lo, hi, 120_000))
+    else:
+        raw = decode(lo, hi)
     pixels = np.frombuffer(raw, np.uint8).reshape(-1, 64, 128)
     n = len(pixels)
     require(n and abs(n*STEP - (hi-lo)) < 500, "Incomplete video scan.")
@@ -150,6 +159,7 @@ def tiles(path, n, width, height):
 
 def projected(cat, a, times):
     key = digest(signal_key(a), times, FOV, "world-nadir")
+    key = camera.projection_key(a, key)
     folder = cat.cfg.root/"cache"/"recap"/key[:2]/key
     folder.mkdir(parents=True, exist_ok=True)
     if a["kind"] == "flat":

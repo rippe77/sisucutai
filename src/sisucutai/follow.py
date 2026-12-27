@@ -140,6 +140,7 @@ def proxy(cat, asset, lo, hi):
     """Reuse the same local tracking video for new crops and alternative targets."""
     cfg = cat.cfg
     key = digest("follow-1",recap.signal_key(asset),lo,hi,SIDE,tracking.FOV)
+    key = camera.projection_key(asset, key)
     folder = cfg.root/"cache"/"follow"
     folder.mkdir(exist_ok=True,parents=True)
     path = folder/(key+".mp4")
@@ -186,6 +187,7 @@ def angles(hit):
 def measure(cat,asset,shot,seeds):
     lo,hi = shot["source_in_ms"],shot["source_out_ms"]
     key = digest("subject-2",recap.signal_key(asset),lo,hi,seeds)
+    key = camera.projection_key(asset, key)
     saved = cat.get("follow_track",key)
     if saved is not None:
         return saved

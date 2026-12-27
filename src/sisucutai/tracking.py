@@ -301,7 +301,7 @@ VERSION = "activity-3"
 
 
 def cache_id(a, override):
-    return digest(VERSION, viewpoint.key(a), override)
+    return camera.projection_key(a, digest(VERSION, viewpoint.key(a), override))
 
 
 def option_key(project, a):
@@ -372,6 +372,7 @@ def split(a, labels, override):
 def measure(cat, a, signal, check):
     """Separate the physical measurements from the mounting and activity policy."""
     key = digest("motion-2", a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV, signal)
+    key = camera.projection_key(a, key)
     points = cat.get("motion", key)
     if points is not None:
         return points

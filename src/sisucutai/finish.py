@@ -170,8 +170,9 @@ def render(cat, data, folder):
     lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
     audio = mix(cat, data, folder)
     sources = film.clips(cat, data, original=True)
-    if cfg.nvidia:
-        publish(folder/"render.json", dict(encoder="h264_nvenc", decoder="nvdec",
+    if cfg.nvidia or any(shot.get("kind") == "gopro_max" for shot in data["shots"]):
+        publish(folder/"render.json", dict(encoder="h264_nvenc" if cfg.nvidia else "libx264",
+                decoder="nvdec" if cfg.nvidia else "software",
                 clips=[dict(shot=shot["shot_id"], cache=path.stem,
                             **cat.get("clip_verification", path.stem, {}))
                        for shot,path in zip(data["shots"], sources, strict=True)]))

@@ -44,7 +44,7 @@ The native `gopro_max` reader accepts the GoPro MAX layout with two 4096 × 1344
 
 FFmpeg decodes both rows of the equi-angular cubemap. The reader blends the overlapping lens edges and projects the requested view from those rows in memory. Preview and rendering use the same camera geometry. Source sound comes from the first audio track. The reader uses local GPMF gravity samples to level pitch and roll when available. Heading follows the camera. With missing or incompatible gravity data, the view follows the camera on all axes.
 
-If the catalogue reports an unsupported layout, export a stitched monoscopic 2:1 equirectangular MP4 with spherical metadata. Keep it in a separate source folder to avoid indexing two versions of the same take.
+If the catalogue reports an unsupported layout, export a stitched monoscopic 2:1 equirectangular MP4 with spherical metadata. Keep it in a separate source folder to avoid indexing two versions of the same take. The [GoPro MAX guide](GOPRO-MAX.md) covers local import checks, fallback behaviour and changes to shared camera code.
 
 ## Recording analysis
 
@@ -68,7 +68,7 @@ $assetId = Read-Host 'Recording ID from the catalogue'
 & $cut --json framing --project powder-library --asset $assetId --mount auto
 ```
 
-For X4 footage, one reduced sheet shows four simultaneous world directions and an overhead view for placement. Ordinary cameras supply a single upright image. A separate Luna request handles up to twelve ordered samples from one recording. Very short final batches include previous frames for comparison. Only new observations count towards the timeline. Usage counts include the extra context images. A first pass consumes additional subscription capacity. Resuming a completed pass reuses the saved labels and motion.
+For spherical footage, one reduced sheet shows four simultaneous directions and an overhead view for placement. X4 uses world directions. See the [GoPro MAX guide](GOPRO-MAX.md) for the reference frame, supported inputs and mixed-film behaviour. Ordinary cameras supply a single upright image. A separate Luna request handles up to twelve ordered samples from one recording. Very short final batches include previous frames for comparison. Only new observations count towards the timeline. Usage counts include the extra context images. A first pass consumes additional subscription capacity. Resuming a completed pass reuses the saved labels and motion.
 
 For each sample Luna describes the mounting evidence, the activity, setting and intended subject. Placement and subject confidence are separate. A short descriptive field preserves unusual rigs even when the category is `other`. The available manual categories are `helmet`, `chest`, `ski`, `selfie`, `backpack`, `handlebar`, `vehicle`, `table`, `tripod`, `handheld`, `observer`, `other` and `unknown`. An override applies to a single recording in the project. It changes camera policy while retaining the inferred evidence. Use `auto` to restore automatic selection.
 

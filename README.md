@@ -101,6 +101,7 @@ The default data folder is `.vs-data`. Back it up alongside your recordings. Cod
 | Try a small pilot with up to three recordings and 600 seconds | [Pilot guide](USAGE.md) |
 | Search, sample and track a subject | [Analysis and editing tools](EDITING-TOOLS.md) |
 | Use the separate dense analysis workflow | [Library guide](LIBRARY.md) |
+| Import GoPro MAX footage and review shared camera changes | [GoPro MAX guide](GOPRO-MAX.md) |
 | Choose shots, angles and timing | [Editing and framing](EDITING.md) |
 | Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
 

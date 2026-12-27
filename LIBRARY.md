@@ -27,12 +27,15 @@ Use PowerShell from the project directory after [setup](USAGE.md). Replace the e
 $cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --json projects
 & $cut --json index --project powder-library --source .\samples\pilot
+# Resolve any import questions before starting analysis.
 & $cut --json analyze --project powder-library --library --limit 1
 & $cut --json status --project powder-library
 & $cut --json analyze --project powder-library --library
 ```
 
 Indexing recursively reads MP4 and MOV video and supported X4 INSV/LRV pairs. It also reports recognised unsupported inputs and missing or ambiguous proxies. The original and proxy count as one recording. Independent cameras retain their own clocks. The `index` command performs no model inference. Repeat `--source DIR` to add separate roots. Use `--replace-roots` with the complete new set to relink moved folders. Never overlap sources with the data directory. An unavailable root aborts discovery before replacing the previous manifest.
+
+For untagged 2:1 MP4s, check `mp4_projection_question` in the import result or `catalog`. Ask the editor which ones are full 360° panoramas and [save the answers](GOPRO-MAX.md#confirm-an-untagged-panorama) with `index --project ID --projection ASSET_ID=equirect` or `--projection ASSET_ID=flat`. Check the new IDs before analysis. The same choice follows a recording across folder moves within this project.
 
 By default the scanner checks file size, modification time and fingerprints of both ends. New, changed and moved files receive full SHA-256 verification. Run `index --project ID --verify` to force full hashes and stream inspection, including possible middle-only changes with preserved size and timestamps. Removed recordings leave the active manifest. Cached observations and prior edits remain on disk. A changed inventory can require a new selection.
 

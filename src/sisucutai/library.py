@@ -36,12 +36,12 @@ def cache_key(asset, vision):
                   "extract-v3", 2000, 250)
 
 
-def index(cat, project, sources=None, replace=False, verify=False, tick=None):
+def index(cat, project, sources=None, replace=False, verify=False, tick=None, *, projections=()):
     roots = roots_for(cat, project, sources, replace)
     prior = cat.get("manifest", project, {}).get("assets", {})
     vision = scout.engine(cat)
     require(vision.backend in ("codex", "mock"), "Use the Codex configuration for a library.")
-    inv = inventory.scan(cat, project, {}, roots=roots, verify=verify, tick=tick)
+    inv = inventory.scan(cat, project, {}, roots=roots, verify=verify, tick=tick, projections=projections)
     assets = inv["assets"]
     old_paths = {a["path"]: aid for aid, a in prior.items()}
     changed = [aid for aid, a in assets.items() if old_paths.get(a["path"], aid) != aid or

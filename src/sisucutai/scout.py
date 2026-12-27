@@ -7,7 +7,7 @@ import numpy as np
 
 from . import camera
 from .core import ScoutError, digest, identifier, load, require
-from .inventory import pcm
+from .inventory import pcm, projection_question
 from .vision import Vision, usage
 
 
@@ -79,9 +79,10 @@ def catalogue(cat, project):
     inv = cat.get("manifest", project)
     require(inv, "No inventory.", "Run scan first.")
     vision = engine(cat)
+    questions = projection_question(inv["assets"])
     if cat.get("roots", project):
         from .library import catalogue as library_catalogue
-        return library_catalogue(cat, project, inv, vision)
+        return library_catalogue(cat, project, inv, vision) | questions
     index = cat.get("samples", sample_index_key(project, inv, vision), {})
     videos = {aid: dict(asset_id=aid, kind=a["kind"], range_ms=a["range"],
                         coarse=0, refined=0) for aid, a in inv["assets"].items()}
@@ -97,7 +98,7 @@ def catalogue(cat, project):
                 edits.append(key.split("/", 1)[1])
     return dict(project=project, backend=vision.backend, model=vision.model_id,
                 videos=list(videos.values()), edits=edits, observation_count=sum(
-                    v["coarse"]+v["refined"] for v in videos.values()))
+                    v["coarse"]+v["refined"] for v in videos.values())) | questions
 
 
 def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):

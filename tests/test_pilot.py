@@ -7,7 +7,7 @@ from PIL import Image
 import numpy as np
 import pytest
 
-from sisucutai import assembly, camera, evidence, inventory, plan, scout, vision
+from sisucutai import assembly, camera, cli, evidence, inventory, plan, scout, vision
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, load, publish
 
 BRIEF = ROOT/"briefs/powder-pilot-25.json"
@@ -206,6 +206,28 @@ def video(cfg, path, size, seconds=4, tone=False, pts=0):
         args += ["-f","lavfi","-i",f"anoisesrc=seed=42:amplitude=0.1:duration={seconds}", "-c:a","aac"]
     cfg.ff(*args, "-c:v", "libx264", "-threads", 2, "-preset","ultrafast", "-output_ts_offset", pts,
            "-f","mp4","-n",path)
+
+
+def test_pilot_projection_answer_keeps_ranges_and_source(local):
+    cat, root = local
+    src = root/"panorama.mp4"
+    video(cat.cfg, src, "320x160")
+    video(cat.cfg, root/"ordinary.mp4", "320x180")
+    cat.cfg.ff("-i", src, "-c:v", "copy", root/"other.mov")
+    before = inventory.fingerprint(src)
+    options = {src.name: {"range": [400, 1800]}}
+    initial = inventory.scan(cat, "p", options)
+    assert initial["asset_count"] == 3 and not initial["unresolved"]
+    aid, = initial["mp4_projection_question"]["asset_ids"]
+    args = cli.parser().parse_args(["scan", "--project", "p", "--projection", aid+"=equirect"])
+    assert "mp4_projection_question" not in cli.dispatch(cat, args)
+    result = inventory.scan(cat, "p")
+    assert "mp4_projection_question" not in result
+    sphere, = [a for a in result["coverage"] if a["kind"] == "equirect"]
+    assert sphere["range"] == [400, 1800] and sphere["mapping"]["verified"]
+    assert inventory.fingerprint(src) == before
+    assert cat.get("scan_options", "p") == options
+    assert inventory.scan(cat, "p", projections=[sphere["asset_id"]+"=auto"]) == initial
 
 
 def test_offline_digest_and_escaped_review(local, monkeypatch):

@@ -70,9 +70,8 @@ def test_stitched_export_uses_actual_last_pts_when_duration_is_inconsistent():
                dict(pts_time="78.678600", duration_time="0.033367"),
                dict(pts_time="80", flags="_D_")]
     cfg = SimpleNamespace(probe=lambda *args: dict(packets=packets))
-    video = dict(index=0, r_frame_rate="30000/1001", nb_frames="2360")
-    media = dict(start_s=0, duration_ms=78211)
-    inventory.stitched_timing(cfg, "test.mp4", video, media)
+    media = dict(start_s=0, duration_ms=78211, video_index=0, nominal_rate="30000/1001", nb_frames="2360")
+    inventory.stitched_timing(cfg, "test.mp4", media)
     assert media["duration_ms"] == 78745 and media["last_frame_s"] == 78.711967
 
 

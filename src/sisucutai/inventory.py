@@ -84,16 +84,16 @@ def coverage(assets, requested, budget=600_000):
         budget -= length
 
 
-def stitched_timing(cfg, path, video, media):
+def stitched_timing(cfg, path, media):
     """Resolve conflicting MP4 durations against the final presentation timestamps."""
-    rate = Fraction(video["r_frame_rate"])
-    count = int(video.get("nb_frames", 0))
+    rate = Fraction(media["nominal_rate"])
+    count = int(media.get("nb_frames", 0))
     require(rate > 0, "Invalid spherical frame rate.")
     if not count or abs(count / rate - media["duration_ms"] / 1000) <= 1 / rate:
         return
     start = media["start_s"]
     tail = max(start, start + media["duration_ms"] / 1000 - 2)
-    packets = cfg.probe(path, "-select_streams", str(video["index"]), "-read_intervals",
+    packets = cfg.probe(path, "-select_streams", str(media["video_index"]), "-read_intervals",
                         f"{tail:.6f}%", "-show_entries", "packet=pts_time,duration_time,flags")
     last = max((p for p in packets.get("packets", []) if "pts_time" in p
                 and "D" not in p.get("flags", "")), key=lambda p: float(p["pts_time"]), default=None)
@@ -117,6 +117,8 @@ def inspect(cfg, path):
     fps = v["avg_frame_rate"] if v.get("avg_frame_rate", "0/0") != "0/0" else v["r_frame_rate"]
     duration = round(float(v.get("duration") or fmt["duration"]) * 1000)
     require(duration > 0 and Fraction(fps) > 0, "Invalid timing.")
+    stereo = any(d.get("side_data_type") == "Stereo 3D" and d.get("type") != "2D"
+                 for d in v.get("side_data_list", []))
     media = dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
                 video_index=v["index"], start_pts=int(v.get("start_pts", 0)), time_base=v["time_base"],
                 start_s=float(v.get("start_time", 0)), format_start=float(fmt.get("start_time", 0)),
@@ -125,18 +127,38 @@ def inspect(cfg, path):
                 layout=[[s["width"], s["height"]] for s in videos],
                 colour={k: v.get(k) for k in ("color_range", "color_space", "color_transfer", "color_primaries")},
                 creation_time=fmt.get("tags", {}).get("creation_time"),
-                spherical=any("spherical" in str(d.get("side_data_type", "")).lower()
+                spherical=any("projection" in d or "spherical" in str(d.get("side_data_type", "")).lower()
                               for d in v.get("side_data_list", [])),
-                equirect=any(d.get("projection") == "equirectangular"
-                             and all(d.get(axis, 0) == 0 for axis in ("yaw", "pitch", "roll"))
-                             for d in v.get("side_data_list", []))
-                         and not any(d.get("side_data_type") == "Stereo 3D" and d.get("type") != "2D"
-                                     for d in v.get("side_data_list", [])),
+                stereo=stereo,
+                equirect=not stereo and any(d.get("projection") == "equirectangular"
+                                           and all(d.get(axis, 0) == 0 for axis in ("yaw", "pitch", "roll"))
+                                           for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)
-    if media["equirect"] and path.suffix.lower() == ".mp4":
-        stitched_timing(cfg, path, v, media)
+    if path.suffix.lower() == ".mp4" and panorama_layout(media):
+        media["nb_frames"] = v.get("nb_frames", 0)
+        if media["equirect"]:
+            stitched_timing(cfg, path, media)
     return media
+
+
+def panorama_layout(a):
+    return (len(a["layout"]) == 1 and a["width"] == 2*a["height"] and not a["rotation"]
+            and not a.get("stereo"))
+
+
+def spherical_mp4(cfg, path, media, choice):
+    """Only an untagged, upright mono panorama can use a project decision."""
+    if media.get("equirect"):
+        require(panorama_layout(media), "Unsupported equirectangular layout.")
+        return True
+    if media["spherical"] or not panorama_layout(media):
+        return False
+    media["projection_choice"] = choice
+    if choice != "equirect":
+        return False
+    stitched_timing(cfg, path, media)
+    return True
 
 
 def check_colour(a):
@@ -250,19 +272,53 @@ def file_hash(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def import_questions(assets, previous):
-    """Ask once per batch of new originals, outside the saved manifest and media job."""
-    ids = sorted(aid for aid, a in assets.items() if a["kind"] == "x4" and aid not in previous)
-    if not ids:
+def projection_question(assets):
+    """Keep local paths out of the list shown to the editor."""
+    pending = sorted(aid for aid, a in assets.items() if a.get("projection_choice") == "auto")
+    if not pending:
         return {}
-    return {"x4_lens_question": {
-        "asset_ids": ids,
-        "question": "Did you use bare lenses, lens guards or ND filters on the Insta360 X4 for these recordings? "
-                    "You can also say if the setup varied or you are unsure.",
+    return {"mp4_projection_question": {
+        "asset_ids": pending,
+        "recordings": {aid: {k: assets[aid][k] for k in ("width", "height", "duration_ms")} for aid in pending},
+        "question": "Which of these untagged 2:1 MP4s are stitched, full-sphere 360° panoramas?",
+        "hint": "Use --projection ASSET_ID=equirect or --projection ASSET_ID=flat with index or scan.",
     }}
 
 
-def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
+def import_questions(assets, previous):
+    """Return import questions without waiting for input inside the media job."""
+    questions = projection_question(assets)
+    ids = sorted(aid for aid, a in assets.items() if a["kind"] == "x4" and aid not in previous)
+    if ids:
+        questions["x4_lens_question"] = {
+            "asset_ids": ids,
+            "question": "Did you use bare lenses, lens guards or ND filters on the Insta360 X4 for these recordings? "
+                        "You can also say if the setup varied or you are unsure.",
+        }
+    return questions
+
+
+def projection_choices(previous, answers):
+    """Resolve current asset IDs to content hashes before changing their projection."""
+    choices = previous.get("mp4_projections", {}).copy()
+    requested = set()
+    for answer in answers:
+        aid, _, choice = answer.partition("=")
+        require(choice in ("flat", "equirect", "auto"), "Use --projection ASSET_ID=flat, equirect or auto.")
+        asset = previous.get("assets", {}).get(aid)
+        require(asset and "projection_choice" in asset, "Expected a current untagged 2:1 MP4 asset ID.",
+                "Check the latest import result. Tagged and stereo recordings cannot be overridden.")
+        content = asset["sha256"]
+        require(content not in requested, "Supply one projection choice per recording.")
+        requested.add(content)
+        if choice == "auto":
+            choices.pop(content, None)
+        else:
+            choices[content] = choice
+    return choices, requested
+
+
+def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, projections=()):
     library = roots is not None
     require(library or not cat.get("roots", project), "Use index to rescan a library.")
     roots = roots if library else [cat.source(project)]
@@ -271,6 +327,8 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         require(root.is_dir() and root.resolve() == root, "Designated folder unavailable or redirected.")
     options = options if options is not None else cat.get("scan_options", project, {})
     require(isinstance(options, dict), "Expected an object keyed by relative filenames.")
+    previous = cat.get("manifest", project, {})
+    choices, requested = projection_choices(previous, projections)
     paths = {path: root for root in roots for path in files(root)}
     proxies = {p for p in paths if p.suffix.lower() == ".lrv"}
     pairs_by_key = {}
@@ -301,6 +359,10 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
             if previous and not previous.get("spherical"):
                 saved = previous
+        # Older probes omitted stereo layout. Never offer an override based on incomplete evidence.
+        if (saved and path.suffix.lower() == ".mp4" and not saved.get("spherical")
+                and "stereo" not in saved and panorama_layout(saved)):
+            saved = None
         if saved:
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)
@@ -341,9 +403,8 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
                 "Choose a smaller sample folder.", "PILOT_LIMIT")
         try:
             a = metadata(path, content)
-            if kind == "flat" and ext == ".mp4" and not opt.get("kind") and a.get("equirect"):
-                require(len(a["layout"]) == 1 and a["width"] == 2*a["height"] and not a["rotation"],
-                        "Unsupported equirectangular layout.")
+            if (ext == ".mp4" and not opt.get("kind")
+                    and spherical_mp4(cfg, path, a, choices.get(content, "auto"))):
                 kind, key = "equirect", "equirect-" + content[:20]
                 if key in assets:
                     duplicates += 1
@@ -377,6 +438,8 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
             issue(key, str(exc) if isinstance(exc, ScoutError) else "Invalid stream metadata.")
     for p in set(proxies) - used:
         issue(digest(p.relative_to(paths[p]).as_posix())[:12], "Orphan LRV.")
+    require(requested <= {a["sha256"] for a in assets.values() if "projection_choice" in a},
+            "The selected MP4 changed, disappeared or is no longer eligible.", "Import again before choosing a projection.")
     require(set(options) <= seen, "Unknown relative path in scan options.", "Use forward slashes and exact case.")
     if library:
         for a in assets.values():
@@ -404,11 +467,11 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
                    covered_ms=sum(a["range"][1]-a["range"][0] for a in safe),
                    unresolved=problems, duplicates=duplicates)
     identity = digest(sorted((k, a["range"], a.get("proxy", {}).get("sha256")) for k, a in assets.items()))
+    manifest = dict(assets=assets, id=identity, summary=summary, mp4_projections=choices)
     if library:
         summary.update(reused_files=reused, hashed_files=hashed)
-        return dict(assets=assets, id=identity, summary=summary)
-    previous = cat.get("manifest", project, {}).get("assets", {})
-    cat.put("manifest", project, dict(assets=assets, id=identity, summary=summary))
+        return manifest
+    cat.put("manifest", project, manifest)
     cat.put("scan_options", project, options)
     publish(cfg.analysis_dir(project) / "manifest.json", summary)
-    return summary | import_questions(assets, previous)
+    return summary | import_questions(assets, previous.get("assets", {}))

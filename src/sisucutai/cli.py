@@ -55,6 +55,10 @@ def parser():
             sub.add_argument("--project", required=True, type=identifier)
         if name in ("select", "candidates", "review", "plan", "preview", "draft", "qa"):
             sub.add_argument("--edit", required=True, type=identifier)
+        if name in ("index", "scan"):
+            sub.add_argument("--projection", action="append", default=[], metavar="ASSET_ID=MODE",
+                             help="Set an untagged 2:1 MP4 to equirect (360°) or flat. Use auto to reset. "
+                                  "Repeat for multiple recordings.")
         if name == "index":
             sub.add_argument("--source", type=Path, action="append", help="Add a library root. Repeat for more roots.")
             sub.add_argument("--replace-roots", action="store_true", help="Relink the library to the supplied roots")
@@ -173,7 +177,7 @@ def dispatch(cat, args):
     if cmd == "projects":
         return library.projects(cat)
     if cmd == "index":
-        return library.index(cat, p, args.source, args.replace_roots, args.verify)
+        return library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection)
     if cmd == "init":
         require(not cat.get("roots", p), "Choose a separate ID for the pilot.")
         return inventory.register(cat, p, args.source)
@@ -232,7 +236,7 @@ def dispatch(cat, args):
     if cmd == "summary":
         return library.summaries(cat, p, args.asset, args.query, args.limit)
     if cmd == "scan":
-        return inventory.scan(cat, p, load(args.options) if args.options else None)
+        return inventory.scan(cat, p, load(args.options) if args.options else None, projections=args.projection)
     if cmd == "catalog":
         data = scout.catalogue(cat, p)
         if cat.get("recap_progress", p):

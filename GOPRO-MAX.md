@@ -1,8 +1,8 @@
-# GoPro MAX | Import and shared code
+# 360° MP4 | GoPro MAX, Insta360 and other cameras
 
 ## Choose a recording
 
-Use a stitched, upright, monoscopic **2:1 MP4** with equirectangular spherical metadata. The catalogue calls it `equirect`. A 2:1 frame size alone cannot identify a sphere. A flat export has already discarded the other directions. Export the entire panorama if you need to change the angle later.
+Use a stitched, upright, monoscopic **2:1 MP4** that covers the entire sphere in equirectangular projection. The catalogue calls it `equirect`. A 2:1 frame size alone cannot identify a sphere. A flat export has already discarded the other directions. In [Insta360 Studio](https://onlinemanual.insta360.com/studio/en-us/operation-guide/file-management/instructions-for-vr-panoramic-video-editing-and-export), choose **2:1 (360° Panorama)** on the Project page and export an SDR MP4. Apply stitching and any desired stabilisation before export.
 
 The MP4 reader identifies the layout from stream metadata. A compatible export from another camera can follow the same path. It requires one non-cover video stream, zero rotation and zero spherical yaw, pitch and roll. An explicit `2D` stereo descriptor is valid. Stereo layouts, HDR and wide-gamut inputs require conversion before use. Native `.360` files need a stitched export for this reader.
 
@@ -21,7 +21,32 @@ $source = Read-Host 'Folder containing the recording'
 
 Check the exit code and JSON `ok` after each command. For a folder with one supported recording, expect `data.asset_count` of 1 and an empty `data.unresolved` from `index`. Check `data.videos[0].kind` and `range_ms` in `catalog`. A pending analysis is normal. These commands do not call a vision model.
 
-If a panorama appears as `flat`, inspect its spherical metadata. If it is unresolved, check the container, aspect ratio, rotation, colour and stereo flags. Leave `kind` out of pilot range overrides so the scanner can classify the source. Never force lens data into a flat clip. FFmpeg needs the `v360` filter for stitched preview sheets.
+If a panorama is unresolved, check the container, aspect ratio, rotation, colour and stereo flags. Leave `kind` out of pilot range overrides so the scanner can classify the source. Never force lens data into a flat clip. FFmpeg needs the `v360` filter for stitched preview sheets.
+
+## Confirm an untagged panorama
+
+The importer recognises supported spherical metadata automatically. A single upright 2:1 MP4 video stream without projection or stereo tags can also be ordinary footage. Before analysis, check `data.mp4_projection_question` in the result of library `index`, pilot `scan` or `catalog`. It lists the affected asset IDs, dimensions and durations. The agent asks which recordings contain a stitched full sphere. Until answered, the catalogue shows them as `flat` and keeps the question available.
+
+When using the CLI directly, repeat the import command with the current asset ID and one of these choices. Repeat `--projection` for several recordings in the same command.
+
+| Choice | Effect |
+|---|---|
+| `equirect` | Confirm a full 360° panorama and enable spherical views and virtual camera keys. |
+| `flat` | Confirm ordinary video and stop asking about this recording. |
+| `auto` | Clear the saved answer and ask again if the projection is still unknown. |
+
+For example, after checking the first listed recording in a library and confirming it is a full panorama, run the following commands.
+
+```powershell
+$catalog = & $cut --json catalog --project $project | ConvertFrom-Json
+$id = $catalog.data.mp4_projection_question.asset_ids[0]
+& $cut --json index --project $project --projection "$id=equirect"
+& $cut --json catalog --project $project
+```
+
+For a pilot, use `scan` in place of `index`. Read the updated asset IDs from `catalog` after a change. Switching projection changes the ID prefix and which observations and renders can be reused. The project remembers decisions by file content across renames and reindexing. A replacement recording gets its own decision. No source file or shared stream metadata is modified.
+
+Use the override only for a complete panorama. It cannot stitch raw lenses, restore a cropped view, process stereoscopic 3D or override conflicting spherical metadata.
 
 For new visual observations, follow the [cloud consent instructions](USAGE.md#cloud-analysis) and the [adaptive workflow](TRIP-EDITS.md#scout). For an existing library, check its analysis mode before resuming. Use a fresh edit revision for new camera keys. See the [film workflow](TRIP-EDITS.md) for preview, render and QA.
 
@@ -64,5 +89,7 @@ Run the [offline checks](README.md#development) first. Then run the focused test
 | Audio | Verified missing audio beyond the 120 ms tolerance is reported. A missing decode with later audio packets fails the render. |
 
 **Real footage checked.** Two stitched GoPro exports exercised the end of the video and audio tracks. One export had valid frames after its declared video duration. The other had no audio packets past roughly 15 seconds despite a longer declared track. These are sample-specific findings.
+
+**Untagged footage checked.** A separate offline test used 30-frame excerpts from the GoPro MAX and Insta360 X3 light-intensity recordings in the [University of Oslo AMBIENT dataset](https://doi.org/10.5281/zenodo.21611765). After confirmation, both untagged excerpts produced the same preview sheets and decoded 26-frame cuts as copies with spherical metadata. This check covered the processed clips in the dataset. Direct exports from other software can carry different metadata.
 
 **Separate checks.** Synthetic tests cannot verify a physical X4 pair, NVIDIA hardware, every camera firmware or a hosted model. Check those paths independently before claiming coverage.

@@ -61,6 +61,8 @@ Invoke-SisuCutAIPilot -Arguments (@('scan') + $project)
 
 Check the IDs, kinds, coverage and unresolved X4 pairs before spending model time. A fresh analysis requires Codex CLI with ChatGPT sign-in. The `mock` backend is only for synthetic tests. It assigns fictional labels to exercise the edit. Store a mock configuration separately from real settings.
 
+If `scan` returns `mp4_projection_question`, ask which untagged 2:1 MP4s contain a full 360° panorama. Repeat `scan --project ID` with `--projection ASSET_ID=equirect` for each confirmed panorama and `--projection ASSET_ID=flat` for each confirmed ordinary video. [Projection choices](GOPRO-MAX.md#confirm-an-untagged-panorama) are saved separately from pilot ranges.
+
 ### Optional source ranges
 
 Save a JSON object outside the sample folder, such as `ranges.json`. Use exact source-relative filenames with forward slashes and half-open millisecond intervals measured from the first presentation timestamp. Specify the original for a pair. This example also confirms a reviewed multi-track MOV as ordinary video. The first non-cover video stream is used. Leave `kind` unset for [supported spherical recordings](GOPRO-MAX.md). The flat override still rejects spherical metadata, and HDR requires conversion.

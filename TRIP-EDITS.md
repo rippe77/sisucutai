@@ -27,7 +27,7 @@ $cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --json recap --project $projectId --query skinning --limit 8
 ```
 
-Index a new source folder or check for changes within the requested scope. Review unmatched pairs and mapping failures. X4 partners must have a matching directory, timestamp in the filename and sequence, a compatible layout and verified clock anchors. A creation tag discrepancy of up to one second is accepted only with audio and duration agreement within 40 ms. The same three-anchor verification still applies.
+Index a new source folder or check for changes within the requested scope. Check `mp4_projection_question` and [confirm untagged 360° MP4s](GOPRO-MAX.md#confirm-an-untagged-panorama) before analysis. Review unmatched pairs and mapping failures. X4 partners must have a matching directory, timestamp in the filename and sequence, a compatible layout and verified clock anchors. A creation tag discrepancy of up to one second is accepted only with audio and duration agreement within 40 ms. The same three-anchor verification still applies.
 
 ```powershell
 # Only for requested discovery and adaptive analysis or resumption

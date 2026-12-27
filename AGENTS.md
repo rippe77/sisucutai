@@ -4,6 +4,8 @@ Read `README.md` first. Use the agent and CLI as the interface. Read `LIBRARY.md
 
 ## Editing and framing
 
+Check library `index`, pilot `scan` and `catalog` for `mp4_projection_question`. Before analysis ask the editor which listed 2:1 videos are full 360° panoramas, unless already confirmed. Save each answer with [`--projection`](GOPRO-MAX.md#confirm-an-untagged-panorama) on the same project's `index` or `scan`. Leave uncertain cases unanswered. Check the updated IDs in `catalog` and keep source files unchanged.
+
 On import, check `index` or pilot `scan` for `x4_lens_question`. Ask the editor once about the [X4 lens setup](EDITING-TOOLS.md#x4-lens-alignment) for the new batch before analysis, unless they already told you. Save the answer by asset ID in the private project report. Check it again when preparing a film.
 
 Use [the editing tools](EDITING-TOOLS.md) for general sampling, local audio, tracking and project feedback. Read active decisions with `feedback --project ID` before choosing shots. Record the editor's explicit decisions against a known shot, source range or tag. Preserve earlier plans and update the project report for decisions that need narrative context.

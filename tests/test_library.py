@@ -26,7 +26,8 @@ def archive(tmp_path, monkeypatch):
 
     def inspect(cfg, path):
         return dict(path=str(path), quick=inventory.fingerprint(path), duration_ms=130000,
-                    start_s=0, frame_rate="25/1", video_index=0, audio=None, width=20, height=10,
+                    start_s=0, frame_rate="25/1", nominal_rate="25/1", video_index=0, audio=None,
+                    width=20, height=10, stereo=False,
                     layout=[[20, 10]], rotation=0, sar="1:1", spherical=False, creation_time=None,
                     colour=dict(color_transfer=None, color_primaries=None, color_space=None))
 
@@ -62,6 +63,7 @@ def test_lens_question_groups_new_verified_x4_originals(archive, monkeypatch, tm
             (folder/f"LRV_20260101_120000_01_00{i}.lrv").write_bytes(f"proxy {i}".encode())
     result = library.index(cat, "p")
     assert result["unresolved_count"] == 1
+    assert len(result["mp4_projection_question"]["asset_ids"]) == 2
     ids = result["x4_lens_question"]["asset_ids"]
     assert len(ids) == 2 and all(aid.startswith("x4-") for aid in ids)
     assert "lens guards" in result["x4_lens_question"]["question"]
@@ -88,9 +90,85 @@ def test_stitched_spherical_mp4_indexes_without_x4_proxy(archive, monkeypatch):
     cat.cfg.tools["reframe360"] = None
     info = library.index(cat, "p", [root])
     assert info["asset_count"] == 3 and not info["unresolved"]
+    assert "mp4_projection_question" not in info
     for asset in cat.inventory("p")["assets"].values():
         assert asset["kind"] == "equirect" and "proxy" not in asset
         assert set(camera.view_map(asset)) == {"v1", "v2", "v3", "v4"}
+
+
+def test_projection_choices_follow_content_and_are_project_local(archive, tmp_path):
+    cat, _, folder = archive
+    shutil.copyfile(folder/"clip 4.mp4", folder/"duplicate.mp4")
+    question = "mp4_projection_question"
+    first = library.index(cat, "p", [folder])
+    a, b = first[question]["asset_ids"]
+    assert library.index(cat, "p")[question] == first[question]
+    assert scout.catalogue(cat, "p")[question] == first[question]
+    assert first[question]["recordings"][a] == dict(width=20, height=10, duration_ms=130000)
+    original = cat.inventory("p")
+    assert question not in original["summary"] and set(original["assets"]) == {a, b}
+    old_keys = {row[0]: row[1] for row in library.rows_for(cat, "p")}
+    answer = library.index(cat, "p", projections=[a+"=equirect", b+"=flat"])
+    assert question not in answer and answer["duplicates"] == 1
+    assert question not in scout.catalogue(cat, "p")
+    confirmed = cat.inventory("p")
+    new = a.replace("flat-", "equirect-")
+    assert set(confirmed["assets"]) == {new, b}
+    assert confirmed["assets"][new]["mapping"]["verified"]
+    assert confirmed["id"] != original["id"]
+    keys = {row[0]: row[1] for row in library.rows_for(cat, "p")}
+    assert keys[new] != old_keys[a] and keys[b] == old_keys[b]
+    assert library.index(cat, "other", [folder])[question] == first[question]
+    moved = folder.rename(tmp_path/"moved")
+    assert question not in library.index(cat, "p", [moved], replace=True, verify=True)
+    assert set(cat.inventory("p")["assets"]) == {new, b}
+    assert library.index(cat, "p", projections=[new+"=auto"])[question]["asset_ids"] == [a]
+    assert question not in library.index(cat, "p", projections=[a+"=flat"])
+    (moved/"clip 3.mp4").write_bytes(b"replacement")
+    replacement = library.index(cat, "p")[question]["asset_ids"]
+    assert len(replacement) == 1 and replacement[0] not in (a, b)
+
+
+def test_invalid_projection_answer_keeps_previous_inventory(archive):
+    cat, _, folder = archive
+    info = library.index(cat, "p", [folder])
+    a, b = info["mp4_projection_question"]["asset_ids"]
+    before = cat.inventory("p")
+    for answers in ([a+"=bad"], [a+"=equirect", a+"=flat"], ["unknown=flat"]):
+        with pytest.raises(ScoutError):
+            library.index(cat, "p", projections=answers)
+    Path(before["assets"][a]["path"]).write_bytes(b"replacement")
+    with pytest.raises(ScoutError, match="changed"):
+        library.index(cat, "p", projections=[a+"=equirect", b+"=flat"])
+    assert cat.get("manifest", "p") == before
+
+
+def test_legacy_untagged_metadata_is_checked_for_stereo(archive, monkeypatch):
+    cat, _, folder = archive
+    inspect = inventory.inspect
+    for path in folder.glob("*.mp4"):
+        old = inspect(cat.cfg, path)
+        del old["stereo"]
+        cat.put("stream_v3", inventory.file_hash(path), old)
+    monkeypatch.setattr(inventory, "inspect", lambda cfg, p: dict(inspect(cfg, p), stereo=True))
+    result = library.index(cat, "p", [folder])
+    assert "mp4_projection_question" not in result
+    assert all(a["stereo"] for a in cat.inventory("p")["assets"].values())
+
+
+@pytest.mark.parametrize("changes", [
+    dict(stereo=True), dict(rotation=90), dict(width=16), dict(layout=[[20, 10], [20, 10]]),
+    dict(spherical=True), dict(spherical=True, equirect=True),
+])
+def test_unsupported_or_tagged_mp4_cannot_be_forced(archive, monkeypatch, changes):
+    cat, _, folder = archive
+    inspect = inventory.inspect
+    monkeypatch.setattr(inventory, "inspect", lambda cfg, p: dict(inspect(cfg, p), **changes))
+    result = library.index(cat, "p", [folder])
+    assert "mp4_projection_question" not in result
+    for aid in cat.inventory("p")["assets"]:
+        with pytest.raises(ScoutError, match="untagged"):
+            library.index(cat, "p", projections=[aid+"=equirect"])
 
 
 def test_incremental_roots_dedup_relink_and_offline(archive, tmp_path):

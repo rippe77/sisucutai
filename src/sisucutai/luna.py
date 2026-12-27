@@ -129,6 +129,9 @@ def parse(output, shape, views):
 
 def request(images, kind, views, context=None):
     """Only RGB pixels and the fixed prompt cross the media boundary."""
+    # Reuse the four-view layout without changing the existing inference cache key.
+    if kind == "gopro_max":
+        kind = "equirect"
     count = len(images)
     require(1 <= count <= LIMIT and kind in LAYOUT, "Invalid Luna batch.")
     shape = schema(views, count)

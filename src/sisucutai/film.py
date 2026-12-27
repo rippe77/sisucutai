@@ -97,7 +97,7 @@ def compile_shots(inv, script):
         require(a["range"][0] <= lo and hi <= a["range"][1] and length >= 200,
                 f"Invalid trim on shot {i}.")
         require((mode in ("flat","track") and a["kind"] == "flat") or
-                (mode in ("keys","route","selfie","track") and a["kind"] in ("x4", "equirect") and a["mapping"]["verified"]),
+                (mode in ("keys","route","selfie","track") and a["kind"] in camera.SPHERICAL_KINDS and a["mapping"]["verified"]),
                 "Camera and source mismatch.")
         require(all(s["asset_id"] != a["asset_id"] or hi <= s["source_in_ms"] or lo >= s["source_out_ms"]
                     for s in shots), "Repeated source frames in edit.")
@@ -132,7 +132,7 @@ def plan(cat, project, script, edit, revision):
         expand = bool(wider.intersection(shot.get("feedback_ids", [])))
         if shot["mode"] == "track":
             follow.direct(cat, a, shot, portrait, expand)
-            if shot["kind"] in ("x4", "equirect") and expand:
+            if shot["kind"] in camera.SPHERICAL_KINDS and expand:
                 for key in shot["keyframes"]:
                     key["fov"] = min(300, round(key["fov"] * 1.12, 2))
             continue
@@ -186,7 +186,7 @@ def clips(cat, data, original=False):
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
-            if a["kind"] in ("x4", "equirect"):
+            if a["kind"] in camera.SPHERICAL_KINDS:
                 facts = camera.native(cfg, a, "reframe-clip", tmp, camera.recording_times(shot),
                                       size=size, original=original)
             else:

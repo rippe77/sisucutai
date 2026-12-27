@@ -96,7 +96,7 @@ def inspect(cfg, path):
     fps = v["avg_frame_rate"] if v.get("avg_frame_rate", "0/0") != "0/0" else v["r_frame_rate"]
     duration = round(float(v.get("duration") or fmt["duration"]) * 1000)
     require(duration > 0 and Fraction(fps) > 0, "Invalid timing.")
-    return dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
+    media = dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
                 video_index=v["index"], start_pts=int(v.get("start_pts", 0)), time_base=v["time_base"],
                 start_s=float(v.get("start_time", 0)), format_start=float(fmt.get("start_time", 0)),
                 frame_rate=fps, nominal_rate=v["r_frame_rate"], rotation=int(rotation) % 360,
@@ -113,6 +113,10 @@ def inspect(cfg, path):
                                      for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)
+    if path.suffix.lower() == ".360":
+        from . import gopro_max
+        media.update(gopro_max.describe(videos, info["streams"]))
+    return media
 
 
 def check_colour(a):
@@ -237,6 +241,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
     require(isinstance(options, dict), "Expected an object keyed by relative filenames.")
     paths = {path: root for root in roots for path in files(root)}
     proxies = {p for p in paths if p.suffix.lower() == ".lrv"}
+    max_sidecars = {(p.parent, p.stem.casefold()): p for p in proxies if not pair_key(p)}
     pairs_by_key = {}
     for proxy in sorted(proxies):
         if pair_key(proxy):
@@ -260,12 +265,13 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         return content
 
     def metadata(path, content):
-        saved = cat.get("stream_v2", content) if library and not verify else None
+        cache = "max_stream_v2" if path.suffix.lower() == ".360" else "stream_v2"
+        saved = cat.get(cache, content) if library and not verify else None
         if saved:
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)
         if library:
-            cat.put("stream_v2", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
+            cat.put(cache, content, {k: v for k, v in result.items() if k not in ("path", "quick")})
         return result
 
     def issue(ref, reason):
@@ -281,14 +287,17 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         opt = options.get(rel, {})
         require(isinstance(opt, dict) and set(opt) <= {"kind", "range"}, "Invalid scan options.")
         ext = path.suffix.lower()
-        kind = opt.get("kind", "x4" if ext == ".insv" else "flat")
-        require(kind in ("x4", "flat") and (kind == "x4") == (ext == ".insv"),
-                "Only INSV originals may use X4 projection. Never force a lens stream to flat.")
-        if ext not in (".insv", ".mov", ".mp4"):
-            reason = ("Export the GoPro MAX recording as a stitched equirectangular MP4."
-                      if ext == ".360" else "Unsupported container.")
-            issue(digest(rel)[:12], reason)
+        kind = {".insv": "x4", ".360": "gopro_max"}.get(ext, "flat")
+        require(opt.get("kind", kind) == kind, "Camera kind does not match the source container.")
+        if ext not in (".insv", ".mov", ".mp4", ".360"):
+            issue(digest(rel)[:12], "Unsupported container.")
             continue
+        if kind == "gopro_max":
+            # The optional MAX LRV is dual fisheye. Both image rows and audio
+            # come from the original, so the preview never becomes a dependency.
+            sidecar = max_sidecars.get((path.parent, path.stem.casefold()))
+            if sidecar:
+                used.add(sidecar)
         content = identify(path)
         key = kind + "-" + content[:20]
         if key in assets or (not library and key in identities):
@@ -314,6 +323,8 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
             if kind == "flat":
                 require(not a["spherical"] and (len(a["layout"]) == 1 or opt.get("kind") == "flat"),
                         "Ambiguous streams or spherical metadata. Inspect before overriding a multi-track file.")
+            elif kind == "gopro_max":
+                a["mapping"] = {"verified": True, "projection": "gopro_eac"}
             elif kind == "x4":
                 pairs = pairs_by_key.get(pair_key(path), [])
                 used.update(pairs)

@@ -26,7 +26,7 @@ LAYOUT = {
            "Use it for context. Choose one horizon view for framing."),
     "flat": viewpoint.LAYOUT["flat"]
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
+LAYOUT["gopro_max"] = LAYOUT["equirect"] = LAYOUT["x4"]
 
 
 def shape(kind, n):
@@ -54,8 +54,7 @@ def signals(cat, a):
         return cached
     m = a.get("proxy", a)
     lo, hi = a["range"]
-    args = ["-ss", lo/1000, "-i", m["path"], "-t", (hi-lo)/1000, "-map", f"0:{m['video_index']}",
-            "-vf", f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray", "-f", "rawvideo", "-"]
+    args = camera.measurement_input(m, lo, hi, f"fps={1000//STEP},scale=128:64:flags=fast_bilinear,format=gray")
     try:
         raw = cat.cfg.ff("-hwaccel", "cuda", *args)
     except ScoutError:

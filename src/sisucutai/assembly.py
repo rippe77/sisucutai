@@ -39,7 +39,7 @@ def segment(cfg, a, shot, path, frames, tmp):
     start = shot["source_in_ms"]/1000
     seconds = (shot["source_out_ms"]-shot["source_in_ms"])/1000
     audio_source = a
-    if a["kind"] in ("x4", "equirect"):
+    if a["kind"] in camera.SPHERICAL_KINDS:
         proxy = tmp/"projected.mp4"
         camera.native(cfg, a, "reframe-clip", proxy, camera.recording_times(shot))
         video = inventory.inspect(cfg, proxy)
@@ -75,7 +75,7 @@ def segment(cfg, a, shot, path, frames, tmp):
            "-color_trc", "bt709", "-colorspace", "bt709", "-c:a", "pcm_s16le", "-n", path)
     streams(cfg, path, frames, False)
     return dict(padding_xy=padding, expected_silence=not audio_source["audio"], frames=frames,
-                grade="rec709" if a["kind"] in ("x4", "equirect") else "SDR")
+                grade="rec709" if a["kind"] in camera.SPHERICAL_KINDS else "SDR")
 
 
 def draft(cat, project, plan, folder):

@@ -32,11 +32,19 @@ $cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --json analyze --project powder-library --library
 ```
 
-Indexing recursively reads MP4 and MOV video and supported X4 INSV/LRV pairs. It also reports recognised unsupported inputs and missing or ambiguous proxies. The original and proxy count as one recording. Independent cameras retain their own clocks. The `index` command performs no model inference. Repeat `--source DIR` to add separate roots. Use `--replace-roots` with the complete new set to relink moved folders. Never overlap sources with the data directory. An unavailable root aborts discovery before replacing the previous manifest.
+Indexing recursively reads MP4 and MOV video, supported GoPro MAX originals and X4 INSV/LRV pairs. It also reports recognised unsupported inputs and missing or ambiguous proxies. The original and proxy count as one recording. Independent cameras retain their own clocks. The `index` command performs no model inference. Repeat `--source DIR` to add separate roots. Use `--replace-roots` with the complete new set to relink moved folders. Never overlap sources with the data directory. An unavailable root aborts discovery before replacing the previous manifest.
 
 By default the scanner checks file size, modification time and fingerprints of both ends. New, changed and moved files receive full SHA-256 verification. Run `index --project ID --verify` to force full hashes and stream inspection, including possible middle-only changes with preserved size and timestamps. Removed recordings leave the active manifest. Cached observations and prior edits remain on disk. A changed inventory can require a new selection.
 
 The library uses full source durations. The original `scan` and `analyze --pilot` commands keep their three-recording and 600-second boundaries. Keep pilot and library IDs distinct. Their shared data root allows exact frame reuse.
+
+### GoPro MAX import
+
+The native `gopro_max` reader accepts the GoPro MAX layout with two 4096 × 1344 HEVC tracks on the same constant frame clock. A one-frame difference at the end is allowed. Only complete pairs of frames contribute to the timeline. A same-stem `.LRV` in the same folder is an optional sidecar. Copying the `.360` alone is enough.
+
+FFmpeg decodes both rows of the equi-angular cubemap. The reader blends the overlapping lens edges and projects the requested view from those rows in memory. Preview and rendering use the same camera geometry. Source sound comes from the first audio track. The reader uses local GPMF gravity samples to level pitch and roll when available. Heading follows the camera. With missing or incompatible gravity data, the view follows the camera on all axes.
+
+If the catalogue reports an unsupported layout, export a stitched monoscopic 2:1 equirectangular MP4 with spherical metadata. Keep it in a separate source folder to avoid indexing two versions of the same take.
 
 ## Recording analysis
 

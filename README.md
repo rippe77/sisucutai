@@ -1,6 +1,6 @@
 # SisuCutAI
 
-**Find the few seconds you need in hours of footage.** SisuCutAI is a Windows command-line tool for searching large video collections, choosing camera angles and cutting films from ordinary video and Insta360 X4 recordings. Describe what you are looking for to an agent, then review the source timestamps and frames it finds.
+**Find the few seconds you need in hours of footage.** SisuCutAI is a Windows command-line tool for searching large video collections, choosing camera angles and cutting films from ordinary video, Insta360 X4 and GoPro MAX recordings. Describe what you are looking for to an agent, then review the source timestamps and frames it finds.
 
 > Find the rider in a blue jacket just before the trail splits. Show me the approach, the turn and the exit. Check the forward and rear views. Keep the original sound.
 
@@ -45,7 +45,7 @@ Setup creates a project environment and copies [the defaults](settings.example.t
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
-| GoPro MAX footage | A stitched, monoscopic 2:1 MP4 with equirectangular spherical metadata and FFmpeg with the `v360` filter. Export native `.360` files to this format first. |
+| GoPro MAX footage | Native `.360` files with two 4096 × 1344 HEVC tracks, or stitched monoscopic 2:1 MP4s with equirectangular spherical metadata. FFmpeg needs HEVC decoding for native files and the `v360` filter for stitched MP4s. |
 | Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
@@ -62,7 +62,7 @@ Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portr
 
 Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
 
-Stitched GoPro MAX MP4s retain the full sphere in the catalogue. The analysis can compare multiple viewing directions, and the film workflow accepts virtual camera keys for these assets.
+For GoPro MAX, point `index` at the folder containing the camera originals. A matching `.LRV` preview is optional. The analysis compares multiple viewing directions and the film workflow accepts virtual camera keys. Native footage uses both HEVC tracks directly and levels the horizon when frame-aligned gravity samples are available. See [GoPro MAX import](LIBRARY.md#gopro-max-import) for the supported layout.
 
 ```powershell
 $sourceDir = Read-Host 'Folder containing your recordings'

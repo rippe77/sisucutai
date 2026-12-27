@@ -31,9 +31,7 @@ def measures(cat, a):
             result.extend(part)
         cat.put("metrics", key, result)
         return result
-    raw = cat.cfg.ff("-ss", max(0, lo/1000 + media["start_s"] - media["format_start"]),
-                     "-t", (hi-lo)/1000, "-i", media["path"], "-map", f"0:{media['video_index']}",
-                     "-vf", "fps=5,scale=48:27,format=gray", "-f", "rawvideo", "-")
+    raw = cat.cfg.ff(*camera.measurement_input(media, lo, hi, "fps=5,scale=48:27,format=gray"))
     frames = np.frombuffer(raw, np.uint8).reshape((-1, 48*27)).astype(float) / 255
     sound = pcm(cat.cfg, a, lo, hi).astype(float) / 32768 if a["audio"] else []
     result = []
@@ -135,7 +133,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 failed += len(targets)
                 continue
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
-                                [384, 216, 2, 2] if a["kind"] in ("x4", "equirect") else camera.size(a), 768)
+                                [384, 216, 2, 2] if a["kind"] in camera.SPHERICAL_KINDS else camera.size(a), 768)
             pending = {}
             for target in targets:
                 t, pts = camera.nearest(frames, target)
@@ -153,7 +151,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 from .luna import LIMIT
                 batch = LIMIT
             else:
-                batch = 12 if a["kind"] in ("x4", "equirect") else 1
+                batch = 12 if a["kind"] in camera.SPHERICAL_KINDS else 1
             if todo and vision.backend != "mock":
                 print(f"{aid} | {len(todo)} missing samples", file=sys.stderr, flush=True)
             for i in range(0, len(todo), batch):

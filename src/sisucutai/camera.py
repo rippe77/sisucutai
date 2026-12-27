@@ -10,13 +10,26 @@ from PIL import Image, ImageDraw, ImageOps
 
 from .core import digest, publish, require, run
 
+SPHERICAL_KINDS = ("x4", "equirect", "gopro_max")
 VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
 FIT = {"mode": "fit", "rotation_applied": True}
 
 
 def view_map(a):
-    return VIEWS if a["kind"] in ("x4", "equirect") else {"flat": FIT}
+    return VIEWS if a["kind"] in SPHERICAL_KINDS else {"flat": FIT}
+
+
+def measurement_input(media, lo, hi, filters):
+    """Include both native MAX rows when measuring motion and contrast."""
+    if media.get("kind") == "gopro_max":
+        from . import gopro_max
+        first = gopro_max.frame_number(media, lo / 1000)
+        args = gopro_max.decoder(media, first, filters)
+    else:
+        seek = max(0, lo / 1000 + media["start_s"] - media["format_start"])
+        args = ["-ss", seek, "-i", media["path"], "-map", f"0:{media['video_index']}", "-vf", filters]
+    return [*args, "-t", (hi - lo) / 1000, "-f", "rawvideo", "-"]
 
 
 def presentation(cat, a):
@@ -84,7 +97,7 @@ def flat_frame(cfg, a, pts, frame=None):
 
 
 def recording_times(shot):
-    require(shot["kind"] in ("x4", "equirect"), "Flat clips cannot have camera keys.")
+    require(shot["kind"] in SPHERICAL_KINDS, "Flat clips cannot have camera keys.")
     return [dict(t=(shot["source_in_ms"] + k["offset_ms"]) / 1000,
                  **{p: k[p] for p in ("yaw", "pitch", "roll", "fov")},
                  **({"ease": "linear"} if shot.get("ease") == "linear" else {}))
@@ -145,15 +158,25 @@ def nvidia_clip(cfg, media, path, keys, size, original):
 
 
 def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False):
-    require(a["kind"] in ("x4", "equirect") and a["mapping"]["verified"], "Unverified spherical input.")
-    if a["kind"] == "equirect":
+    require(a["kind"] in SPHERICAL_KINDS and a["mapping"]["verified"], "Unverified spherical input.")
+    if a["kind"] in ("equirect", "gopro_max"):
         from . import equirect
+        if command == "inspect-sphere" and times:
+            samples = project(cfg, a, times, VIEWS)
+            images = [samples[t][view] for t in times for view in VIEWS]
+            labels = [f"{t / 1000:.3f}s {view}" for t in times for view in VIEWS]
+            mosaic(images, labels, 4).save(path, quality=92)
+            return {"projection": "four-directions"}
+        if a["kind"] == "gopro_max":
+            projection = "gopro-eac-stereographic"
+        else:
+            projection = "equirectangular-stereographic" if command == "reframe-clip" else "ffmpeg-v360"
         if command == "reframe-clip":
             equirect.clip(cfg, a, path, keys, size)
-            return {"projection": "equirectangular-stereographic"}
-        require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
-        equirect.sheet(cfg, a, path, keys, times, size)
-        return {"projection": "ffmpeg-v360"}
+        else:
+            require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
+            equirect.sheet(cfg, a, path, keys, times, size)
+        return {"projection": projection}
     if command == "reframe-clip" and cfg.nvidia:
         return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original)
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.
@@ -191,6 +214,14 @@ def tiles(sheet, count):
 
 def project(cfg, a, moments, view_ids, *, angles=VIEWS):
     result = {t: {} for t in moments}
+    if a["kind"] == "gopro_max":
+        from . import equirect
+        require(a["mapping"]["verified"], "Unverified GoPro MAX input.")
+        for t in moments:
+            picture, level = equirect.max_frame(cfg, a, t / 1000)
+            for name in view_ids:
+                result[t][name] = equirect.max_view(picture, level, angles[name], (384, 216))
+        return result
     lo, hi = a["range"]
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         for name in view_ids:

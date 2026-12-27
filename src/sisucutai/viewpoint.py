@@ -20,7 +20,7 @@ LAYOUT = {
     "flat": ("Each image is an upright, ordinary frame called flat. The camera cannot look outside "
              "this rectangle. Describe the composition as filmed."),
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
+LAYOUT["gopro_max"] = LAYOUT["equirect"] = LAYOUT["x4"]
 UNIT = dict(type="number", minimum=0, maximum=1)
 TAG = dict(type="string", pattern="^[a-z][a-z0-9_]{0,47}$")
 

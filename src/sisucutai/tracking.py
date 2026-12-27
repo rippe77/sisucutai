@@ -306,12 +306,12 @@ def cache_id(a, override):
 
 def option_key(project, a):
     # Keep editor overrides independent of the current inference schema.
-    source = mount_key(a) if a["kind"] in ("x4", "equirect") else digest(a["sha256"], a["range"])
+    source = mount_key(a) if a["kind"] in camera.SPHERICAL_KINDS else digest(a["sha256"], a["range"])
     return project+"/"+source
 
 
 def legacy(cat, a, choice):
-    if a["kind"] in ("x4", "equirect"):
+    if a["kind"] in camera.SPHERICAL_KINDS:
         return cat.get("tracking", digest("snow-1", mount_key(a), choice))
 
 

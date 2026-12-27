@@ -1,4 +1,4 @@
-"""Local virtual-camera projections from a stitched 360-degree recording."""
+"""Local virtual-camera projections from spherical video."""
 from io import BytesIO
 from fractions import Fraction
 from math import atan, ceil, cos, degrees, radians, sin, tan
@@ -9,6 +9,7 @@ import numpy as np
 
 from PIL import Image
 
+from . import gopro_max
 from .core import require
 
 
@@ -44,6 +45,9 @@ def filter_for(pose, size):
 
 
 def frame(cfg, asset, keys, time, size):
+    if asset["kind"] == "gopro_max":
+        picture, level = max_frame(cfg, asset, time)
+        return max_view(picture, level, aim(keys, time), size)
     duration = asset["duration_ms"] / 1000
     last_frame = duration - 1 / float(Fraction(asset["frame_rate"]))
     seek = max(0, min(time, last_frame) + asset["start_s"] - asset["format_start"])
@@ -52,6 +56,23 @@ def frame(cfg, asset, keys, time, size):
                  "-vf", filter_for(aim(keys, time), size),
                  "-c:v", "png", "-f", "image2pipe", "-")
     return Image.open(BytesIO(raw)).convert("RGB")
+
+
+def max_frame(cfg, asset, time):
+    index = gopro_max.frame_number(asset, time)
+    levels = gopro_max.levels(cfg, asset)
+    raw = cfg.ff(*gopro_max.decoder(asset, index), "-frames:v", 1, "-an",
+                 "-pix_fmt", "bgr24", "-f", "rawvideo", "-")
+    require(len(raw) == 2 * asset["height"] * asset["width"] * 3,
+            "Could not decode both GoPro MAX rows.")
+    return gopro_max.unpack(raw), levels[index] if levels is not None else None
+
+
+def max_view(picture, level, pose, size):
+    directions = rays(size, pose["fov"])
+    mapping = gopro_max.projection_map(rotate(directions, pose, level))
+    view = cv2.remap(picture, *mapping, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(cv2.cvtColor(view, cv2.COLOR_BGR2RGB))
 
 
 def sheet(cfg, asset, path, keys, times, size):
@@ -81,7 +102,7 @@ def rays(size, fov):
                      (1 - radius) / divisor), axis=-1)
 
 
-def projection_map(directions, pose, width, height):
+def rotate(directions, pose, level=None):
     yaw, pitch, roll = (radians(pose.get(axis, 0)) for axis in ("yaw", "pitch", "roll"))
     cy, sy = cos(yaw), sin(yaw)
     cp, sp = cos(pitch), sin(pitch)
@@ -91,7 +112,13 @@ def projection_map(directions, pose, width, height):
     matrix = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]], dtype=np.float32) @ np.array(
         [[1, 0, 0], [0, cp, sp], [0, -sp, cp]], dtype=np.float32) @ np.array(
         [[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]], dtype=np.float32)
-    world = cv2.transform(directions, matrix)
+    if level is not None:
+        matrix = level @ matrix
+    return cv2.transform(directions, matrix)
+
+
+def projection_map(directions, pose, width, height):
+    world = rotate(directions, pose)
     x, y, z = (world[:, :, axis] for axis in range(3))
     longitude = np.arctan2(x, z)
     latitude = np.arcsin(np.clip(y, -1, 1))
@@ -108,9 +135,19 @@ def clip(cfg, asset, path, keys, size):
     seek = max(0, start + asset["start_s"] - asset["format_start"])
     width, height = asset["width"], asset["height"]
     ffmpeg = [cfg.tool("ffmpeg"), "-nostdin", "-v", "error", "-xerror"]
-    decode = [*ffmpeg, "-ss", f"{seek:.6f}", "-i", asset["path"],
-              "-map", f"0:{asset['video_index']}", "-vf", f"fps={fps}:start_time=0",
-              "-frames:v", count, "-an", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
+    native_max = asset["kind"] == "gopro_max"
+    border = cv2.BORDER_REPLICATE if native_max else cv2.BORDER_WRAP
+    levels = None
+    if native_max:
+        first = gopro_max.frame_number(asset, start)
+        count = min(count, asset["paired_frames"] - first)
+        levels = gopro_max.levels(cfg, asset)
+        inputs = gopro_max.decoder(asset, first)
+        height *= 2
+    else:
+        inputs = ["-ss", f"{seek:.6f}", "-i", asset["path"],
+                  "-map", f"0:{asset['video_index']}", "-vf", f"fps={fps}:start_time=0"]
+    decode = [*ffmpeg, *inputs, "-frames:v", count, "-an", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
     encode = [*ffmpeg, "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}",
               "-framerate", fps, "-i", "-", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", path]
     previous = None
@@ -126,11 +163,18 @@ def clip(cfg, asset, path, keys, size):
                         pose = aim(keys, start + i / float(fps))
                         if previous is None or pose["fov"] != previous["fov"]:
                             directions = rays(size, pose["fov"])
-                        if pose != previous:
-                            mapping = projection_map(directions, pose, width, height)
-                        picture = np.frombuffer(raw, np.uint8).reshape(height, width, 3)
-                        writer.stdin.write(cv2.remap(picture, *mapping, cv2.INTER_LINEAR,
-                                                    borderMode=cv2.BORDER_WRAP).tobytes())
+                        if pose != previous or levels is not None:
+                            if native_max:
+                                level = levels[first + i] if levels is not None else None
+                                mapping = gopro_max.projection_map(rotate(directions, pose, level))
+                            else:
+                                mapping = projection_map(directions, pose, width, height)
+                        if native_max:
+                            picture = gopro_max.unpack(raw)
+                        else:
+                            picture = np.frombuffer(raw, np.uint8).reshape(height, width, 3)
+                        view = cv2.remap(picture, *mapping, cv2.INTER_LINEAR, borderMode=border)
+                        writer.stdin.write(view.tobytes())
                         previous = pose
                     writer.stdin.close()
                     require(writer.wait(timeout=120) == 0, "Could not encode the GoPro projection.")

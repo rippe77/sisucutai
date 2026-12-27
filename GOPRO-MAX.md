@@ -42,6 +42,8 @@ The spherical reader supplies views to the existing analysis and editing pipelin
 
 MP4 yaw follows the exported panorama. A fixed yaw follows any rotation already present in the export. Check moving shots, the horizon and the longitude seam in every delivery shape. The projection stage decodes in software even when NVIDIA encoding is enabled.
 
+Previews and renders select frames by their presentation timestamps, rounded to the catalogue's millisecond clock. A shot includes its start and excludes its end. Previewing the final millisecond shows the last frame inside the cut.
+
 Indexing can now include recordings that were previously unresolved. A corrected duration or a newly admitted asset can change the manifest digest. Check `catalog` and the numbered `recap` list before reusing a script. Preserve the previous script and plan when preparing a new revision. Use `catalog --project ID --backup` to take a catalogue snapshot before a large reindex.
 
 The scanner can reuse older non-spherical stream metadata. It reprobes older spherical entries. Clip keys distinguish the revised projection and colour conversion. A new clip encode does not itself require new model calls. Changes to source content, time range or analysis settings can require new observations.
@@ -57,7 +59,7 @@ Run the [offline checks](README.md#development) first. Then run the focused test
 | Check | Expected result |
 |---|---|
 | Cache compatibility | Adding the MP4 reader preserves the pre-existing X4 and flat inference keys. |
-| Pilot and framing | Both sphere inspection and the selected camera view are available. Roll agrees between stills and video. A 29.97 fps source yields its last usable frame. |
+| Pilot and framing | Both sphere inspection and the selected camera view are available. Roll agrees between stills and video. The first and last preview frames match the rendered cut at 23.976, 29.97 and 30 fps. |
 | Mixed timeline | The synthetic flat / spherical / flat film decodes to 186 frames at 30 fps over 6.2 seconds. The colour test checks both Rec. 709 tags and decoded pixels. |
 | Audio | Verified missing audio beyond the 120 ms tolerance is reported. A missing decode with later audio packets fails the render. |
 

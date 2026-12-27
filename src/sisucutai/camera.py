@@ -1,6 +1,7 @@
 """Camera-specific frame extraction and preview adapters."""
 from bisect import bisect_left
 from fractions import Fraction
+from functools import lru_cache
 from io import BytesIO
 import json
 from pathlib import Path
@@ -14,10 +15,34 @@ VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
 FIT = {"mode": "fit", "rotation_applied": True}
 REC709 = "format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+EQUIRECT_PROJECTION = "equirect-projection-4"
 
 
 def view_map(a):
     return VIEWS if a["kind"] in ("x4", "equirect") else {"flat": FIT}
+
+
+def _probe_frames(cfg, path, video_index, start_s, start_pts, time_base, lo, hi, _source_id=None):
+    data = cfg.probe(path, "-select_streams", str(video_index),
+                     "-read_intervals", f"{start_s+lo/1000}%{start_s+hi/1000+.1}",
+                     "-show_entries", "packet=pts")
+    unit = 1000 * Fraction(time_base)
+    times = sorted({int(p["pts"]) for p in data["packets"] if "pts" in p})
+    frames = [[ms, pts] for pts in times if lo <= (ms := round((pts - start_pts) * unit)) < hi]
+    require(frames, "No usable presentation timestamps in this range.")
+    return frames
+
+
+# A stitched recording can supply dozens of individually sought views per batch.
+_stitched_frames = lru_cache(maxsize=4)(_probe_frames)
+
+
+def probe_frames(cfg, m, lo, hi):
+    args = (cfg, m["path"], m["video_index"], m["start_s"], m["start_pts"], m["time_base"], lo, hi)
+    if m.get("kind") == "equirect":
+        # A file can be replaced at the same path between imports.
+        return _stitched_frames(*args, m.get("sha256") or tuple(m["quick"]))
+    return _probe_frames(*args)
 
 
 def presentation(cat, a):
@@ -27,14 +52,7 @@ def presentation(cat, a):
     key = digest(m["sha256"], lo, hi, "pts2")
     frames = cat.get("pts", key)
     if frames is None:
-        data = cat.cfg.probe(m["path"], "-select_streams", str(m["video_index"]),
-                             "-read_intervals", f"{m['start_s']+lo/1000}%{m['start_s']+hi/1000+.1}",
-                             "-show_entries", "packet=pts")
-        unit = 1000 * Fraction(m["time_base"])
-        times = sorted({int(p["pts"]) for p in data["packets"] if "pts" in p})
-        frames = [[round((pts - m["start_pts"]) * unit), pts] for pts in times
-                  if lo <= round((pts - m["start_pts"]) * unit) < hi]
-        require(frames, "No usable presentation timestamps in this range.")
+        frames = probe_frames(cat.cfg, m, lo, hi)
         cat.put("pts", key, frames)
     return frames
 

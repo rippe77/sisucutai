@@ -1,4 +1,5 @@
 """Local virtual-camera projections from a stitched 360-degree recording."""
+from bisect import bisect_left
 from io import BytesIO
 from fractions import Fraction
 from math import atan, ceil, cos, degrees, radians, sin, tan
@@ -9,7 +10,7 @@ import numpy as np
 
 from PIL import Image
 
-from .camera import REC709
+from .camera import REC709, probe_frames
 from .core import require
 
 
@@ -45,15 +46,37 @@ def filter_for(pose, size):
             "sidedata=mode=delete:type=SPHERICAL")
 
 
+def frame_window(cfg, asset, keys):
+    """Find the frames inside [start, end) using the same clock as the catalogue."""
+    lo, hi = asset.get("range", (0, asset["duration_ms"]))
+    frames = probe_frames(cfg, asset, lo, hi)
+    first = bisect_left(frames, [round(keys[0]["t"] * 1000)])
+    end = round(keys[-1]["t"] * 1000) if len(keys) > 1 else hi
+    stop = bisect_left(frames, [end])
+    require(first < stop, "No spherical frames in the selected interval.")
+    return frames, first, stop
+
+
+def seek_time(asset, pts):
+    # Seek to the actual packet, allowing for FFmpeg's microsecond rounding.
+    return max(0, float(pts * Fraction(asset["time_base"])) - asset["format_start"] - .000001)
+
+
+def output_index(asset, first_pts, pts):
+    """Match the render's zero-based, constant-rate camera timeline."""
+    return round((pts - first_pts) * Fraction(asset["time_base"]) * Fraction(asset["nominal_rate"]))
+
+
 def frame(cfg, asset, keys, time, size):
-    duration = asset["duration_ms"] / 1000
-    last_frame = asset.get("last_frame_s", duration - 1 / float(Fraction(asset["frame_rate"])))
-    # The catalogue rounds PTS and duration to milliseconds. Seek just before
-    # the rounding interval so FFmpeg does not skip the selected frame at EOF.
-    seek = max(0, min(time, last_frame) + asset["start_s"] - asset["format_start"] - .000501)
+    frames, first, stop = frame_window(cfg, asset, keys)
+    # Show the frame still on screen at this instant, never the next shot.
+    index = max(first, bisect_left(frames, [round(time * 1000) + 1], first, stop) - 1)
+    seek = seek_time(asset, frames[index][1])
+    position = output_index(asset, frames[first][1], frames[index][1])
+    pose_time = keys[0]["t"] + position / float(Fraction(asset["nominal_rate"]))
     raw = cfg.ff("-ss", f"{seek:.6f}", "-i", asset["path"],
                  "-map", f"0:{asset['video_index']}", "-frames:v", 1,
-                 "-vf", filter_for(aim(keys, time), size),
+                 "-vf", filter_for(aim(keys, pose_time), size),
                  "-c:v", "png", "-f", "image2pipe", "-")
     require(raw, "Could not decode the requested spherical frame.")
     return Image.open(BytesIO(raw)).convert("RGB")
@@ -107,14 +130,15 @@ def projection_map(directions, pose, width, height):
 
 def clip(cfg, asset, path, keys, size):
     start = keys[0]["t"]
-    length = keys[-1]["t"] - start
+    frames, first, stop = frame_window(cfg, asset, keys)
     fps = Fraction(asset["nominal_rate"])
-    count = max(1, round(length * fps))
-    seek = max(0, start + asset["start_s"] - asset["format_start"])
+    count = output_index(asset, frames[first][1], frames[stop - 1][1]) + 1
+    seek = seek_time(asset, frames[first][1])
     width, height = asset["width"], asset["height"]
     ffmpeg = [cfg.tool("ffmpeg"), "-nostdin", "-v", "error", "-xerror"]
     decode = [*ffmpeg, "-ss", f"{seek:.6f}", "-i", asset["path"],
-              "-map", f"0:{asset['video_index']}", "-vf", f"fps={fps}:start_time=0",
+              "-map", f"0:{asset['video_index']}", "-vf",
+              f"trim=end_frame={stop-first},setpts=PTS-STARTPTS,fps={fps}:start_time=0",
               "-frames:v", count, "-an", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
     encode = [*ffmpeg, "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}",
               "-framerate", fps, "-i", "-", "-vf", f"scale=out_color_matrix=bt709:out_range=tv,{REC709}",

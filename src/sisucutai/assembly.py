@@ -95,6 +95,8 @@ def draft(cat, project, plan, folder):
         frames = frame_index(s["timeline_out_ms"])-frame_index(s["timeline_in_ms"])
         key = digest("shot-v3", frames, a["sha256"], a.get("proxy", {}).get("sha256"),
                      {k:s.get(k) for k in ("kind","source_in_ms","source_out_ms","keyframes","ease","framing")})
+        if a["kind"] == "equirect":
+            key = digest(key, camera.EQUIRECT_PROJECTION)
         if cfg.nvidia:
             key = digest(key, cfg.render_id(a["kind"]), cfg.render_id("flat"))
         path = cache/(key+".mov")

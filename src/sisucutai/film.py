@@ -202,7 +202,7 @@ def clips(cat, data, original=False):
         if match_colour and a["kind"] == "flat":
             key = digest(key, "flat-rec709-1")
         if a["kind"] == "equirect":
-            key = digest(key, "equirect-projection-3")
+            key = digest(key, camera.EQUIRECT_PROJECTION)
         if cfg.nvidia:
             key = digest(key, engines[a["kind"]])
         path = cache(cfg)/(key+".mp4")

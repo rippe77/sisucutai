@@ -161,3 +161,33 @@ def test_preview_matches_render_roll_and_decodes_last_frame(tmp_path):
     preview = np.asarray(frame(cfg, a, [pose], 0, size))[:, :, ::-1]
     assert cv2.absdiff(preview, rendered).mean() < 6
     assert frame(cfg, a, [pose], (a["duration_ms"] - 1) / 1000, size).size == size
+
+
+@pytest.mark.parametrize("rate, timescale, first, start, end", [
+    ("30", 90000, 29, 967, 1967),
+    ("30000/1001", 90000, 29, 968, 1969),
+    ("30000/1001", 600, 28, 935, 1935),  # Coarse MP4 clock
+    ("24000/1001", 24000, 28, 1130, 2417),  # Cuts between frames
+])
+def test_stitched_preview_and_render_agree_at_both_cuts(tmp_path, rate, timescale, first, start, end):
+    cfg = Config(ROOT / "settings.example.toml")
+    if not cfg.tools["ffmpeg"] or not cfg.tools["ffprobe"]:
+        pytest.skip("Needs FFmpeg and FFprobe")
+    src, out, sheet = tmp_path / "cuts.mp4", tmp_path / "clip.mp4", tmp_path / "preview.jpg"
+    # Only the first and last frames inside the cut are red. Both neighbours are blue.
+    cfg.ff("-f", "lavfi", "-i", f"color=blue:s=256x128:r={rate}", "-frames:v", 65,
+           "-vf", f"drawbox=c=red:t=fill:enable='eq(n,{first})+eq(n,{first+29})'",
+           "-c:v", "libx264", "-video_track_timescale", timescale, "-output_ts_offset", 3, src)
+    asset = dict(inventory.inspect(cfg, src), kind="equirect", mapping={"verified": True})
+    keys = [dict(t=t / 1000, fov=90) for t in (start, end)]
+    offsets = [0, (end - start) // 2, end - start - 1]
+    camera.native(cfg, asset, "preview-reframe", sheet, keys, offsets)
+    with Image.open(sheet) as image:
+        preview = [tile.getpixel((192, 108)) for tile in camera.tiles(image, len(offsets))]
+    camera.native(cfg, asset, "reframe-clip", out, keys, size=(160, 90), original=True)
+    raw = cfg.ff("-i", out, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    rendered = np.frombuffer(raw, np.uint8).reshape(-1, 90, 160, 3)
+    assert len(rendered) == 30
+    expected = [0, 2, 0]  # red, blue, red
+    assert np.argmax(preview, axis=1).tolist() == expected
+    assert np.argmax(rendered[[0, 15, -1], 45, 80], axis=1).tolist() == expected

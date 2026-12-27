@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from sisucutai import camera, finish, inventory, luna, tracking
-from sisucutai.core import Config, ROOT, ScoutError, digest
+from sisucutai.core import Config, ROOT, ScoutError, digest, publish
 from sisucutai.equirect import aim, clip, frame, projection_map, rays
 
 
@@ -114,6 +114,34 @@ def test_spherical_clip_uses_rec709_for_saturated_colours(tmp_path):
         color_space="bt709", color_range="tv", color_transfer="bt709", color_primaries="bt709")
     raw = cfg.ff("-i", out, "-frames:v", 1, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
     assert raw[0] > 245 and max(raw[1:3]) < 8
+
+
+def test_mixed_film_keeps_all_frames_across_colour_changes(tmp_path, monkeypatch):
+    cfg = Config(ROOT / "settings.example.toml")
+    if not cfg.tools["ffmpeg"] or not cfg.tools["ffprobe"]:
+        pytest.skip("Needs FFmpeg and FFprobe")
+    cfg.root = tmp_path
+    src, audio = tmp_path / "input.mp4", tmp_path / "silence.wav"
+    cfg.ff("-f", "lavfi", "-i", "testsrc2=s=320x160:r=30:d=6", "-c:v", "libx264", src)
+    cfg.ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", 6.2, audio)
+    monkeypatch.setattr(finish, "lettering", lambda size, path, *_: Image.new("RGBA", size).save(path))
+    monkeypatch.setattr(finish, "mix", lambda *_: audio)
+    base = inventory.inspect(cfg, src)
+    assets = {k: dict(base, kind=k, sha256=k, mapping={"verified": True}) for k in ("flat", "equirect")}
+    cat = SimpleNamespace(cfg=cfg, inventory=lambda _: dict(id="id", assets=assets), put=lambda *args: None)
+    shots = []
+    elapsed = 0
+    for kind, start, end in [("flat", 0, 3000), ("equirect", 0, 200), ("flat", 3000, 6000)]:
+        elapsed += end - start
+        shots.append(dict(shot_id=str(elapsed), kind=kind, asset_id=kind, source_in_ms=start,
+                          source_out_ms=end, timeline_out_ms=elapsed))
+    shots[1]["keyframes"] = [dict(offset_ms=t, **camera.VIEWS["v1"]) for t in (0, 200)]
+    script = dict(manifest="id", title=[], credit="", name="test", license="", title_time=[0, 1],
+                  aspect="16:9")
+    data = dict(script=script, shots=shots, project="test", edit="mixed", revision=1, size=[320, 180])
+    publish(tmp_path / "preview.json", dict(plan=digest(data)))
+    output = finish.render(cat, data, tmp_path)["video"]
+    assert int(cfg.probe(output)["streams"][0]["nb_frames"]) == 186
 
 
 def test_preview_matches_render_roll_and_decodes_last_frame(tmp_path):

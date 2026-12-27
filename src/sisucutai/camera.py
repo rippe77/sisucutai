@@ -13,6 +13,7 @@ from .core import digest, publish, require, run
 VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
 FIT = {"mode": "fit", "rotation_applied": True}
+REC709 = "format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
 
 
 def view_map(a):

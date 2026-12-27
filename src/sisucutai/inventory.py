@@ -222,6 +222,18 @@ def file_hash(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def import_questions(assets, previous):
+    """Ask once per batch of new originals, outside the saved manifest and media job."""
+    ids = sorted(aid for aid, a in assets.items() if a["kind"] == "x4" and aid not in previous)
+    if not ids:
+        return {}
+    return {"x4_lens_question": {
+        "asset_ids": ids,
+        "question": "Did you use bare lenses, lens guards or ND filters on the Insta360 X4 for these recordings? "
+                    "You can also say if the setup varied or you are unsure.",
+    }}
+
+
 def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
     library = roots is not None
     require(library or not cat.get("roots", project), "Use index to rescan a library.")
@@ -353,7 +365,8 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
     if library:
         summary.update(reused_files=reused, hashed_files=hashed)
         return dict(assets=assets, id=identity, summary=summary)
+    previous = cat.get("manifest", project, {}).get("assets", {})
     cat.put("manifest", project, dict(assets=assets, id=identity, summary=summary))
     cat.put("scan_options", project, options)
     publish(cfg.analysis_dir(project) / "manifest.json", summary)
-    return summary
+    return summary | import_questions(assets, previous)

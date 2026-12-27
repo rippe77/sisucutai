@@ -27,7 +27,7 @@ def archive(tmp_path, monkeypatch):
     def inspect(cfg, path):
         return dict(path=str(path), quick=inventory.fingerprint(path), duration_ms=130000,
                     start_s=0, frame_rate="25/1", video_index=0, audio=None, width=20, height=10,
-                    layout=[[20, 10]], rotation=0, sar="1:1", spherical=False,
+                    layout=[[20, 10]], rotation=0, sar="1:1", spherical=False, creation_time=None,
                     colour=dict(color_transfer=None, color_primaries=None, color_space=None))
 
     monkeypatch.setattr(inventory, "inspect", inspect)
@@ -48,6 +48,33 @@ def archive(tmp_path, monkeypatch):
         yield cat, a.parent, b
     finally:
         cat.db.close()
+
+
+def test_lens_question_groups_new_verified_x4_originals(archive, monkeypatch, tmp_path):
+    cat, _, folder = archive
+    cat.cfg.tools["reframe360"] = "mock"
+    monkeypatch.setattr(inventory, "align", lambda cfg, a: {"verified": True})
+    assert "x4_lens_question" not in library.index(cat, "p", [folder])
+
+    for i in range(3):
+        (folder/f"VID_20260101_120000_00_00{i}.insv").write_bytes(f"original {i}".encode())
+        if i < 2:
+            (folder/f"LRV_20260101_120000_01_00{i}.lrv").write_bytes(f"proxy {i}".encode())
+    result = library.index(cat, "p")
+    assert result["unresolved_count"] == 1
+    ids = result["x4_lens_question"]["asset_ids"]
+    assert len(ids) == 2 and all(aid.startswith("x4-") for aid in ids)
+    assert "lens guards" in result["x4_lens_question"]["question"]
+    assert "x4_lens_question" not in cat.get("manifest", "p")["summary"]
+
+    relocated = folder.rename(tmp_path/"moved")
+    (relocated/"LRV_20260101_120000_01_000.lrv").write_bytes(b"new proxy")
+    assert "x4_lens_question" not in library.index(cat, "p", [relocated], replace=True)
+    (relocated/"LRV_20260101_120000_01_002.lrv").write_bytes(b"missing proxy")
+    (relocated/"VID_20260101_120000_00_001.insv").write_bytes(b"replacement original")
+    new = library.index(cat, "p")["x4_lens_question"]["asset_ids"]
+    assert len(new) == 2 and set(new).isdisjoint(ids)
+    assert "x4_lens_question" not in library.index(cat, "p", verify=True)
 
 
 def test_incremental_roots_dedup_relink_and_offline(archive, tmp_path):

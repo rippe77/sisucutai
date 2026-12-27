@@ -141,6 +141,8 @@ def test_silent_clock_needs_motion(local):
     shutil.copyfile(proxy,original)
     summary = inventory.scan(cat,"p")
     assert summary["asset_count"] == 1
+    assert summary["x4_lens_question"]["asset_ids"] == [summary["coverage"][0]["asset_id"]]
+    assert "x4_lens_question" not in inventory.scan(cat, "p")
     mapping = summary["coverage"][0]["mapping"]
     assert mapping["verified"] and mapping["method"] == "lens motion correlation"
     assert [r["lag_ms"] for r in mapping["anchors"]] == [0,0,0]

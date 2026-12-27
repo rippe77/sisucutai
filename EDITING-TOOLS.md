@@ -167,6 +167,14 @@ Set `"title_style": "ridge"` and supply three strings in `title` for a small hea
 
 ## X4 lens alignment
 
+Ask the editor first, as soon as the import identifies new X4 recordings. Both `index` and pilot `scan` return one `x4_lens_question` with the affected `asset_ids`. The CLI returns JSON without waiting for input. The agent asks in the editor's language, skipping recordings already covered by an explicit answer.
+
+> Did you use bare lenses, lens guards or ND filters on the Insta360 X4 for these recordings? You can also say if the setup varied or you are unsure.
+
+Record the answer in the private project report against the listed IDs. For a mixed batch, ask which recordings used each setup. Leave uncertain recordings marked unknown. A previous shoot's setup and the camera's automatic selection do not confirm what was fitted. If the editor is unsure, use the comparison below before choosing a profile.
+
+For new film scripts on the native video adapter, apply the confirmed `bare`, `guard` or `nd` profile to each matching asset in both formats. Keep unresolved cases on `auto` pending review. Leave earlier revisions intact.
+
 If a horizon doubles or the snow bends in a narrow moving strip, check optics before making large camera moves. Compare the same frames, projection, field of view and direction on the original INSV with reframe360 recording-inspect and the --original option. Try --lens-profile auto, bare and guard. Compare several moving frames per recording, especially where a ridge, pole or backpack crosses the seam. The red overlay in a full-sphere inspection marks the seam. A visible seam crossing alone does not establish a defect.
 
 In a film script, set `"lens_profiles": {"x4-asset-id": "bare"}` using actual asset IDs from the project. Omitted recordings keep `auto`. The native video adapter accepts `auto`, `bare`, `guard` and `nd` for X4 sources. The legacy software adapter only supports `auto`. Choose the profile for each recording from the physical setup and comparison frames. A profile applies to both the video preview and final projection, with independent cache entries. Existing analysis sheets and old masters remain unchanged. Review borderline frames in the decoded export. If nearby objects still split because of parallax, change the view, move the cut or use a different section of the recording.

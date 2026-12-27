@@ -87,6 +87,8 @@ Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portr
 
 Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
 
+For new Insta360 X4 recordings, the agent asks once per import whether you used bare lenses, lens guards or ND filters. Tell it if the setup varied or you are unsure. When running the CLI directly, look for [`x4_lens_question`](EDITING-TOOLS.md#x4-lens-alignment) in the import result.
+
 ```powershell
 $sourceDir = Read-Host 'Folder containing your recordings'
 & $cut --json index --project weekend --source $sourceDir

@@ -77,7 +77,7 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None):
     publish(cat.cfg.analysis_dir(project)/"manifest.json", summary)
     return {k: v for k, v in summary.items() if k not in ("coverage", "kinds")} | dict(
         project=project, roots=len(roots), ready=ready, pending=len(assets)-ready,
-        unresolved_count=len(summary["unresolved"]))
+        unresolved_count=len(summary["unresolved"])) | inventory.import_questions(assets, prior)
 
 
 def projects(cat):

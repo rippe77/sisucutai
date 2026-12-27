@@ -4,6 +4,8 @@ Read `README.md` first. Use the agent and CLI as the interface. Read `LIBRARY.md
 
 ## Editing and framing
 
+On import, check `index` or pilot `scan` for `x4_lens_question`. Ask the editor once about the [X4 lens setup](EDITING-TOOLS.md#x4-lens-alignment) for the new batch before analysis, unless they already told you. Save the answer by asset ID in the private project report. Check it again when preparing a film.
+
 Use [the editing tools](EDITING-TOOLS.md) for general sampling, local audio, tracking and project feedback. Read active decisions with `feedback --project ID` before choosing shots. Record the editor's explicit decisions against a known shot, source range or tag. Preserve earlier plans and update the project report for decisions that need narrative context.
 
 Before selecting, framing, cutting or reviewing footage, read [EDITING.md](EDITING.md). Use it across all five roles. On resumption, recover the active brief, editor feedback, last delivered revision and its plan from the project report. Keep project details and new decisions in that report using the [handoff checklist](EDITING.md#leave-a-handoff).

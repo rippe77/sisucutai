@@ -6,6 +6,12 @@
 
 Once the footage is analysed, you can search for subjects, actions, places in a scene, spoken words or sounds. The local catalogue keeps the evidence for future cuts. A new brief or a portrait version can reuse the same observations.
 
+## Why SisuCutAI?
+
+**Sisu** is a Finnish word for the grit to keep going when things get tough. It takes a little sisu to sift through hours of footage for those few seconds when a skier nails a turn. **Cut** is the edit you make from moments like that. **AI** helps you find them.
+
+On the command line, the name is `sisucutai`.
+
 ## An example from the field
 
 [Watch Hokkaido 2026 Recap | Ski Touring & Freeride on YouTube](https://www.youtube.com/watch?v=tojwmudjbBs)

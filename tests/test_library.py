@@ -50,6 +50,22 @@ def archive(tmp_path, monkeypatch):
         cat.db.close()
 
 
+def test_stitched_spherical_mp4_indexes_without_x4_proxy(archive, monkeypatch):
+    cat, root, _ = archive
+    inspect = inventory.inspect
+
+    def spherical(cfg, path):
+        return dict(inspect(cfg, path), spherical=True, equirect=True)
+
+    monkeypatch.setattr(inventory, "inspect", spherical)
+    cat.cfg.tools["reframe360"] = None
+    info = library.index(cat, "p", [root])
+    assert info["asset_count"] == 3 and not info["unresolved"]
+    for asset in cat.inventory("p")["assets"].values():
+        assert asset["kind"] == "equirect" and "proxy" not in asset
+        assert set(camera.view_map(asset)) == {"v1", "v2", "v3", "v4"}
+
+
 def test_incremental_roots_dedup_relink_and_offline(archive, tmp_path):
     cat, a, b = archive
     shutil.copyfile(b/"clip 4.mp4", b/"duplicate.mp4")

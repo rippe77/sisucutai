@@ -45,6 +45,7 @@ Setup creates a project environment and copies [the defaults](settings.example.t
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
+| GoPro MAX footage | A stitched, monoscopic 2:1 MP4 with equirectangular spherical metadata and FFmpeg with the `v360` filter. Export native `.360` files to this format first. |
 | Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
@@ -60,6 +61,8 @@ Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portr
 ### Search your own library
 
 Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
+
+Stitched GoPro MAX MP4s retain the full sphere in the catalogue. The analysis can compare multiple viewing directions, and the film workflow accepts virtual camera keys for these assets.
 
 ```powershell
 $sourceDir = Read-Host 'Folder containing your recordings'

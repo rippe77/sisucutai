@@ -16,7 +16,7 @@ FIT = {"mode": "fit", "rotation_applied": True}
 
 
 def view_map(a):
-    return VIEWS if a["kind"] == "x4" else {"flat": FIT}
+    return VIEWS if a["kind"] in ("x4", "equirect") else {"flat": FIT}
 
 
 def presentation(cat, a):
@@ -84,7 +84,7 @@ def flat_frame(cfg, a, pts, frame=None):
 
 
 def recording_times(shot):
-    require(shot["kind"] == "x4", "Flat clips cannot have camera keys.")
+    require(shot["kind"] in ("x4", "equirect"), "Flat clips cannot have camera keys.")
     return [dict(t=(shot["source_in_ms"] + k["offset_ms"]) / 1000,
                  **{p: k[p] for p in ("yaw", "pitch", "roll", "fov")},
                  **({"ease": "linear"} if shot.get("ease") == "linear" else {}))
@@ -145,7 +145,15 @@ def nvidia_clip(cfg, media, path, keys, size, original):
 
 
 def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False):
-    require(a["kind"] == "x4" and a["mapping"]["verified"], "Unverified X4 input.")
+    require(a["kind"] in ("x4", "equirect") and a["mapping"]["verified"], "Unverified spherical input.")
+    if a["kind"] == "equirect":
+        from . import equirect
+        if command == "reframe-clip":
+            equirect.clip(cfg, a, path, keys, size)
+            return {"projection": "equirectangular-stereographic"}
+        require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
+        equirect.sheet(cfg, a, path, keys, times, size)
+        return {"projection": "ffmpeg-v360"}
     if command == "reframe-clip" and cfg.nvidia:
         return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original)
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.

@@ -37,7 +37,7 @@ def files(root):
                          and not (Path(folder, n) / "scout.sqlite").exists())
         for name in sorted(names):
             p = Path(folder, name)
-            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts"):
+            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts", ".360"):
                 if name.lower() == "draft.mp4" and (p.parent / "plan.json").exists():
                     continue
                 yield p
@@ -106,6 +106,11 @@ def inspect(cfg, path):
                 creation_time=fmt.get("tags", {}).get("creation_time"),
                 spherical=any("spherical" in str(d.get("side_data_type", "")).lower()
                               for d in v.get("side_data_list", [])),
+                equirect=any(d.get("projection") == "equirectangular"
+                             and all(d.get(axis, 0) == 0 for axis in ("yaw", "pitch", "roll"))
+                             for d in v.get("side_data_list", []))
+                         and not any(d.get("side_data_type") == "Stereo 3D"
+                                     for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)
 
@@ -255,12 +260,12 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         return content
 
     def metadata(path, content):
-        saved = cat.get("stream_v1", content) if library and not verify else None
+        saved = cat.get("stream_v2", content) if library and not verify else None
         if saved:
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)
         if library:
-            cat.put("stream_v1", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
+            cat.put("stream_v2", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
         return result
 
     def issue(ref, reason):
@@ -280,7 +285,9 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         require(kind in ("x4", "flat") and (kind == "x4") == (ext == ".insv"),
                 "Only INSV originals may use X4 projection. Never force a lens stream to flat.")
         if ext not in (".insv", ".mov", ".mp4"):
-            issue(digest(rel)[:12], "Unsupported container.")
+            reason = ("Export the GoPro MAX recording as a stitched equirectangular MP4."
+                      if ext == ".360" else "Unsupported container.")
+            issue(digest(rel)[:12], reason)
             continue
         content = identify(path)
         key = kind + "-" + content[:20]
@@ -294,12 +301,20 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
                 "Choose a smaller sample folder.", "PILOT_LIMIT")
         try:
             a = metadata(path, content)
+            if kind == "flat" and ext == ".mp4" and not opt.get("kind") and a.get("equirect"):
+                require(len(a["layout"]) == 1 and a["width"] == 2*a["height"] and not a["rotation"],
+                        "Unsupported equirectangular layout.")
+                kind, key = "equirect", "equirect-" + content[:20]
+                if key in assets:
+                    duplicates += 1
+                    continue
+                a["mapping"] = {"verified": True}
             a.update(kind=kind, asset_id=key, sha256=content)
             check_colour(a)
             if kind == "flat":
                 require(not a["spherical"] and (len(a["layout"]) == 1 or opt.get("kind") == "flat"),
                         "Ambiguous streams or spherical metadata. Inspect before overriding a multi-track file.")
-            else:
+            elif kind == "x4":
                 pairs = pairs_by_key.get(pair_key(path), [])
                 used.update(pairs)
                 require(len(pairs) == 1, "Missing or ambiguous LRV pair.")

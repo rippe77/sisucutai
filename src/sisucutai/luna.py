@@ -24,6 +24,7 @@ LAYOUT = {
            "v3 bottom left and v4 bottom right. The four views are simultaneous."),
     "flat": "Each image has one upright view called flat.",
 }
+LAYOUT["equirect"] = LAYOUT["x4"]
 
 
 def environment():

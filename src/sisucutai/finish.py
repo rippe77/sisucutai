@@ -22,7 +22,7 @@ def sound(cfg, a, start, n):
                  "highpass=f=105:p=2,highpass=f=67:p=2", "-ac", 2, "-t", n/RATE,
                  "-f", "f32le", "-")
     samples = np.frombuffer(raw, np.float32).reshape(-1, 2)
-    require(len(samples) >= n-.12*RATE, "Source audio ended too early.")
+    require(a["kind"] == "equirect" or len(samples) >= n-.12*RATE, "Source audio ended too early.")
     return np.pad(samples[:n], ((0,max(0,n-len(samples))),(0,0)))
 
 

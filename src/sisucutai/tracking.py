@@ -35,7 +35,7 @@ def video(path):
 
 
 def mount_key(a):
-    return digest(a["sha256"], a["proxy"]["sha256"], a["range"], SIDE, FOV,
+    return digest(a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV,
                   "first-60s-six448-v1", luna.MODEL, luna.EFFORT, PROMPT, SCHEMA)
 
 
@@ -306,12 +306,12 @@ def cache_id(a, override):
 
 def option_key(project, a):
     # Keep editor overrides independent of the current inference schema.
-    source = mount_key(a) if a["kind"] == "x4" else digest(a["sha256"], a["range"])
+    source = mount_key(a) if a["kind"] in ("x4", "equirect") else digest(a["sha256"], a["range"])
     return project+"/"+source
 
 
 def legacy(cat, a, choice):
-    if a["kind"] == "x4":
+    if a["kind"] in ("x4", "equirect"):
         return cat.get("tracking", digest("snow-1", mount_key(a), choice))
 
 
@@ -371,7 +371,7 @@ def split(a, labels, override):
 
 def measure(cat, a, signal, check):
     """Separate the physical measurements from the mounting and activity policy."""
-    key = digest("motion-2", a["sha256"], a["proxy"]["sha256"], a["range"], SIDE, FOV, signal)
+    key = digest("motion-2", a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV, signal)
     points = cat.get("motion", key)
     if points is not None:
         return points

@@ -77,7 +77,7 @@ def signature(a):
 
 def combined_policy(kind):
     return digest("combined-1", luna.MODEL, BASE_EFFORT, PROMPT, TURN, FRAMING,
-                  tiered.PANELS if kind == "x4" else recap.LAYOUT[kind],
+                  tiered.PANELS if kind in ("x4", "equirect") else recap.LAYOUT[kind],
                   conversation_schema(kind,luna.LIMIT,combined=True), recording_context.GUIDANCE)
 
 
@@ -92,7 +92,7 @@ def observe(images, kind, times, stage, thread, client, profile=None):
         images = [tiered.sheet(im) for im in images]
     else:
         layout = recap.LAYOUT[kind]
-        if combined and kind == "x4":
+        if combined and kind in ("x4", "equirect"):
             layout = tiered.PANELS
             images = [tiered.sheet(im) for im in images]
         prompt = PROMPT.format(count=n, layout=layout) + TURN.format(times=times, stage=stage)

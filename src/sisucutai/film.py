@@ -127,8 +127,22 @@ def plan(cat, project, script, edit, revision):
     feedback.constrain(decisions, shots, edit)
     wider = {entry["id"] for entry in decisions if entry["action"] == "wider"}
     portrait = script["aspect"] == "9:16"
+    profiles = script.get("lens_profiles", {})
+    require(isinstance(profiles, dict) and all(
+            aid in inv["assets"] and inv["assets"][aid]["kind"] == "x4" and profile in camera.LENS_PROFILES
+            for aid,profile in profiles.items()),
+            "Use X4 asset IDs and auto, bare, guard or nd in lens_profiles.")
+    require(cat.cfg.nvidia or all(p == "auto" for p in profiles.values()),
+            "Explicit lens profiles require the native video adapter.")
+    linear = script.get("linear_shots", [])
+    require(isinstance(linear, list) and all(isinstance(s, str) and s in
+            {cut["shot_id"] for cut in shots if cut["mode"] == "keys"} for s in linear),
+            "Use manual shot IDs in linear_shots.")
     for shot in shots:
         a = inv["assets"][shot["asset_id"]]
+        profile = profiles.get(shot["asset_id"], "auto")
+        if profile != "auto":
+            shot["lens_profile"] = profile
         expand = bool(wider.intersection(shot.get("feedback_ids", [])))
         if shot["mode"] == "track":
             follow.direct(cat, a, shot, portrait, expand)
@@ -148,7 +162,7 @@ def plan(cat, project, script, edit, revision):
         if shot["mode"] != "keys" and expand:
             for key in shot["keyframes"]:
                 key["fov"] = min(300, round(key["fov"] * 1.12, 2))
-        shot["ease"] = "linear" if points else "smooth"
+        shot["ease"] = "linear" if points or shot["shot_id"] in linear else "smooth"
     data = dict(script=script, shots=shots, project=project, edit=identifier(edit), revision=revision,
                 size=list(SIZES[script["aspect"]]))
     if duck_db or script.get("subtitles"):
@@ -174,6 +188,12 @@ def clips(cat, data, original=False):
         length = (shot["source_out_ms"]-shot["source_in_ms"])/1000
         key = digest("film-v1", original, size, a["sha256"], a.get("proxy", {}).get("sha256"),
                      shot["source_in_ms"], shot["source_out_ms"], shot.get("keyframes"), shot.get("ease"))
+        # Keep old auto renders reusable. Corrected optics require different pixels in both stages.
+        profile = shot.get("lens_profile", "auto")
+        if profile != "auto":
+            require(cfg.nvidia and a["kind"] == "x4" and profile in camera.LENS_PROFILES,
+                    "Explicit lens profiles require an X4 and the native video adapter.")
+            key = digest(key, "lens-profile-v1", profile)
         if isinstance(shot.get("framing"),dict):
             key = digest(key,"tracked-flat-1",shot["framing"])
         if cfg.nvidia:
@@ -186,7 +206,7 @@ def clips(cat, data, original=False):
             facts = {}
             if a["kind"] == "x4":
                 facts = camera.native(cfg, a, "reframe-clip", tmp, camera.recording_times(shot),
-                                      size=size, original=original)
+                                      size=size, original=original, lens_profile=profile)
             else:
                 width,height = size if original else tuple(i//3 for i in size)
                 cfg.ff(*cfg.decode_args(), "-ss", shot["source_in_ms"]/1000, "-i", a["path"], "-t", length,

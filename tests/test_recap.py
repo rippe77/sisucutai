@@ -74,6 +74,25 @@ def test_search_reuses_evidence_and_suppresses_nearby_hits():
     assert recap.search(result, "skinning")["items"] == []
 
 
+def test_search_reserves_spray_bonus_for_powder_requests():
+    rows = [dict(t=t, cue="Snow spray", activity="skiing", mount="selfie",
+                 value=score, spray=amount, depth=amount, tags=["edge_turn"])
+            for t,score,amount in [(100,8,1),(8200,7,4)]]
+    batch = dict(items=rows,usage=dict(input_tokens=1,output_tokens=1,cached_input_tokens=0))
+    result = dict(ready=1, images=2, videos=[
+        dict(asset_id="A",number=1,measurements=65,batches=[batch])])
+    assert recap.search(result, "edge turn")["items"][0]["t"] == 100
+    assert recap.search(result, "snow spray")["items"][0]["t"] == 8200
+
+
+def test_detail_covers_quiet_pole_reveal():
+    from sisucutai import adaptive
+    item = dict(t=5100, value=5, confidence=1, visibility=1, activity="standing")
+    assert not adaptive.detail([item],0,16000)
+    assert adaptive.detail([dict(item,tags=["elevated_pole"])],0,16000) == [
+        4350,4600,4850,5350,5600,5850]
+
+
 def test_uhd_plans_and_wide_ski_camera_preserve_old_revisions():
     points = [[0,172,-11,110],[2000,-175,-14,110]]
     shot = dict(source_in_ms=0,source_out_ms=2000,mode="route",guide=[])
@@ -195,3 +214,19 @@ def test_delayed_first_frame_is_kept_in_both_shapes(tmp_path,monkeypatch):
             assert rerun["delivery"] == "approved.mp4" and rerun["human_approval"] == "approved"
     finally:
         cat.db.close()
+
+
+
+def test_negated_event_does_not_count_as_a_positive_search_hit():
+    rows = [dict(t=t,cue=cue,activity="skiing",mount="selfie",value=6,spray=0,depth=0)
+            for t,cue in [(100,"Clean turns. No fall is evident."),
+                          (6200,"No obvious spray, but a fall without injury."),
+                          (12100,"The shadow falls across the slope near the fall line."),
+                          (19000,"A waterfall behind the trees.")]]
+    batch = dict(items=rows,usage=dict(input_tokens=0,output_tokens=0,cached_input_tokens=0))
+    result = dict(ready=1,images=2,videos=[
+        dict(asset_id="A",number=1,measurements=65,batches=[batch])])
+    assert [s["t"] for s in recap.search(result,"fall")["items"]] == [6200]
+    assert [s["t"] for s in recap.search(result,"no fall")["items"]] == [100]
+    assert not recap.search(result,"spray")["items"]
+    assert rows[0]["cue"].endswith("No fall is evident.")

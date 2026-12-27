@@ -13,13 +13,16 @@ from .core import digest, load, publish, require, retain_review
 RATE = 48000
 
 
-def sound(cfg, a, start, n):
+def sound(cfg, a, start, n, wind_filter=False):
     if not a["audio"]:
         return np.zeros((n, 2), np.float32)
     at = start + a["start_s"]
+    require(type(wind_filter) is bool, "Use true or false for wind_filter.")
+    filters = ("highpass=f=190:p=2,highpass=f=140:p=2" if wind_filter else
+               "highpass=f=105:p=2,highpass=f=67:p=2")
     raw = cfg.ff("-ss", max(0,at-a["format_start"]), "-copyts", "-i", a["path"],
                  "-map", "0:a:0", "-af", f"asetpts=PTS-({at})/TB,aresample=48000:first_pts=0,"
-                 "highpass=f=105:p=2,highpass=f=67:p=2", "-ac", 2, "-t", n/RATE,
+                 f"{filters}", "-ac", 2, "-t", n/RATE,
                  "-f", "f32le", "-")
     samples = np.frombuffer(raw, np.float32).reshape(-1, 2)
     require(len(samples) >= n-.12*RATE, "Source audio ended too early.")
@@ -39,7 +42,7 @@ def mix(cat, data, folder):
     for shot in data["shots"]:
         n = (shot["source_out_ms"]-shot["source_in_ms"])*48
         a = assets[shot["asset_id"]]
-        samples = sound(cfg, a, shot["source_in_ms"]/1000, n)
+        samples = sound(cfg, a, shot["source_in_ms"]/1000, n, script.get("wind_filter", False))
         db = rms_db(samples)
         # Limit gain on quiet shots, preserve short impacts and ease through hard cuts.
         samples *= 10**(min(16,-23-db)/20)
@@ -121,6 +124,50 @@ def lettering(size, path, title, credit=False, detail=""):
     base.save(path)
 
 
+def ridge_card(size, path, lines, closing=False):
+    """Keep place titles clear of the lower part of a follow shot."""
+    w, h = size
+    portrait = h > w
+    require(isinstance(lines, list) and len(lines) == 3 and
+            all(isinstance(s, str) and 0 < len(s) <= 64 for s in lines),
+            "The ridge style needs three short lines per card.")
+    scale = min(size) / 1080
+    canvas = Image.new("RGBA", size, (0,0,0,0))
+    draw = ImageDraw.Draw(canvas)
+    span = int(h * (.50 if portrait else .65))
+    for y in range(span):
+        a = round(156 * (.5 + .5 * np.cos(np.pi*y/span)))
+        pos = h-y-1 if closing else y
+        draw.line((0,pos,w,pos), fill=(6,26,45,a))
+    cx = w / 2
+    cy = h * ((.755 if portrait else .795) if closing else (.246 if portrait else .272))
+    unit = (.77 if closing else 1.) * scale
+
+    def label(text, face, height, tracking, offset, width, colour="white"):
+        gap = tracking*unit
+        font = ImageFont.truetype(str(Path("C:/Windows/Fonts")/face), max(1, round(height*unit)))
+        def length():
+            return sum(font.getlength(ch) for ch in text) + gap*(len(text)-1)
+        ratio = min(1., w*width/length())
+        gap *= ratio
+        font = font.font_variant(size=max(1, int(font.size*ratio)))
+        x = cx-length()/2
+        for ch in text:
+            draw.text((round(x),round(cy+unit*offset)), ch, font=font, anchor="lm", fill=colour,
+                      stroke_width=max(1,round(scale*.65)), stroke_fill=(8,28,40,65))
+            x += font.getlength(ch) + gap
+
+    label(lines[0], "segoeuib.ttf", 33, 10, -95, .76)
+    label(lines[1], "segoeuib.ttf", 143, 4, 0, .855 if portrait else .72)
+    label(lines[2], "segoeui.ttf", 29 if not closing else 35, 4, 101, .84)
+    for sign in (-1,1):
+        start = cx + sign*min(.34*w, 240*unit)
+        end = start + sign*min(.064*w, 105*unit)
+        draw.line((start,cy-95*unit,end,cy-95*unit), fill=(147,235,237,240),
+                  width=max(1,round(3*scale)))
+    canvas.save(path)
+
+
 def align_clocks(cfg, paths):
     """The concat demuxer interprets every segment in the first stream's time base."""
     aligned = []
@@ -153,8 +200,15 @@ def render(cat, data, folder):
     size = film.output_size(data)
     seconds = data["shots"][-1]["timeline_out_ms"]/1000
     intro, outro = folder/"title.png", folder/"credit.png"
-    lettering(size, intro, script["title"])
-    lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
+    if script.get("title_style") == "ridge":
+        ridge_card(size, intro, script["title"])
+        if "end_card" in script:
+            ridge_card(size, outro, script["end_card"], True)
+        else:
+            lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
+    else:
+        lettering(size, intro, script["title"])
+        lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
     audio = mix(cat, data, folder)
     sources = film.clips(cat, data, original=True)
     if cfg.nvidia:

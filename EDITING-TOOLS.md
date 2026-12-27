@@ -144,3 +144,29 @@ Record explicit decisions for the current project. Use either an exact shot in a
 Set credit to the actual on-screen music line, credit_detail to an optional second line, and license to the full metadata comment. Verify the required wording for the selected track. A missing second line stays blank.
 
 Each QA pass recomputes technical measurements. A matching video hash preserves visual review, approval, delivery, notes and listening information. If the bytes change or an old report lacks a verifiable hash, the old report is saved under qa-history and the new review starts pending. Inspect the decoded file and listen before marking those tasks complete.
+
+## Searching snow footage and moving camera views
+
+A turn on firm snow, a steady climb or a panorama can be a highlight even when the skis throw up no snow. Use short English searches such as `wind ripples`, `skinning`, `edge turn` or `ridge reveal`. A camera may show surface texture, tracks and flying snow. Those clues alone cannot establish hardness, depth or snow stability. The search applies its spray and depth bonus only to explicit powder-related requests. Negated clauses such as “no fall is evident” are normally excluded from a positive search. Review candidates in context because wording can still be ambiguous.
+
+For a new general pass, the framing prompt distinguishes a possible elevated pole from a view of uncertain origin. A skier may be visible only in the lower panel. Check that panel before selecting a static horizon. A full, unrestricted general run also checks cached X4 sheets for movement around stationary subjects on snow. To run just the local check on an existing adaptive project and refresh the gallery, use the following commands.
+
+```powershell
+& $cut --json recap --project $projectId --refresh-sweeps --query 'camera sweep'
+& $cut --json recap --project $projectId --query 'orbit candidate'
+```
+
+The local check follows a compact dark foreground region in the downward projection. It looks for a sustained change in relative yaw or a large change in elevation angle across at least three samples. It saves candidate intervals in SQLite independently of the model labels. Search results include a `sweep_candidate` field. Its evidence rows give source milliseconds, world yaw and pitch in degrees. Inspect the actual movement before setting camera keys. A moving person, camera tilt or another object can produce similar geometry. A “height change” is a change in apparent angle. The detector cannot measure altitude, prove a drone was used or distinguish all mounts. A missing sheet, a similar background or a gap between samples can hide a move. This check uses existing images and makes no model calls.
+
+## Film script options for exposed terrain
+
+Use `"wind_filter": true` for a stronger high-pass filter on natural sound. Check that voices still sound clear. The setting preserves the original audio files. For a continuous manual sweep, set `"linear_shots": ["s06"]` with the IDs of shots using `keys`. This keeps the virtual camera moving through intermediate points. Choose the shortest intended path across the yaw boundary and inspect the whole move.
+
+Set `"title_style": "ridge"` and supply three strings in `title` for a small heading, a main line and a subtitle. An optional three-line `end_card` replaces the on-screen music credit. Use it only when the music permits that choice. Keep the actual score information in `credit` and `license`. The title cards use Windows Segoe UI fonts. Without these options, the original title and credit behaviour remains available.
+
+
+## X4 lens alignment
+
+If a horizon doubles or the snow bends in a narrow moving strip, check optics before making large camera moves. Compare the same frames, projection, field of view and direction on the original INSV with reframe360 recording-inspect and the --original option. Try --lens-profile auto, bare and guard. Compare several moving frames per recording, especially where a ridge, pole or backpack crosses the seam. The red overlay in a full-sphere inspection marks the seam. A visible seam crossing alone does not establish a defect.
+
+In a film script, set `"lens_profiles": {"x4-asset-id": "bare"}` using actual asset IDs from the project. Omitted recordings keep `auto`. The native video adapter accepts `auto`, `bare`, `guard` and `nd` for X4 sources. The legacy software adapter only supports `auto`. Choose the profile for each recording from the physical setup and comparison frames. A profile applies to both the video preview and final projection, with independent cache entries. Existing analysis sheets and old masters remain unchanged. Review borderline frames in the decoded export. If nearby objects still split because of parallax, change the view, move the cut or use a different section of the recording.

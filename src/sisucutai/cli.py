@@ -87,6 +87,8 @@ def parser():
             sub.add_argument("--query", default="", help="Match all terms in stored English observations")
             sub.add_argument("--limit", type=int, default=20)
         if name == "recap":
+            sub.add_argument("--refresh-sweeps", action="store_true",
+                             help="Update camera sweep candidates from cached X4 snow images and refresh the gallery")
             sub.add_argument("--query", help="Rank stored moments by activity, camera or visual evidence")
             sub.add_argument("--limit", type=int, default=20)
         if name == "framing":
@@ -185,7 +187,12 @@ def dispatch(cat, args):
         return audio.analyze(cat, p, args.asset, args.mode, args.language, args.limit)
     if cmd == "recap":
         from .recap import report, search
-        data = report(cat, p)
+        if args.refresh_sweeps:
+            from .adaptive import _report
+            with cat.job(p, "refresh-sweeps"):
+                data, _ = _report(cat, p, refresh_sweeps=True)
+        else:
+            data = report(cat, p)
         if args.query is None:
             return data
         from .feedback import active

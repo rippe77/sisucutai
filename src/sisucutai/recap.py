@@ -3,6 +3,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import lru_cache
 from html import escape
 import math
+import re
 from pathlib import Path
 import shutil
 import time
@@ -261,6 +262,8 @@ def report(cat, project, combined=True):
     if combined:
         from .adaptive import merge
         merge(cat, project, result)
+        from . import sweeps
+        sweeps.attach(cat, result, FOV)
     return result
 
 
@@ -300,24 +303,52 @@ def overview(result):
                 usage=usage(profiles+last_turns+[b for b in batches if "turn" not in b]))
 
 
+def _affirmative(text):
+    """Exclude explicitly negated observations from positive search, keeping the raw cue."""
+    clauses = re.split(r"[,.;!?]|\b(?:but|yet|however)\b", text.lower().replace("_", " "))
+    return " ".join(re.split(r"\b(?:no|never|not|without|neither|cannot|lacks?)\b|n't\b", part, maxsplit=1)[0]
+                    for part in clauses)
+
+
 def search(result, query, limit=20, decisions=()):
     """Rank distinct stored moments without touching media or invoking a model."""
     from .feedback import adjust
     require(1 <= limit <= 100, "Choose a limit from 1 to 100.")
     words = query.lower().replace("_"," ").split()
+    negative = {"no", "not", "without"}.intersection(words)
+    powder = bool(set(words).intersection({"powder", "spray", "deep", "whiteout", "plume"}))
     ranked = []
     for v in result["videos"]:
         for b in v["batches"]:
             for item in b["items"]:
                 tags = [item["mount"], item["activity"], item.get("setting",""), *item.get("tags",[])]
-                evidence = " ".join([*tags,item["cue"],item.get("subject","")]).lower().replace("_"," ")
+                move = next((s for s in v.get("sweeps", [])
+                             if s["start_ms"] <= item["t"] <= s["end_ms"]), None)
+                fields = [*tags, item["cue"], item.get("subject",""), *(move["tags"] if move else [])]
+                if negative:
+                    # Keep the requested negative phrase in one clause.
+                    evidence = " ".join(fields).lower().replace("_", " ")
+                    if not any(all(w in clause.split() for w in words)
+                               for clause in re.split(r"[,.;!?]|\b(?:but|yet|however)\b", evidence)):
+                        continue
+                else:
+                    evidence = " ".join(_affirmative(field) for field in fields)
+                if "fall" in words:
+                    # Do not match a waterfall, a fall line or a shadow falling across the slope.
+                    events = re.sub(r"\b(?:shadow|snow|light) falls?\b|\bfall line\b", "", evidence)
+                    if not re.search(r"\b(?:falls?|falling|fell|fallen)\b", events):
+                        continue
+                    evidence += " fall"
                 if all(w in evidence for w in words):
-                    base = item["value"]+.5*item["spray"]+.25*item["depth"]
+                    base = item["value"]
+                    if powder and not negative:
+                        base += .5*item["spray"]+.25*item["depth"]
                     score, hits = adjust(decisions,v["asset_id"],item["t"],
                                          [tag.lower().replace(" ","_") for tag in tags],base/10)
                     if score is not None:
                         ranked.append(dict(asset_id=v["asset_id"], number=v["number"], **item,
-                                           rank_score=round(score,4), feedback_ids=[h["id"] for h in hits]))
+                                           rank_score=round(score,4), feedback_ids=[h["id"] for h in hits],
+                                           **({"sweep_candidate": move} if move else {})))
     picks = []
     for r in sorted(ranked,key=lambda r:r["rank_score"], reverse=True):
         if all(r["asset_id"] != p["asset_id"] or abs(r["t"]-p["t"]) >= 5000 for p in picks):
@@ -368,6 +399,11 @@ Camera placement, subject and visibility are model estimates.</p>"""]
     for v in result["videos"]:
         a = assets[v["asset_id"]]
         pages.append(f"<h2 id='v{v['number']}'>{v['number']:02d} / {a['asset_id']} · {v['seconds']:.1f} s</h2>")
+        for move in v.get("sweeps", []):
+            label = "Orbit" if "orbit_candidate" in move["tags"] else "Height change"
+            pages.append(f"<p><b>{label} candidate · {move['start_ms']/1000:.2f}–"
+                         f"{move['end_ms']/1000:.2f} s</b> · Check the lower panel. "
+                         "This local estimate does not identify the camera support.</p>")
         if profile := v.get("astra_profile"):
             pages.append("<details><summary>Astra · tentative recording context</summary>")
             for sample in profile["samples"]:

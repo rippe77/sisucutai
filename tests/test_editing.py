@@ -23,6 +23,22 @@ def project(tmp_path, monkeypatch):
         cat.db.close()
 
 
+def test_ridge_card_keeps_the_other_end_of_the_frame_transparent(tmp_path, monkeypatch):
+    from PIL import ImageFont, Image
+    builtin = ImageFont.load_default(size=20)
+    monkeypatch.setattr(ImageFont, "truetype", lambda *args: builtin)
+    monkeypatch.setattr(type(builtin), "font_variant", lambda self, **kw: self)
+    for size in [(960,540),(540,960)]:
+        for closing in (False,True):
+            output = tmp_path / "title.png"
+            finish.ridge_card(size,output,["NORTH","RIDGE","APRIL"],closing)
+            with Image.open(output) as image:
+                alpha = np.asarray(image.getchannel("A"))
+                assert image.size == size
+                assert alpha[0 if closing else -1].max() == 0
+                assert alpha.max() == 255
+
+
 def test_credit_is_specific_to_track(tmp_path,monkeypatch):
     drawn = []
     monkeypatch.setattr(ImageDraw.ImageDraw,"text",lambda self,xy,text,**kw: drawn.append(text))

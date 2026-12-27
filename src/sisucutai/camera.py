@@ -96,8 +96,12 @@ def yaw_steps(shot):
     return [(b["yaw"] - a["yaw"] + 180) % 360 - 180 for a, b in zip(keys, keys[1:])]
 
 
-def shot_spec(media, keys, size, original):
+LENS_PROFILES = ("auto", "bare", "guard", "nd")
+
+
+def shot_spec(media, keys, size, original, *, lens_profile="auto"):
     """Translate world-space keys into 0.6 output-frame curves at recording speed."""
+    require(lens_profile in LENS_PROFILES, "Unknown X4 lens profile.")
     rate = Fraction(media["nominal_rate"])
     start = keys[0]["t"]
     fps = float(rate)
@@ -112,7 +116,7 @@ def shot_spec(media, keys, size, original):
     # Keep the existing stereographic optics, including wide views above 180 degrees.
     # Source time stays linear even when the camera rotation has smooth easing.
     return dict(version=1, recording=str(media["path"]), reference_frame="world",
-                width=size[0], height=size[1], projection="stereographic",
+                width=size[0], height=size[1], projection="stereographic", lens_profile=lens_profile,
                 frame_rate=dict(frames=rate.numerator, seconds=rate.denominator), duration_frames=count,
                 source_time_s=[dict(frame=i, value=start+i/fps, ease="linear") for i in (0, count)],
                 yaw_deg=channel("yaw"), pitch_deg=channel("pitch"), roll_deg=channel("roll"),
@@ -120,8 +124,8 @@ def shot_spec(media, keys, size, original):
                 sound="none" if original else "clip")
 
 
-def nvidia_clip(cfg, media, path, keys, size, original):
-    spec = shot_spec(media, keys, size, original)
+def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto"):
+    spec = shot_spec(media, keys, size, original, lens_profile=lens_profile)
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         shot = Path(tmp)/"shot.json"
         publish(shot, spec)
@@ -141,13 +145,15 @@ def nvidia_clip(cfg, media, path, keys, size, original):
     else:
         require(facts.get("is_preview") and facts.get("source_quality") == "proxy",
                 "Expected a proxy preview.")
-    return {k:facts[k] for k in ("decoder","encoder","verification","is_preview") if k in facts}
+    return {k:facts[k] for k in ("decoder","encoder","verification","is_preview") if k in facts} | {
+        "lens_profile": lens_profile}
 
 
-def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False):
+def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto"):
     require(a["kind"] == "x4" and a["mapping"]["verified"], "Unverified X4 input.")
     if command == "reframe-clip" and cfg.nvidia:
-        return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original)
+        return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original, lens_profile=lens_profile)
+    require(lens_profile == "auto", "Explicit lens profiles require the native video adapter.")
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.
     source = a["path"] if original else a["proxy"]["path"]
     args = [cfg.tool("reframe360"), command, source, "--mode", "world", "--width", size[0],

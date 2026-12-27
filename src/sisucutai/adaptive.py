@@ -18,6 +18,16 @@ FRAMING = """
 Assess the action and framing together. Use framing_confidence for target and view selection,
 and confidence for the event. For a trailing backpack camera, normally include the person
 nearly in full, with space into the next turn. Distinguish occlusion from a tight crop.
+On snow, value rhythmic uphill strides (skinning), a kick turn, a traverse, clean linked
+edge turns and open ridgeline views even without spray. Use tags such as skinning,
+kick_turn, edge_turn, wind_ripples, firm_looking_snow or ridge_reveal only when visible.
+Give the visual cue (e.g. shallow tracks, a sharp edge line or wind texture). Sparse spray
+alone does not establish hardness or ice. Do not infer safety or actual snow stability.
+Check for an elevated pole sweep: a small whole figure below the camera, arm or pole
+connection, and coherent parallax as the camera rises or circles. Tag elevated_pole only
+with rig evidence, otherwise elevated_view. Do not assume a drone. Mark a panorama or
+reveal even when the carrier is only in the downward context. In that case select a
+scenic horizon tile, leave its box empty and mention the carrier below in the cue.
 """
 
 
@@ -161,6 +171,9 @@ def detail(items, lo, hi):
     for i, s in enumerate(items):
         changed = i and s["activity"] != items[i-1]["activity"]
         score = s["value"] + 3*(1-s["confidence"]) + 2*(1-s["visibility"]) + 2*changed
+        # A slow reveal can be more informative than a brief burst of motion.
+        if {"ridge_reveal", "elevated_pole", "kick_turn"}.intersection(s.get("tags", [])):
+            score += 1.5
         ranked.append((score, s["t"]))
     peaks, picked = [], set()
     budget = min(12*math.ceil((hi-lo)/60000), max(1, (hi-lo)//2500))
@@ -392,8 +405,11 @@ def _recording(cat, project, a, window, state, worker):
     state["analyzed"] += int(fresh)
 
 
-def _report(cat, project):
+def _report(cat, project, *, refresh_sweeps=False):
     result = recap.report(cat,project)
+    if refresh_sweeps:
+        from . import sweeps
+        sweeps.attach(cat, result, recap.FOV, refresh=True)
     publish(cat.cfg.root/"projects"/project/"conversation.json",result)
     return result, recap.review(cat,result,name="conversation")
 
@@ -510,7 +526,7 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
             progress()
     if errors:
         raise errors[0]
-    result,path = _report(cat,project)
+    result,path = _report(cat,project,refresh_sweeps=not window and not asset and not limit)
     state.pop("report_pending",None)
     progress()
     return dict(state,ready=result["ready"],general_ready=result["general_ready"],

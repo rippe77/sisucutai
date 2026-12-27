@@ -13,7 +13,7 @@ from .core import digest, load, publish, require, retain_review
 RATE = 48000
 
 
-def sound(cfg, a, start, n, wind_filter=False):
+def sound(cfg, a, start, n, wind_filter=False, *, report=None):
     if not a["audio"]:
         return np.zeros((n, 2), np.float32)
     at = start + a["start_s"]
@@ -25,7 +25,19 @@ def sound(cfg, a, start, n, wind_filter=False):
                  f"{filters}", "-ac", 2, "-t", n/RATE,
                  "-f", "f32le", "-")
     samples = np.frombuffer(raw, np.float32).reshape(-1, 2)
-    require(len(samples) >= n-.12*RATE, "Source audio ended too early.")
+    if len(samples) < n - .12 * RATE:
+        # Some stitched exports advertise a full-length audio track even
+        # though the last AAC packet ends much earlier. Verify the actual
+        # packet boundary before accepting silence at the end of the source.
+        require(a["kind"] == "equirect", "Source audio ended too early.")
+        packets = cfg.probe(a["path"], "-select_streams", "a:0",
+                            "-show_entries", "packet=pts_time,duration_time").get("packets", [])
+        end = max((float(p["pts_time"]) + float(p.get("duration_time", 0))
+                   for p in packets if "pts_time" in p), default=None)
+        require(end is not None and end <= at + len(samples) / RATE + .12,
+                "Source audio ended too early.")
+        if report is not None:
+            report["padded_tail_ms"] = round((n - len(samples)) * 1000 / RATE)
     return np.pad(samples[:n], ((0,max(0,n-len(samples))),(0,0)))
 
 
@@ -42,7 +54,8 @@ def mix(cat, data, folder):
     for shot in data["shots"]:
         n = (shot["source_out_ms"]-shot["source_in_ms"])*48
         a = assets[shot["asset_id"]]
-        samples = sound(cfg, a, shot["source_in_ms"]/1000, n, script.get("wind_filter", False))
+        level = dict(shot=shot["shot_id"])
+        samples = sound(cfg, a, shot["source_in_ms"]/1000, n, script.get("wind_filter", False), report=level)
         db = rms_db(samples)
         # Limit gain on quiet shots, preserve short impacts and ease through hard cuts.
         samples *= 10**(min(16,-23-db)/20)
@@ -51,7 +64,7 @@ def mix(cat, data, folder):
         samples[:edge] *= ramp
         samples[-edge:] *= ramp[::-1]
         natural.append(samples)
-        levels.append(dict(shot=shot["shot_id"], source_dbfs=round(db,2)))
+        levels.append(dict(level, source_dbfs=round(db,2)))
     bed = np.concatenate(natural)
     score = cfg.root/script["music"]
     require(score.resolve().is_relative_to(cfg.root) and score.is_file(), "Local score unavailable.")

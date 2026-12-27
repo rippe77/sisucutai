@@ -87,7 +87,7 @@ def preview(cat, project, plan, folder):
             start, end = s["source_in_ms"], s["source_out_ms"]
             offsets = camera.offsets(s)
             info = dict(shot_id=s["shot_id"], kind=s["kind"], offsets_ms=offsets, files=[])
-            if s["kind"] == "x4":
+            if s["kind"] in ("x4", "equirect"):
                 keys = camera.recording_times(s)
                 info.update(yaw_steps=camera.yaw_steps(s), grade="rec709", facts=[])
                 for cmd in ("inspect-sphere", "preview-reframe"):
@@ -224,7 +224,7 @@ if(b){player.pause();player.currentTime=Number(b.dataset.time)}})</script>""")
         for moment in c.get("context", []):
             chunks.append(f'<p>{safe(moment["phase"]).title()} · {moment["time_ms"]/1000:.3f}s · '
                           f'{safe(moment["evidence"])}</p>')
-        if c["kind"] == "x4":
+        if c["kind"] in ("x4", "equirect"):
             chunks.append(picture(cid+"-views.jpg", "Same instant, different directions"))
         alternatives = ", ".join(f"{h['peak_ms']/1000:g}s ({safe(h['view'])}, {h['score']:.2f})"
                                  for h in c["alternatives"])

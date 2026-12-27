@@ -135,7 +135,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 failed += len(targets)
                 continue
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
-                                [384, 216, 2, 2] if a["kind"] == "x4" else camera.size(a), 768)
+                                [384, 216, 2, 2] if a["kind"] in ("x4", "equirect") else camera.size(a), 768)
             pending = {}
             for target in targets:
                 t, pts = camera.nearest(frames, target)
@@ -153,7 +153,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                 from .luna import LIMIT
                 batch = LIMIT
             else:
-                batch = 12 if a["kind"] == "x4" else 1
+                batch = 12 if a["kind"] in ("x4", "equirect") else 1
             if todo and vision.backend != "mock":
                 print(f"{aid} | {len(todo)} missing samples", file=sys.stderr, flush=True)
             for i in range(0, len(todo), batch):

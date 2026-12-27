@@ -71,6 +71,7 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
+| GoPro MAX footage | A stitched, monoscopic 2:1 MP4 with equirectangular spherical metadata and FFmpeg with the `v360` filter. Export native `.360` files to this format first. |
 | Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
@@ -88,6 +89,8 @@ Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portr
 Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
 
 For new Insta360 X4 recordings, the agent asks once per import whether you used bare lenses, lens guards or ND filters. Tell it if the setup varied or you are unsure. When running the CLI directly, look for [`x4_lens_question`](EDITING-TOOLS.md#x4-lens-alignment) in the import result.
+
+Stitched GoPro MAX MP4s retain the full sphere in the catalogue. The analysis can compare multiple viewing directions, and the film workflow accepts virtual camera keys for these assets.
 
 ```powershell
 $sourceDir = Read-Host 'Folder containing your recordings'
@@ -126,6 +129,7 @@ Back up the private workspace and camera originals. Running setup without a sett
 | Try a small pilot with up to three recordings and 600 seconds | [Pilot guide](USAGE.md) |
 | Search, sample and track a subject | [Analysis and editing tools](EDITING-TOOLS.md) |
 | Use the separate dense analysis workflow | [Library guide](LIBRARY.md) |
+| Import GoPro MAX footage and review shared camera changes | [GoPro MAX guide](GOPRO-MAX.md) |
 | Choose shots, angles and timing | [Editing and framing](EDITING.md) |
 | Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
 

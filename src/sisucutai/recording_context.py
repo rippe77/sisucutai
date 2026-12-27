@@ -15,6 +15,7 @@ LAYOUT = {
            "overview below. The views are parts of the same scene."),
     "flat": "Each image is one upright frame. Do not assume a camera position outside the image."
 }
+LAYOUT["equirect"] = LAYOUT["x4"]
 PROMPT = """
 Compare {count} ordered samples from ONE recording. Source times in milliseconds are {times}.
 {layout}
@@ -96,7 +97,7 @@ def assess(client, images, kind, times):
     n = len(images)
     require(1 <= n <= LIMIT and n == len(times) and times == sorted(set(times)),
             "Invalid recording profile samples.")
-    if kind == "x4":
+    if kind in ("x4", "equirect"):
         images = [tiered.sheet(im) for im in images]
     prompt = PROMPT.format(count=n, layout=LAYOUT[kind], times=times)
     data, usage = client.invoke(prompt, schema(n), images, thread="", effort=EFFORT, model=luna_worker.ASTRA)

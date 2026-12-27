@@ -63,7 +63,7 @@ Check the IDs, kinds, coverage and unresolved X4 pairs before spending model tim
 
 ### Optional source ranges
 
-Save a JSON object outside the sample folder, such as `ranges.json`. Use exact source-relative filenames with forward slashes and half-open millisecond intervals measured from the first presentation timestamp. Specify the original for a pair. This example also confirms a reviewed multi-track MOV as ordinary video. The first non-cover video stream is used. Spherical metadata, lens streams and ambiguous HDR remain blocked.
+Save a JSON object outside the sample folder, such as `ranges.json`. Use exact source-relative filenames with forward slashes and half-open millisecond intervals measured from the first presentation timestamp. Specify the original for a pair. This example also confirms a reviewed multi-track MOV as ordinary video. The first non-cover video stream is used. Leave `kind` unset for [supported spherical recordings](GOPRO-MAX.md). The flat override still rejects spherical metadata, and HDR requires conversion.
 
 ```json
 {

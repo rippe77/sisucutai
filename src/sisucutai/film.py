@@ -97,7 +97,7 @@ def compile_shots(inv, script):
         require(a["range"][0] <= lo and hi <= a["range"][1] and length >= 200,
                 f"Invalid trim on shot {i}.")
         require((mode in ("flat","track") and a["kind"] == "flat") or
-                (mode in ("keys","route","selfie","track") and a["kind"] == "x4" and a["mapping"]["verified"]),
+                (mode in ("keys","route","selfie","track") and a["kind"] in ("x4", "equirect") and a["mapping"]["verified"]),
                 "Camera and source mismatch.")
         require(all(s["asset_id"] != a["asset_id"] or hi <= s["source_in_ms"] or lo >= s["source_out_ms"]
                     for s in shots), "Repeated source frames in edit.")
@@ -146,7 +146,7 @@ def plan(cat, project, script, edit, revision):
         expand = bool(wider.intersection(shot.get("feedback_ids", [])))
         if shot["mode"] == "track":
             follow.direct(cat, a, shot, portrait, expand)
-            if shot["kind"] == "x4" and expand:
+            if shot["kind"] in ("x4", "equirect") and expand:
                 for key in shot["keyframes"]:
                     key["fov"] = min(300, round(key["fov"] * 1.12, 2))
             continue
@@ -183,6 +183,9 @@ def clips(cat, data, original=False):
     size = output_size(data) if original else HD[data["script"]["aspect"]]
     result = []
     engines = {kind:cfg.render_id(kind) for kind in {s["kind"] for s in data["shots"]}}
+    # A matrix change on the concat input resets the final FFmpeg filter graph.
+    # Match flat sources to the tagged spherical clips in mixed deliveries.
+    match_colour = original and "equirect" in engines
     for shot in data["shots"]:
         a = inv["assets"][shot["asset_id"]]
         length = (shot["source_out_ms"]-shot["source_in_ms"])/1000
@@ -196,6 +199,10 @@ def clips(cat, data, original=False):
             key = digest(key, "lens-profile-v1", profile)
         if isinstance(shot.get("framing"),dict):
             key = digest(key,"tracked-flat-1",shot["framing"])
+        if match_colour and a["kind"] == "flat":
+            key = digest(key, "flat-rec709-1")
+        if a["kind"] == "equirect":
+            key = digest(key, "equirect-projection-3")
         if cfg.nvidia:
             key = digest(key, engines[a["kind"]])
         path = cache(cfg)/(key+".mp4")
@@ -204,15 +211,17 @@ def clips(cat, data, original=False):
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
-            if a["kind"] == "x4":
+            if a["kind"] in ("x4", "equirect"):
                 facts = camera.native(cfg, a, "reframe-clip", tmp, camera.recording_times(shot),
                                       size=size, original=original, lens_profile=profile)
             else:
                 width,height = size if original else tuple(i//3 for i in size)
+                matrix = ":out_color_matrix=bt709:out_range=tv" if match_colour else ""
+                tags = "," + camera.REC709 if match_colour else ""
                 cfg.ff(*cfg.decode_args(), "-ss", shot["source_in_ms"]/1000, "-i", a["path"], "-t", length,
                        "-vf", follow.crop_filter(shot.get("framing"))+
-                       f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+                       f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2{matrix},"
+                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30{tags}",
                        "-an", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", tmp)
             stream = next(s for s in cfg.probe(tmp)["streams"] if s["codec_type"] == "video")
             require(abs(float(stream["duration"])-length) < .09, "Wrong native duration.")

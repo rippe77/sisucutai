@@ -27,6 +27,7 @@ LAYOUT = {
            "Use it for context. Choose one horizon view for framing."),
     "flat": viewpoint.LAYOUT["flat"]
 }
+LAYOUT["equirect"] = LAYOUT["x4"]
 
 
 def shape(kind, n):

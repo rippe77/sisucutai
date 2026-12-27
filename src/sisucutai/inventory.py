@@ -38,7 +38,7 @@ def files(root):
                          and not (Path(folder, n) / "database" / "scout.sqlite").exists())
         for name in sorted(names):
             p = Path(folder, name)
-            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts"):
+            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts", ".360"):
                 if name.lower() == "draft.mp4" and (p.parent / "plan.json").exists():
                     continue
                 yield p
@@ -84,6 +84,26 @@ def coverage(assets, requested, budget=600_000):
         budget -= length
 
 
+def stitched_timing(cfg, path, video, media):
+    """Resolve conflicting MP4 durations against the final presentation timestamps."""
+    rate = Fraction(video["r_frame_rate"])
+    count = int(video.get("nb_frames", 0))
+    require(rate > 0, "Invalid spherical frame rate.")
+    if not count or abs(count / rate - media["duration_ms"] / 1000) <= 1 / rate:
+        return
+    start = media["start_s"]
+    tail = max(start, start + media["duration_ms"] / 1000 - 2)
+    packets = cfg.probe(path, "-select_streams", str(video["index"]), "-read_intervals",
+                        f"{tail:.6f}%", "-show_entries", "packet=pts_time,duration_time,flags")
+    last = max((p for p in packets.get("packets", []) if "pts_time" in p
+                and "D" not in p.get("flags", "")), key=lambda p: float(p["pts_time"]), default=None)
+    require(last is not None, "Could not verify the end of the spherical recording.")
+    pts = float(last["pts_time"]) - start
+    require(pts >= 0, "Invalid spherical presentation timestamp.")
+    media["last_frame_s"] = pts
+    media["duration_ms"] = round(1000 * (pts + (float(last.get("duration_time", 0)) or 1 / rate)))
+
+
 def inspect(cfg, path):
     info = cfg.probe(path)
     videos = [s for s in info["streams"] if s["codec_type"] == "video"
@@ -97,7 +117,7 @@ def inspect(cfg, path):
     fps = v["avg_frame_rate"] if v.get("avg_frame_rate", "0/0") != "0/0" else v["r_frame_rate"]
     duration = round(float(v.get("duration") or fmt["duration"]) * 1000)
     require(duration > 0 and Fraction(fps) > 0, "Invalid timing.")
-    return dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
+    media = dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
                 video_index=v["index"], start_pts=int(v.get("start_pts", 0)), time_base=v["time_base"],
                 start_s=float(v.get("start_time", 0)), format_start=float(fmt.get("start_time", 0)),
                 frame_rate=fps, nominal_rate=v["r_frame_rate"], rotation=int(rotation) % 360,
@@ -107,8 +127,16 @@ def inspect(cfg, path):
                 creation_time=fmt.get("tags", {}).get("creation_time"),
                 spherical=any("spherical" in str(d.get("side_data_type", "")).lower()
                               for d in v.get("side_data_list", [])),
+                equirect=any(d.get("projection") == "equirectangular"
+                             and all(d.get(axis, 0) == 0 for axis in ("yaw", "pitch", "roll"))
+                             for d in v.get("side_data_list", []))
+                         and not any(d.get("side_data_type") == "Stereo 3D" and d.get("type") != "2D"
+                                     for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)
+    if media["equirect"] and path.suffix.lower() == ".mp4":
+        stitched_timing(cfg, path, v, media)
+    return media
 
 
 def check_colour(a):
@@ -268,12 +296,16 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         return content
 
     def metadata(path, content):
-        saved = cat.get("stream_v1", content) if library and not verify else None
+        saved = cat.get("stream_v3", content) if library and not verify else None
+        if not saved and library and not verify:
+            previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
+            if previous and not previous.get("spherical"):
+                saved = previous
         if saved:
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)
         if library:
-            cat.put("stream_v1", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
+            cat.put("stream_v3", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
         return result
 
     def issue(ref, reason):
@@ -293,7 +325,9 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         require(kind in ("x4", "flat") and (kind == "x4") == (ext == ".insv"),
                 "Only INSV originals may use X4 projection. Never force a lens stream to flat.")
         if ext not in (".insv", ".mov", ".mp4"):
-            issue(digest(rel)[:12], "Unsupported container.")
+            reason = ("Export the GoPro MAX recording as a stitched equirectangular MP4."
+                      if ext == ".360" else "Unsupported container.")
+            issue(digest(rel)[:12], reason)
             continue
         content = identify(path)
         key = kind + "-" + content[:20]
@@ -307,12 +341,20 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
                 "Choose a smaller sample folder.", "PILOT_LIMIT")
         try:
             a = metadata(path, content)
+            if kind == "flat" and ext == ".mp4" and not opt.get("kind") and a.get("equirect"):
+                require(len(a["layout"]) == 1 and a["width"] == 2*a["height"] and not a["rotation"],
+                        "Unsupported equirectangular layout.")
+                kind, key = "equirect", "equirect-" + content[:20]
+                if key in assets:
+                    duplicates += 1
+                    continue
+                a["mapping"] = {"verified": True}
             a.update(kind=kind, asset_id=key, sha256=content)
             check_colour(a)
             if kind == "flat":
                 require(not a["spherical"] and (len(a["layout"]) == 1 or opt.get("kind") == "flat"),
                         "Ambiguous streams or spherical metadata. Inspect before overriding a multi-track file.")
-            else:
+            elif kind == "x4":
                 pairs = pairs_by_key.get(pair_key(path), [])
                 used.update(pairs)
                 require(len(pairs) == 1, "Missing or ambiguous LRV pair.")

@@ -35,7 +35,7 @@ def video(path):
 
 
 def mount_key(a):
-    return digest(a["sha256"], a["proxy"]["sha256"], a["range"], SIDE, FOV,
+    return digest(a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV,
                   "first-60s-six448-v1", luna.MODEL, luna.EFFORT, PROMPT, SCHEMA)
 
 
@@ -223,11 +223,11 @@ def hint(track, t):
                                  "intent", "target", "target_confidence")}
 
 
-def anchor_run(segment, peak):
+def anchor_run(segment, peak, *, stereographic=False):
     """Hold social and detail shots. Follow only nearby, consistent subject anchors."""
     samples = segment["samples"]
     i = min(range(len(samples)), key=lambda j: abs(samples[j]["t"]-peak))
-    target = viewpoint.target_aim(samples[i])
+    target = viewpoint.target_aim(samples[i], stereographic=stereographic)
     if not target:
         return None
     points = [[samples[i]["t"], *target]]
@@ -236,7 +236,7 @@ def anchor_run(segment, peak):
             prev = target
             for j in range(i+step, len(samples) if step == 1 else -1, step):
                 item = samples[j]
-                aim_at = viewpoint.target_aim(item)
+                aim_at = viewpoint.target_aim(item, stereographic=stereographic)
                 if not aim_at or abs((aim_at[0]-prev[0]+180)%360-180) > 65:
                     break
                 points.append([item["t"], *aim_at])
@@ -266,7 +266,7 @@ def resolve(track, peak):
         return dict(info, source=seg["signal"]), run
     if seg["signal"] == "flow" and item["intent"] in ("action", "people", "detail"):
         info["mode"] = item["intent"]
-    run = anchor_run(dict(seg, mode=info["mode"]), peak)
+    run = anchor_run(dict(seg, mode=info["mode"]), peak, stereographic=track["kind"] != "x4")
     if run is None:
         return dict(info, mode="scene", source="original", review=True), None
     return dict(info, source="visual", review=bool(seg["signal"]) or info["review"]), run
@@ -306,12 +306,12 @@ def cache_id(a, override):
 
 def option_key(project, a):
     # Keep editor overrides independent of the current inference schema.
-    source = mount_key(a) if a["kind"] == "x4" else digest(a["sha256"], a["range"])
+    source = mount_key(a) if a["kind"] in ("x4", "equirect") else digest(a["sha256"], a["range"])
     return project+"/"+source
 
 
 def legacy(cat, a, choice):
-    if a["kind"] == "x4":
+    if a["kind"] in ("x4", "equirect"):
         return cat.get("tracking", digest("snow-1", mount_key(a), choice))
 
 
@@ -371,7 +371,7 @@ def split(a, labels, override):
 
 def measure(cat, a, signal, check):
     """Separate the physical measurements from the mounting and activity policy."""
-    key = digest("motion-2", a["sha256"], a["proxy"]["sha256"], a["range"], SIDE, FOV, signal)
+    key = digest("motion-2", a["sha256"], a.get("proxy", a)["sha256"], a["range"], SIDE, FOV, signal)
     points = cat.get("motion", key)
     if points is not None:
         return points

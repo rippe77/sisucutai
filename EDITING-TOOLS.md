@@ -50,7 +50,7 @@ Use the general pass for new projects. Run audio first if speech and reactions s
 ```
 
 - The local pass measures motion, contrast loss and sound every 200 ms. General sampling spreads observations roughly four seconds apart, adds local peaks and uses cached audio cues. A second pass checks neighbours at 250 ms increments around high-value, uncertain or partially hidden events within a budget. A targeted window takes samples every 250 ms for up to 30 seconds. All selections snap to actual frames inside the recording or window.
-- Luna receives up to 12 ordered reduced views of one recording per request. It returns activity, surroundings, mount, subject, evidence, tags, visibility, confidence and a target box where supported. The lower X4 view helps identify placement. A scene without a distinct subject can have an empty box.
+- Luna receives up to 12 ordered reduced views of one recording per request. It returns activity, surroundings, mount, subject, evidence, tags, visibility, confidence and a target box where supported. The lower view on spherical sheets helps identify placement. A scene without a distinct subject can have an empty box.
 - New adaptive projects default to general sampling. Projects with an earlier ski pass keep legacy sampling. A scoped --asset run preserves the project default. An explicit unscoped --sampling general or --sampling legacy selects the default for subsequent adaptive runs. Repeating the same general request reuses matching sample times from other general passes. Changes to the media, proxy, range, prompt, schema or model can require new work.
 - Use --limit for the number of recordings needing fresh calls. Pause general sampling with the pause command, then repeat the same analysis to resume. Completed batches remain in SQLite. Avoid starting the separate dense library queue to resume a recap.
 - The general pass writes conversation.html and conversation.json in the project directory. The earlier adaptive.html and recap.html remain separate. A targeted window alone never marks an entire recording complete.
@@ -63,7 +63,7 @@ The coordinator prepares media serially. It starts up to four local `codex app-s
 
 ### Recording context from Astra
 
-Before the first missing base samples of a full general analysis, GPT-6.3 Astra High receives up to five reduced images in one temporary thread on the same worker. The program divides the indexed source interval into five equal parts and uses the actual presentation time nearest each midpoint (10%, 30%, 50%, 70% and 90%). Very short clips use one part per second rounded up. Repeated presentation times collapse to one. X4 samples use labelled horizon panels and a downward overview. Ordinary video uses upright images.
+Before the first missing base samples of a full general analysis, GPT-6.3 Astra High receives up to five reduced images in one temporary thread on the same worker. The program divides the indexed source interval into five equal parts and uses the actual presentation time nearest each midpoint (10%, 30%, 50%, 70% and 90%). Very short clips use one part per second rounded up. Repeated presentation times collapse to one. Spherical samples use labelled horizon panels and a downward overview. Ordinary video uses upright images.
 
 Astra estimates mount, main activity and setting independently at each instant. The coordinator compares labels at 70% confidence or higher, skips unknowns and records possible changes indicated by Astra or inferred from conflicting estimates. This threshold is a working heuristic. For each Luna slot, only matching confident labels from the surrounding samples are supplied. Outside the sampled span, the closest endpoint supplies context. A possible change suppresses the affected hint between its bounding samples. Other fields can still be useful. For example, a switch from skiing to dining can leave the camera mount unchanged. Sparse sampling can miss brief changes. Luna must prefer current visual evidence. Its prompt receives category labels, confidence values and change intervals. Free-text explanations stay in the local report.
 
@@ -78,7 +78,7 @@ The profile is saved before Luna starts. SQLite keys include recording and proxy
 
 If a High request boundary crosses a sharp change in visibility, check the transition again in one ordered group. The adjacent samples must be at most 1.5 seconds apart, with visibility reaching both 10% or less and at least 35% near that boundary. Include the approach and outcome where available. These additional High turns appear as `transition` reviews. Previously checked boundaries are reused.
 
-The combined X4 request separates the four horizon rectangles with labelled headers. The top row is v1 then v2. The second row is v3 then v4. The square below is for placement context. A box is local to the selected rectangle and excludes the header. Ordinary video keeps its single upright view. Check the actual subject before using an automatic crop. A full-tile box gives little tracking information.
+The combined spherical request separates the four horizon rectangles with labelled headers. The top row is v1 then v2. The second row is v3 then v4. The square below is for placement context. A box is local to the selected rectangle and excludes the header. Ordinary video keeps its single upright view. Check the actual subject before using an automatic crop. A full-tile box gives little tracking information.
 
 The gallery, search and tracking consume the combined observations. High updates event evidence while preserving combined Medium framing. Separate camera-only turns are reserved for unfinished older Low X4 samples. Earlier Low summaries, camera checks and completed conversations remain usable. Review counts include second looks at the same instants. A change to the review policy can invalidate its completion marker while preserving compatible base samples. The separate pilot, dense library and legacy modes retain their existing behaviour.
 
@@ -118,9 +118,9 @@ When the target is unambiguous in a reviewed frame, a manual seed can bypass vis
 [2, 1.0, 3.0, "track", {"view": "flat", "offset_s": 0.3, "box": [250, 150, 500, 900]}, "Follow the person carrying the dish."]
 ```
 
-The box gives left, top, right and bottom in thousandths of the selected view from its top left. The offset is relative to the trim. Use flat for an upright ordinary frame, v1 through v4 for individual X4 horizon panels, or down for the local 260° downward tracking projection. The entire contact sheet has a different coordinate system.
+The box gives left, top, right and bottom in thousandths of the selected view from its top left. The offset is relative to the trim. Use flat for an upright ordinary frame, v1 through v4 for individual spherical horizon panels, or down for the local 260° downward tracking projection. The entire contact sheet has a different coordinate system.
 
-Local tracking measures the selected trim and reuses measurements between delivery shapes. X4 planning compares a steady view, a lead into movement and a wider view. The close skier mode can use a snow-specific silhouette. Ordinary footage uses a moving crop or fits the whole frame if coverage is uncertain. Check the preview's review list, tracking method, longest gaps and estimated clipping. Inspect both formats through turns, obstructions and similar-looking subjects. Re-seed, shorten the trim, use manual X4 keys or fit the flat frame if the target drifts.
+Local tracking measures the selected trim and reuses measurements between delivery shapes. Spherical planning compares a steady view, a lead into movement and a wider view. The close skier mode can use a snow-specific silhouette. Ordinary footage uses a moving crop or fits the whole frame if coverage is uncertain. Check the preview's review list, tracking method, longest gaps and estimated clipping. Inspect both formats through turns, obstructions and similar-looking subjects. Re-seed, shorten the trim, use manual camera keys or fit the flat frame if the target drifts.
 
 ## Editorial memory
 
@@ -136,7 +136,7 @@ Record explicit decisions for the current project. Use either an exact shot in a
 
 - Prefer and avoid change future search and shortlist ranking. Tags accept these actions and clear. Reject removes matching peaks and blocks any overlap in a new plan.
 - Keep boosts the source range. A keep recorded by shot also requires the entire range in later revisions of that edit.
-- Wider expands automatic X4 film framing by 12% within limits. A tracked flat shot checks an extra margin. Reframe flags the shot for review. Manual keys and locked shots stay intact.
+- Wider expands automatic spherical film framing by 12% within limits. A tracked flat shot checks an extra margin. Reframe flags the shot for review. Manual keys and locked shots stay intact.
 - Selection and camera decisions coexist. The latest in each group applies to that exact source interval. Clear removes both groups from the active set for that range. History remains in SQLite. Existing revisions retain their saved plan. Use a new selection or revision to apply changes.
 
 ## Music and review

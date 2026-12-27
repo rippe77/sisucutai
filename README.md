@@ -35,17 +35,37 @@ The CLI coordinates one local media job at a time. Up to four Codex workers can 
 
 ## Start on Windows
 
-Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks. Run these commands in PowerShell.
+Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks.
+
+**For a new installation, keep a private workspace beside the Git checkout.** This keeps project files, settings and exports out of Git and lets you back them up together. Keep camera originals in their own folders.
+
+Run these commands in PowerShell from the parent folder. If you already have a catalogue, keep your current settings and read [how storage layouts work](USAGE.md#separate-code-and-private-projects) before moving anything.
 
 ```powershell
 git clone https://github.com/rippe77/sisucutai.git
 Set-Location sisucutai
+
+New-Item -ItemType Directory -Path ..\sisucutai-data -ErrorAction Stop
+$settings = @'
+data_root = '.'
+storage_layout = 'split'
+profiles_dir = '../sisucutai/profiles'
+
+[privacy]
+allow_codex_images = false
+'@
+New-Item -ItemType File -Path ..\sisucutai-data\settings.local.toml -Value $settings -ErrorAction Stop
+$pointer = "config_file = '../sisucutai-data/settings.local.toml'"
+New-Item -ItemType File -Path .\settings.local.toml -Value $pointer -ErrorAction Stop
+
 .\scripts\setup.ps1
 $cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --help
 ```
 
-Setup creates a project environment and copies [the defaults](settings.example.toml) to `settings.local.toml` on first use. Run from this checkout so the CLI can find the templates and profiles. Check `flat_available` and `x4_available` in the setup report for your intended sources.
+Setup creates the Python environment and runs `doctor`. Check that `data_root` points to `sisucutai-data` and `database_dir` to its `database` folder. Check `flat_available` and `x4_available` for your intended sources.
+
+Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings. The ignored file in the checkout contains only the pointer. Omitted settings inherit [the defaults](settings.example.toml). Run the examples below from the checkout.
 
 | Task | Additional requirements |
 |---|---|
@@ -82,7 +102,7 @@ For cloud analysis, read [what gets sent](USAGE.md#cloud-analysis), sign in with
 & $cut --json recap --project weekend --query 'blue jacket' --limit 5
 ```
 
-Open `.vs-data\projects\weekend\conversation.html` for visual evidence. The CLI matches all query words against saved English descriptions and tags. If a search is too narrow, try a single word such as `jacket`. Ask the agent to compare moments and build a [film script](examples/film.example.json) using your catalogue. For example, ask it to prepare a 45-second preview and wait for your review before rendering. Keep the same project ID when resuming.
+Open `..\sisucutai-data\projects\weekend\analysis\conversation.html` for visual evidence. In the classic layout, open `.vs-data\projects\weekend\conversation.html`. The CLI matches all query words against saved English descriptions and tags. If a search is too narrow, try a single word such as `jacket`. Ask the agent to compare moments and build a [film script](examples/film.example.json) using your catalogue. For example, ask it to prepare a 45-second preview and wait for your review before rendering. Keep the same project ID when resuming.
 
 ## Codex today and a possible Claude Code workflow
 
@@ -94,7 +114,7 @@ The current workflow uses Codex for direction and visual analysis. The general p
 
 Cloud image analysis is off by default. When enabled, the application sends reduced images and analysis context to Codex. Images may still reveal people, text and locations. Keep original media, proxies, audio, local settings, reports and catalogue backups private. An agent you run separately has its own access to the files and commands you give it.
 
-The default data folder is `.vs-data`. Back it up alongside your recordings. Codex conversation history is stored separately. See [catalogue backup and recovery](USAGE.md#reuse-an-analysis).
+Back up the private workspace and camera originals. Running setup without a settings file still creates the classic configuration with `.vs-data` inside the checkout. Codex conversation history is stored separately. See [catalogue backup and recovery](USAGE.md#reuse-an-analysis).
 
 ## Guides
 

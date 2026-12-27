@@ -2,13 +2,13 @@
 
 ## 1. Prepare the local installation
 
-Open PowerShell in the folder containing `AGENTS.md` and run `.\scripts\setup.ps1`. Repeating setup preserves the local settings and catalogue. Use the editable installation from the project directory so the supplied templates and examples remain available.
+For a new installation, follow [Start on Windows](README.md#start-on-windows) to create a private workspace beside the checkout. Run the pilot commands from the checkout. Repeating `.\scripts\setup.ps1` preserves the local settings and catalogue.
 
 The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. Tool lookup tries configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
 
 ### Cloud analysis
 
-The default configuration blocks image uploads. To analyse authorised footage with Codex, sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in `settings.local.toml`. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.
+The default configuration blocks image uploads. To analyse authorised footage with Codex, sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in the settings file shown by `doctor` under `config`. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.
 
 The pilot uses GPT-6 Luna Low. The [general adaptive pass](EDITING-TOOLS.md#recording-conversations) uses GPT-6.3 Astra High for sparse context, Luna Medium for observations and framing, and Luna High for selected event checks. The CLI supplies reduced images, relative timing, analysis instructions and context. People, signs and other identifiable details can still be visible. Keep full videos, proxies, audio and paths local. Codex stores session history separately from the catalogue.
 
@@ -18,9 +18,9 @@ See [NVIDIA settings](TRIP-EDITS.md#optional-nvidia-rendering) to configure acce
 
 ### Reuse an analysis
 
-Each successfully validated batch is checkpointed to `.vs-data/scout.sqlite`. A new edit ID or profile reuses the same source observations. Use `select` without `--refine` for a new shortlist with zero model calls. Choose a new edit ID to keep earlier selections separate. An explicit `--refine` can add samples. Resume an interrupted run with the same `analyze --pilot` command. There is no automatic cloud retry. A changed source, proxy, projection, prompt or model can require new observations. Prompts are versioned by content. Hosted model IDs identify the requested service model.
+Each successfully validated batch is checkpointed to `scout.sqlite` in the `database_dir` reported by `doctor`. A new edit ID or profile reuses the same source observations. Use `select` without `--refine` for a new shortlist with zero model calls. Choose a new edit ID to keep earlier selections separate. An explicit `--refine` can add samples. Resume an interrupted run with the same `analyze --pilot` command. There is no automatic cloud retry. A changed source, proxy, projection, prompt or model can require new observations. Prompts are versioned by content. Hosted model IDs identify the requested service model.
 
-`catalog` shows counts per video for the current model and lists edits for the backend. It works while the media is offline. The optional `--backup` creates an integrity-checked snapshot of the entire catalogue in `.vs-data/backups`, including all projects and private local paths. Protect these files. Back up the project folders and media separately for full recovery. Restore to a separate data directory with all SisuCutAI processes stopped. Copy the snapshot as `scout.sqlite` and point a copy of the settings file at the restored directory. The original source paths must be available to edit or render.
+`catalog` shows counts per video for the current model and lists edits for the backend. It works while the media is offline. The optional `--backup` creates an integrity-checked snapshot of the entire catalogue in `backups/` under the data root, including all projects and private local paths. Protect these files. Back up the project folders and media separately for full recovery. Restore to a separate data directory with all SisuCutAI processes stopped. Set `data_root` in a copy of your settings file to the restored directory, keep the same `storage_layout` and run `doctor` with that configuration. Copy the snapshot to `database_dir` as `scout.sqlite`. The original source paths must be available to edit or render.
 
 ## 2. Try the offline rehearsal
 
@@ -125,15 +125,15 @@ After interruption, repeat `analyze --pilot` on the same project to resume uncha
 
 Open the `report_path` returned by QA locally. Each revision has its own `review.html`, `selection.json`, `events.json`, camera sheets, `plan.json`, `preview.json`, `segments.json`, `draft.mp4`, `output-sheet.jpg` and `qa.json`. Technical checks cover the actual decoded frames, sound, padding and timing. Check framing, movement, action, sound and story by playing the draft. Approval remains a human decision.
 
-The data root holds `scout.sqlite` and the project folders. Preserve them across edits. The `cache/shots` folder contains reusable encoded segments and can be evicted between jobs. Existing reports, revisions and observations remain available. Do not edit the database or the saved plan in place.
+The data root holds the catalogue and project folders. Preserve them across edits. The `cache/shots` folder contains reusable encoded segments and can be evicted between jobs. Existing reports, revisions and observations remain available. Do not edit the database or the saved plan in place.
 
 ## Separate code and private projects
 
-Keep the checkout and the private workspace in sibling directories. For a fresh installation,
+The [recommended setup](README.md#start-on-windows) uses two sibling directories. To customise it,
 place a single line such as `config_file = '../my-workspace/settings.local.toml'` in the
 ignored `settings.local.toml` in the checkout. Copy the example settings to the target
-file. All relative paths in that file use its own directory as the base. Set `data_root = '.'`,
-`profiles_dir = '../sisucutai/profiles'` and `storage_layout = 'split'` above the first table.
+file. All relative paths in that file use its own directory as the base. Change the existing `data_root` to `'.'`,
+set `profiles_dir = '../sisucutai/profiles'` and add `storage_layout = 'split'` above the first table.
 Check your tool paths and run `sisucutai doctor` before importing footage. An explicit
 `--config` takes precedence over `SISUCUTAI_CONFIG`, followed by the checkout settings.
 

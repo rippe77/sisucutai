@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "powder-reel-45",
+  "profile": "powder",
+  "target_s": 45,
+  "aspect": "9:16",
+  "intent": "Open on a strong turn. Frame the skier for portrait playback, check the crop independently and end on a reaction.",
+  "sections": [
+    {
+      "name": "Opening turn",
+      "seconds": 3
+    },
+    {
+      "name": "Trees and turns",
+      "seconds": 23
+    },
+    {
+      "name": "Powder cloud",
+      "seconds": 14
+    },
+    {
+      "name": "Reaction",
+      "seconds": 5
+    }
+  ],
+  "music": null
+}

@@ -1,0 +1,9 @@
+{
+  "tags": ["cycling", "trail", "turn"],
+  "best_view": "v2",
+  "evidence": "A cyclist rounds a bend beside a wooden fence.",
+  "interest": 0.86,
+  "clarity": 0.63,
+  "occlusion": 0.42,
+  "confidence": 0.81
+}

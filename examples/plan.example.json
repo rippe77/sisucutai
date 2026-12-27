@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "project_id": "example",
+  "edit_id": "pilot",
+  "revision": 1,
+  "base_revision": 0,
+  "brief_id": "powder-pilot-25",
+  "shots": [
+    {
+      "shot_id": "s1",
+      "candidate_id": "c1",
+      "asset_id": "A",
+      "section": "Setting",
+      "source_in_ms": 1000,
+      "source_out_ms": 5000,
+      "peak_ms": 3000,
+      "timeline_in_ms": 0,
+      "timeline_out_ms": 4000,
+      "reason": "Hold the tree line to establish the run.",
+      "kind": "flat",
+      "framing": {
+        "mode": "fit",
+        "rotation_applied": true
+      }
+    },
+    {
+      "shot_id": "s2",
+      "candidate_id": "c2",
+      "asset_id": "B",
+      "section": "One complete turn",
+      "source_in_ms": 3000,
+      "source_out_ms": 12000,
+      "peak_ms": 7500,
+      "timeline_in_ms": 4000,
+      "timeline_out_ms": 13000,
+      "reason": "Follow the turn gently across the yaw boundary.",
+      "ease": "smooth",
+      "keyframes": [
+        {
+          "offset_ms": 0,
+          "yaw": 170,
+          "pitch": -6,
+          "roll": 0,
+          "fov": 105
+        },
+        {
+          "offset_ms": 4500,
+          "yaw": 179,
+          "pitch": -8,
+          "roll": 0,
+          "fov": 100
+        },
+        {
+          "offset_ms": 9000,
+          "yaw": -172,
+          "pitch": -7,
+          "roll": 0,
+          "fov": 100
+        }
+      ],
+      "kind": "x4"
+    },
+    {
+      "shot_id": "s3",
+      "candidate_id": "c3",
+      "asset_id": "C",
+      "section": "Snow spray",
+      "source_in_ms": 5000,
+      "source_out_ms": 12000,
+      "peak_ms": 8500,
+      "timeline_in_ms": 13000,
+      "timeline_out_ms": 20000,
+      "reason": "Keep the full portrait frame so the skier stays visible in the spray.",
+      "kind": "flat",
+      "framing": {
+        "mode": "fit",
+        "rotation_applied": true
+      }
+    },
+    {
+      "shot_id": "s4",
+      "candidate_id": "c4",
+      "asset_id": "A",
+      "section": "Reaction",
+      "source_in_ms": 10000,
+      "source_out_ms": 15000,
+      "peak_ms": 12500,
+      "timeline_in_ms": 20000,
+      "timeline_out_ms": 25000,
+      "reason": "Hold on the reaction and let the sound settle.",
+      "kind": "flat",
+      "framing": {
+        "mode": "fit",
+        "rotation_applied": true
+      }
+    }
+  ]
+}

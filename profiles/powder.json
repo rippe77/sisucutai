@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "id": "powder",
+  "label": "Powder skiing",
+  "goal": "Find complete turns, snow spray, tree runs, the group and reactions after a run. Keep brief moments when snow fills the frame.",
+  "evidence_phrases": {
+    "snow_spray": ["snow spray", "snow spraying", "spray of snow", "kicking up snow", "snow being kicked up", "snow kicked up", "snow sprays"],
+    "ski_turn": ["ski turn", "carving a turn", "skier turns", "skier is turning", "making a turn"],
+    "trees": ["trees", "tree line", "treeline"],
+    "forest": ["forest", "wooded slope"],
+    "landscape": ["mountain range", "mountain landscape", "panoramic view"],
+    "group": ["group of skiers", "group of people"],
+    "smile": ["smiling", "a smile"],
+    "laugh": ["laughing", "laughter"],
+    "rest": ["taking a break", "resting", "standing still", "has stopped"]
+  },
+  "boost": {
+    "powder": 1,
+    "snow_spray": 1,
+    "face_shot": 1,
+    "faceshot": 1,
+    "snow_cloud": 1,
+    "ski_turn": 0.9,
+    "skiing": 0.65,
+    "skier": 0.45,
+    "snowboarding": 0.65,
+    "forest": 0.45,
+    "tree_run": 0.9,
+    "fall": 0.65,
+    "reaction": 0.85,
+    "group": 0.5,
+    "landscape": 0.45,
+    "ski_lift": 0.1
+  },
+  "penalize": {
+    "queue": 0.6,
+    "waiting": 0.3,
+    "lift_queue": 0.7
+  },
+  "protect": [
+    "snow_spray",
+    "powder",
+    "snow_cloud",
+    "faceshot",
+    "face_shot",
+    "fall",
+    "reaction"
+  ],
+  "shot_ms": [
+    2000,
+    11000
+  ],
+  "min_gap_ms": 5000
+}

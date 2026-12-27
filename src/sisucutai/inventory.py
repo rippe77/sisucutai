@@ -1,0 +1,358 @@
+"""Source discovery, bounded coverage and proxy clock verification."""
+import hashlib
+from datetime import datetime
+import os
+from pathlib import Path
+import re
+import stat
+from fractions import Fraction
+
+import numpy as np
+
+from .core import ScoutError, digest, fingerprint, publish, require
+
+
+def register(cat, project, source):
+    source = source.resolve()
+    require(source.is_dir(), "Sample folder missing.")
+    require(not source.is_relative_to(cat.cfg.root) and not cat.cfg.root.is_relative_to(source),
+            "Source and data folders overlap.", "Choose separate folders.")
+    require(cat.get("source", project, str(source)) == str(source), "Project already has a different source.")
+    cat.put("source", project, str(source))
+    return {"project_id": project}
+
+
+def files(root):
+    def failed(exc):
+        raise ScoutError("SCAN_INCOMPLETE", "A source directory could not be enumerated.",
+                         "Restore access and rescan. The previous inventory is retained.", 1) from exc
+
+    for folder, dirs, names in os.walk(root, followlinks=False, onerror=failed):
+        def safe(name):
+            p = Path(folder, name)
+            attr = getattr(p.lstat(), "st_file_attributes", 0)
+            return not (attr & stat.FILE_ATTRIBUTE_REPARSE_POINT or p.is_symlink()) and p.resolve().is_relative_to(root)
+
+        dirs[:] = sorted(n for n in dirs if safe(n) and n not in (".vs-data", "__pilot_demo__")
+                         and not (Path(folder, n) / "scout.sqlite").exists())
+        for name in sorted(names):
+            p = Path(folder, name)
+            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts"):
+                if name.lower() == "draft.mp4" and (p.parent / "plan.json").exists():
+                    continue
+                yield p
+
+
+def pair_key(path):
+    m = re.fullmatch(r"(VID|LRV)_(\d{8})_(\d{6})_(00|01|11)_(\d+)", path.stem, re.I)
+    if m:
+        original = path.suffix.lower() == ".insv"
+        if (m[1].upper() == ("VID" if original else "LRV") and (m[4] == "00") == original):
+            return path.parent, m[2], m[3], m[5]
+
+
+def compatible_clocks(a, proxy):
+    """Some X4 pairs stamp the next second on the LRV. Audio anchors still have to match."""
+    first, second = a["creation_time"], proxy["creation_time"]
+    if not first or not second or first == second:
+        return True
+    try:
+        offset = abs((datetime.fromisoformat(first) - datetime.fromisoformat(second)).total_seconds())
+    except (ValueError, TypeError):
+        return False
+    return bool(offset <= 1 and a["audio"] and proxy["audio"]
+                and abs(a["duration_ms"]-proxy["duration_ms"]) <= 40)
+
+
+def coverage(assets, requested, budget=600_000):
+    require(len(assets) <= 3, "Too many recordings.", "Choose up to three logical recordings.", "PILOT_LIMIT")
+    pending = []
+    for key, a in assets.items():
+        if key in requested:
+            r = requested[key]
+            require(isinstance(r, list) and len(r) == 2 and all(type(x) is int for x in r)
+                    and 0 <= r[0] < r[1] <= a["duration_ms"], "Invalid range.", "Use [in_ms, out_ms) within the clip.")
+            a["range"] = r
+            budget -= r[1] - r[0]
+        else:
+            pending.append(a)
+    require(budget >= len(pending), "Pilot exceeds 600 seconds.", "Shorten explicit ranges.", "PILOT_LIMIT")
+    for count, a in enumerate(sorted(pending, key=lambda a: a["duration_ms"])):
+        length = min(a["duration_ms"], budget // (len(pending) - count))
+        a["range"] = [0, length]
+        budget -= length
+
+
+def inspect(cfg, path):
+    info = cfg.probe(path)
+    videos = [s for s in info["streams"] if s["codec_type"] == "video"
+              and not s.get("disposition", {}).get("attached_pic")]
+    require(videos, "No video stream.")
+    v = videos[0]
+    audio = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
+    fmt = info["format"]
+    rotation = next((d["rotation"] for d in v.get("side_data_list", []) if "rotation" in d),
+                    v.get("tags", {}).get("rotate", 0))
+    fps = v["avg_frame_rate"] if v.get("avg_frame_rate", "0/0") != "0/0" else v["r_frame_rate"]
+    duration = round(float(v.get("duration") or fmt["duration"]) * 1000)
+    require(duration > 0 and Fraction(fps) > 0, "Invalid timing.")
+    return dict(path=str(path), quick=fingerprint(path), duration_ms=duration,
+                video_index=v["index"], start_pts=int(v.get("start_pts", 0)), time_base=v["time_base"],
+                start_s=float(v.get("start_time", 0)), format_start=float(fmt.get("start_time", 0)),
+                frame_rate=fps, nominal_rate=v["r_frame_rate"], rotation=int(rotation) % 360,
+                sar=v.get("sample_aspect_ratio", "1:1"), width=v["width"], height=v["height"],
+                layout=[[s["width"], s["height"]] for s in videos],
+                colour={k: v.get(k) for k in ("color_range", "color_space", "color_transfer", "color_primaries")},
+                creation_time=fmt.get("tags", {}).get("creation_time"),
+                spherical=any("spherical" in str(d.get("side_data_type", "")).lower()
+                              for d in v.get("side_data_list", [])),
+                audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
+                if audio else None)
+
+
+def check_colour(a):
+    colour = a["colour"]
+    require(colour["color_transfer"] not in ("smpte2084", "arib-std-b67")
+            and colour["color_primaries"] != "bt2020" and not str(colour["color_space"]).startswith("bt2020"),
+            "HDR or wide gamut needs an explicit SDR conversion.")
+
+
+def pcm(cfg, a, start, end):
+    """Align the audio to the video origin even when the audio stream starts late."""
+    t = a["start_s"] + start / 1000
+    return np.frombuffer(cfg.ff("-ss", max(0, t - a["format_start"]), "-copyts", "-i", a["path"],
+                                "-map", "0:a:0", "-af", f"asetpts=PTS-({t})/TB,aresample=8000:first_pts=0",
+                                "-t", (end - start) / 1000, "-ac", 1, "-f", "s16le", "-"), dtype="<i2")
+
+
+def correlate(original, proxy):
+    """Positive lag means the matching event occurs later on the proxy clock."""
+    n = min(len(original), len(proxy))
+    if n < 800:
+        return None
+    x, y = (v[:n].astype(float) - v[:n].mean() for v in (original, proxy))
+    norm = np.linalg.norm(x) * np.linalg.norm(y)
+    if norm < n * 16:
+        return None
+    c = np.fft.irfft(np.fft.rfft(y, 2*n) * np.fft.rfft(x, 2*n).conj(), 2*n) / norm
+    lags = np.arange(-min(n // 4, 2000), min(n // 4, 2000) + 1)
+    peak = lags[np.argmax(c[lags])]
+    strength = c[peak]
+    other = c[lags[abs(lags - peak) > 80]].max()
+    if strength < 0.6 or strength - other < 0.07:
+        return None
+    return round(int(peak) / 8, 3)
+
+
+def visual_lag(cfg, a, start, end):
+    """Find a unique match in a short moving sequence, comparing the same lens.
+
+    Only tiny greyscale arrays enter the local correlation. Never encode or
+    pass these unprojected frames to the observation backend.
+    """
+    proxy = a["proxy"]
+    fps = float(Fraction(proxy["nominal_rate"]))
+    if proxy["nominal_rate"] != a["nominal_rate"] or fps < 10:
+        return None
+    window = min(end-start, 800)
+    if window*fps < 12000:
+        return None
+    t = ((start+end-window)/2)/1000
+
+    def frames(media):
+        tile = "crop=iw/2:ih:0:0," if len(media["layout"]) == 1 else ""
+        raw = cfg.ff("-ss", max(0, t + media["start_s"] - media["format_start"]),
+                     "-t", window/1000, "-threads", 2, "-i", media["path"],
+                     "-map", f"0:{media['video_index']}", "-vf", tile+"scale=48:48:flags=area,format=gray",
+                     "-fps_mode", "passthrough", "-f", "rawvideo", "-")
+        # Ignore the circular border. Large static edges must not establish a match.
+        return np.frombuffer(raw, np.uint8).reshape((-1,48,48))[:,9:-9,9:-9].astype(float)
+
+    original, small = frames(a), frames(proxy)
+    n = min(len(original), len(small))
+    if n < 10:
+        return None
+    x, y = np.diff(original[:n], axis=0), np.diff(small[:n], axis=0)
+    x = x[3:-3]
+    if x.std() < 3:
+        return None
+    scores = []
+    for lag in range(-3,4):
+        sample = y[3+lag:3+lag+len(x)]
+        norm = np.linalg.norm(x)*np.linalg.norm(sample)
+        scores.append(float(np.sum(x*sample)/norm) if norm else 0)
+    top, runner_up = sorted(scores, reverse=True)[:2]
+    if top < .75 or top-runner_up < .12:
+        return None
+    return round((scores.index(top)-3)*1000/fps, 3)
+
+
+def align(cfg, a):
+    p = a["proxy"]
+    lo, hi = a["range"]
+    size = min(1500, (hi - lo) // 3)
+    result = dict(verified=False, method="audio correlation", anchors=[], uncertainty_ms=None)
+    if hi > p["duration_ms"] + 40 or size < 100:
+        return result
+    sound = bool(a["audio"] and p["audio"])
+    if not sound:
+        result["method"] = "lens motion correlation"
+    offsets = []
+    for start in [lo, (lo + hi - size) // 2, hi - size]:
+        if sound:
+            lag = correlate(*(pcm(cfg, media, start, start + size) for media in (a, p)))
+        else:
+            lag = visual_lag(cfg, a, start, start+size)
+        result["anchors"].append({"start_ms": start, "lag_ms": lag})
+        if lag is not None:
+            offsets.append(lag)
+    if len(offsets) == 3:
+        drift = max(offsets) - min(offsets)
+        # Native draft keyframes use original time directly. Only accept sub-frame clock error.
+        half_frame = 500 / float(Fraction(p["nominal_rate"]))
+        error = max(map(abs, offsets)) + (0.125 if sound else half_frame)
+        result.update(drift_ms=drift, uncertainty_ms=error, offset_ms=sum(offsets)/3,
+                      verified=drift <= 5 and error <= (min(15, half_frame) if sound else half_frame))
+    return result
+
+
+def file_hash(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
+    library = roots is not None
+    require(library or not cat.get("roots", project), "Use index to rescan a library.")
+    roots = roots if library else [cat.source(project)]
+    cfg = cat.cfg
+    for root in roots:
+        require(root.is_dir() and root.resolve() == root, "Designated folder unavailable or redirected.")
+    options = options if options is not None else cat.get("scan_options", project, {})
+    require(isinstance(options, dict), "Expected an object keyed by relative filenames.")
+    paths = {path: root for root in roots for path in files(root)}
+    proxies = {p for p in paths if p.suffix.lower() == ".lrv"}
+    pairs_by_key = {}
+    for proxy in sorted(proxies):
+        if pair_key(proxy):
+            pairs_by_key.setdefault(pair_key(proxy), []).append(proxy)
+    assets, ranges, problems, used, seen, identities = {}, {}, [], set(), set(), set()
+    duplicates = reused = hashed = 0
+
+    def identify(path):
+        nonlocal reused, hashed
+        quick = fingerprint(path)
+        key = digest(os.path.normcase(str(path)))
+        old = cat.get("file_fingerprint", key) if library and not verify else None
+        if old and old["quick"] == quick:
+            reused += 1
+            return old["sha256"]
+        hashed += 1
+        content = file_hash(path)
+        require(quick == fingerprint(path), "A file changed during discovery.", "Scan again.")
+        if library:
+            cat.put("file_fingerprint", key, dict(quick=quick, sha256=content))
+        return content
+
+    def metadata(path, content):
+        saved = cat.get("stream_v1", content) if library and not verify else None
+        if saved:
+            return dict(saved, path=str(path), quick=fingerprint(path))
+        result = inspect(cfg, path)
+        if library:
+            cat.put("stream_v1", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
+        return result
+
+    def issue(ref, reason):
+        problems.append({"ref": ref, "reason": reason})
+
+    for path, root in paths.items():
+        if tick:
+            tick()
+        if path in proxies:
+            continue
+        rel = path.relative_to(root).as_posix()
+        seen.add(rel)
+        opt = options.get(rel, {})
+        require(isinstance(opt, dict) and set(opt) <= {"kind", "range"}, "Invalid scan options.")
+        ext = path.suffix.lower()
+        kind = opt.get("kind", "x4" if ext == ".insv" else "flat")
+        require(kind in ("x4", "flat") and (kind == "x4") == (ext == ".insv"),
+                "Only INSV originals may use X4 projection. Never force a lens stream to flat.")
+        if ext not in (".insv", ".mov", ".mp4"):
+            issue(digest(rel)[:12], "Unsupported container.")
+            continue
+        content = identify(path)
+        key = kind + "-" + content[:20]
+        if key in assets or (not library and key in identities):
+            duplicates += 1
+            if kind == "x4":
+                used.update(pairs_by_key.get(pair_key(path), []))
+            continue
+        identities.add(key)
+        require(library or len(identities) <= 3, "More than three recordings.",
+                "Choose a smaller sample folder.", "PILOT_LIMIT")
+        try:
+            a = metadata(path, content)
+            a.update(kind=kind, asset_id=key, sha256=content)
+            check_colour(a)
+            if kind == "flat":
+                require(not a["spherical"] and (len(a["layout"]) == 1 or opt.get("kind") == "flat"),
+                        "Ambiguous streams or spherical metadata. Inspect before overriding a multi-track file.")
+            else:
+                pairs = pairs_by_key.get(pair_key(path), [])
+                used.update(pairs)
+                require(len(pairs) == 1, "Missing or ambiguous LRV pair.")
+                proxy_hash = identify(pairs[0])
+                proxy = metadata(pairs[0], proxy_hash)
+                check_colour(proxy)
+                layout = a["layout"]
+                w, h = layout[0]
+                require((len(layout) == 2 and w == h and layout[1] == layout[0]
+                         or len(layout) == 1 and w == 2*h)
+                        and len(proxy["layout"]) == 1 and proxy["width"] == 2*proxy["height"],
+                        "Unsupported X4 lens or proxy layout.")
+                require(compatible_clocks(a, proxy), "Mismatched creation times.")
+                proxy["sha256"] = proxy_hash
+                a["proxy"] = proxy
+            assets[key] = a
+            if "range" in opt:
+                ranges[key] = opt["range"]
+        except (ScoutError, ValueError, KeyError, ZeroDivisionError) as exc:
+            issue(key, str(exc) if isinstance(exc, ScoutError) else "Invalid stream metadata.")
+    for p in set(proxies) - used:
+        issue(digest(p.relative_to(paths[p]).as_posix())[:12], "Orphan LRV.")
+    require(set(options) <= seen, "Unknown relative path in scan options.", "Use forward slashes and exact case.")
+    if library:
+        for a in assets.values():
+            a["range"] = [0, a["duration_ms"]]
+    else:
+        coverage(assets, ranges)
+    for k, a in list(assets.items()):
+        if tick:
+            tick()
+        if a["kind"] == "x4":
+            sync_key = digest(a["sha256"], a["proxy"]["sha256"], a["range"])
+            try:
+                mapping = cat.get("sync", sync_key) or align(cfg, a)
+                cat.put("sync", sync_key, mapping)
+                require(mapping["verified"], "Unverified proxy clock. Check sound or motion at three anchors.")
+                a["mapping"] = mapping
+                require(cfg.tools["reframe360"], "Missing reframe360.")
+            except ScoutError as exc:
+                issue(k, str(exc))
+                problems[-1]["mapping"] = cat.get("sync", sync_key)
+                del assets[k]
+    safe = [{k: v for k, v in a.items() if k not in ("path", "proxy", "quick", "creation_time")}
+            for a in assets.values()]
+    summary = dict(asset_count=len(assets), kinds=[a["kind"] for a in safe], coverage=safe,
+                   covered_ms=sum(a["range"][1]-a["range"][0] for a in safe),
+                   unresolved=problems, duplicates=duplicates)
+    identity = digest(sorted((k, a["range"], a.get("proxy", {}).get("sha256")) for k, a in assets.items()))
+    if library:
+        summary.update(reused_files=reused, hashed_files=hashed)
+        return dict(assets=assets, id=identity, summary=summary)
+    cat.put("manifest", project, dict(assets=assets, id=identity, summary=summary))
+    cat.put("scan_options", project, options)
+    publish(cfg.root / "projects" / project / "manifest.json", summary)
+    return summary

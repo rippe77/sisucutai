@@ -1,0 +1,146 @@
+# SisuCutAI | Reusable analysis and editing decisions
+
+Start with the [editing guide](EDITING.md) and [trip workflow](TRIP-EDITS.md). Run one local media job at a time. Use PowerShell from the repository root. Set $projectId and $assetId to an indexed project and recording. The examples below use source milliseconds on the original video clock. Range ends are exclusive.
+
+```powershell
+$cut = '.\.venv\Scripts\sisucutai.exe'
+& $cut --json projects
+& $cut --json catalog --project $projectId
+& $cut --json status --project $projectId
+& $cut --json feedback --project $projectId
+& $cut --json recap --project $projectId --query 'blue jacket' --limit 8
+& $cut --json transcript --project $projectId --query 'laughter'
+```
+
+Read the last plan and active decisions before starting a new revision. Search uses saved results without media decoding or model calls. The CLI remains the interface for the agent.
+
+## Local speech and sound
+
+Run this optional setup once on a new installation. It adds the audio dependencies to the project environment and downloads pinned [multilingual Whisper small](https://huggingface.co/Systran/faster-whisper-small) and [YAMNet ONNX](https://huggingface.co/mydubber-org/yamnet-onnx) files under the configured data root. The installer checks the two model binaries against SHA-256 digests. The analysis runs locally on CPU. Keep raw audio, transcripts and paths local.
+
+```powershell
+.\scripts\setup.ps1 -Audio
+& $cut --json doctor
+& $cut --json audio --project $projectId --asset $assetId --language fi
+& $cut --json transcript --project $projectId --asset $assetId --limit 50
+```
+
+| Audio mode | Saved evidence |
+|---|---|
+| --mode levels | Peak level and abrupt increases in loudness. No optional models needed. |
+| --mode events | Levels plus likely sounds such as voices or laughter. |
+| --mode full | Default. Adds speech with word timestamps. Omit --language for automatic detection. |
+
+Omit --asset only for the requested wider scope. Use --limit 3 to process up to three recordings with missing work. The catalogue checkpoints one-minute windows, with 1.5 seconds of speech context where available. A lighter pass preserves existing transcripts. Sound labels and transcripts are estimates. Check wind, overlapping voices, language changes and exact quotations by ear.
+
+For a new film script, add "duck_db": 9 to lower the music by 9 dB during speech, with a 180 ms attack and a 450 ms release. Set "subtitles": true for a separate UTF-8 subtitles.srt. Both features default to off. Transcribe the chosen sound-bearing recordings before planning. The plan stores cues trimmed to the selected words and shifted to the edit clock. To create a sidecar from a matching saved revision, use the following command. An edited subtitle file is protected.
+
+```powershell
+& $cut --json film --project $projectId --edit $editId --revision $rev --script $scriptFile --stage subtitles
+```
+
+## Adaptive visual scouting
+
+Use the general pass for new projects. Run audio first if speech and reactions should guide the sampling. To extend an older project, begin with a single recording or a known gap. Only broaden the analysis within the editor's requested scope.
+
+```powershell
+& $cut --json analyze --library --recap --project $projectId --sampling general --asset $assetId
+& $cut --json analyze --library --recap --project $projectId --asset $assetId --start-ms 2000 --end-ms 5500
+& $cut --json recap --project $projectId --query 'bike repair'
+```
+
+- The local pass measures motion, contrast loss and sound every 200 ms. General sampling spreads observations roughly four seconds apart, adds local peaks and uses cached audio cues. A second pass checks neighbours at 250 ms increments around high-value, uncertain or partially hidden events within a budget. A targeted window takes samples every 250 ms for up to 30 seconds. All selections snap to actual frames inside the recording or window.
+- Luna receives up to 12 ordered reduced views of one recording per request. It returns activity, surroundings, mount, subject, evidence, tags, visibility, confidence and a target box where supported. The lower X4 view helps identify placement. A scene without a distinct subject can have an empty box.
+- New adaptive projects default to general sampling. Projects with an earlier ski pass keep legacy sampling. A scoped --asset run preserves the project default. An explicit unscoped --sampling general or --sampling legacy selects the default for subsequent adaptive runs. Repeating the same general request reuses matching sample times from other general passes. Changes to the media, proxy, range, prompt, schema or model can require new work.
+- Use --limit for the number of recordings needing fresh calls. Pause general sampling with the pause command, then repeat the same analysis to resume. Completed batches remain in SQLite. Avoid starting the separate dense library queue to resume a recap.
+- The general pass writes conversation.html and conversation.json in the project directory. The earlier adaptive.html and recap.html remain separate. A targeted window alone never marks an entire recording complete.
+
+## Recording conversations
+
+The general pass keeps one continuing Luna thread per recording and analysis signature. A matched X4 original and proxy share one logical recording. Each visual turn carries up to 12 ordered reduced images and their source times. Detail and targeted turns can revisit earlier parts of the recording. Only missing timestamps receive new base observations. The model updates a running recording summary alongside each batch. Long conversations can be compacted by Codex. Individual accepted observations remain available in SQLite.
+
+The coordinator prepares media serially. It starts up to four local `codex app-server` workers on demand over stdio. Each worker keeps its process open for the job. A recording keeps the same worker until completion, with at most one outstanding turn. The next recording receives its own thread, even when reusing the process. Workers exit when the job ends. A failed connection may require another process start. Unlimited runs start longer recordings first. Limited runs retain catalogue order. Both use the same source numbers in reports.
+
+### Recording context from Astra
+
+Before the first missing base samples of a full general analysis, GPT-6.3 Astra High receives up to five reduced images in one temporary thread on the same worker. The program divides the indexed source interval into five equal parts and uses the actual presentation time nearest each midpoint (10%, 30%, 50%, 70% and 90%). Very short clips use one part per second rounded up. Repeated presentation times collapse to one. X4 samples use labelled horizon panels and a downward overview. Ordinary video uses upright images.
+
+Astra estimates mount, main activity and setting independently at each instant. The coordinator compares labels at 70% confidence or higher, skips unknowns and records possible changes indicated by Astra or inferred from conflicting estimates. This threshold is a working heuristic. For each Luna slot, only matching confident labels from the surrounding samples are supplied. Outside the sampled span, the closest endpoint supplies context. A possible change suppresses the affected hint between its bounding samples. Other fields can still be useful. For example, a switch from skiing to dining can leave the camera mount unchanged. Sparse sampling can miss brief changes. Luna must prefer current visual evidence. Its prompt receives category labels, confidence values and change intervals. Free-text explanations stay in the local report.
+
+The profile is saved before Luna starts. SQLite keys include recording and proxy hashes, source bounds, media kind, sample policy, prompt, schema and model. A pause after profiling can resume with no repeat Astra call. A targeted window may reuse a saved profile and never requests a full-recording profile. Completed recordings keep their observations without automatic backfill. Set `astra_context = false` under `[vision]` in the local settings to disable new profiles and their injection into upcoming turns. Previously saved observations and thread history remain in place.
+
+### Single visual pass and event review
+
+| Luna effort | Scope | Effect on stored results |
+|---|---|---|
+| Medium | Every new coarse, detail or targeted sample | Store activity, evidence, mount, selected view, focal subject and box together. Keep separate event and framing confidence values and a running recording summary. |
+| High | Possible falls, impacts, recoveries, burial, severe spray, visibility below 35% or confidence below 55% | Include up to two preceding and three following samples within 6.5 seconds of the trigger. Reassess the event, visibility and outcome in time order. |
+
+If a High request boundary crosses a sharp change in visibility, check the transition again in one ordered group. The adjacent samples must be at most 1.5 seconds apart, with visibility reaching both 10% or less and at least 35% near that boundary. Include the approach and outcome where available. These additional High turns appear as `transition` reviews. Previously checked boundaries are reused.
+
+The combined X4 request separates the four horizon rectangles with labelled headers. The top row is v1 then v2. The second row is v3 then v4. The square below is for placement context. A box is local to the selected rectangle and excludes the header. Ordinary video keeps its single upright view. Check the actual subject before using an automatic crop. A full-tile box gives little tracking information.
+
+The gallery, search and tracking consume the combined observations. High updates event evidence while preserving combined Medium framing. Separate camera-only turns are reserved for unfinished older Low X4 samples. Earlier Low summaries, camera checks and completed conversations remain usable. Review counts include second looks at the same instants. A change to the review policy can invalidate its completion marker while preserving compatible base samples. The separate pilot, dense library and legacy modes retain their existing behaviour.
+
+```powershell
+& $cut --json analyze --library --recap --sampling general --project $projectId
+& $cut --json status --project $projectId
+& $cut --json pause --project $projectId
+```
+
+Use the first command to start or resume, the second to check progress and the third only when stopping. A pause drains in-flight requests. Each accepted turn commits its session binding and samples together. The next invocation resumes by exact thread UUID. Codex stores session history locally, including reduced images. Keep that history on the workstation for continuation. The SQLite backup protects observations and session identifiers. It does not contain the Codex session files.
+
+Read `recap.general_ready` for completed conversations, `recap.conversation_images` for their total samples including work in progress, and `recap.last_run.active_recordings` for current workers. `independent_ready` counts prior independent batches by complete recording. `legacy_ready` counts completed ski passes. Combined `ready` includes older results. The HTML refreshes after each group of completed recordings and on normal exit or pause.
+
+Independent batches cannot restore an earlier thread. The first conversational pass reuses local measurements, audio results and matching projections and submits fresh visual turns. Earlier batches retain their own cache keys. Unchanged conversational samples are reused on subsequent runs. The separate dense and legacy queues retain their existing behaviour.
+
+Use `recap.visual_ready` for completed visual work and `recap.general_ready` for completion including any required visual transition checks. Compare `recap.combined_images` with `recap.conversation_images` to see how many base samples used the combined pass. `recap.reviewed_images` counts additional visual checks separately. The gallery and `videos[].astra_profile` in conversation.json show the estimates and possible changes.
+
+For the last run, `calls` includes Astra. `calls_by_effort` and `images_by_effort` count Luna only. Read `astra_calls`, `astra_images`, `astra_changes` and `astra_usage` for new Astra work. The catalogue reports `recap.astra_profiles`, `recap.astra_images`, `recap.astra_changes` and `recap.astra_usage` across saved profiles. `recap.conversation_usage` counts accepted Luna conversation turns including reviews. Each recording contributes its latest cumulative counters once. `recap.usage` also includes the Astra profiles and earlier independent batches. Request times may overlap across recordings. Token counts alone do not measure subscription quota.
+
+### Completion and historical corrections
+
+General analysis ends after the last required visual turn. Each batch updates the running summary in the same recording conversation. Full runs, resumes and targeted windows skip the former automatic text-only review. A completed recording remains ready without a final review record. Repeating an unchanged run makes no model calls.
+
+Earlier context reviews and corrections remain in SQLite. Their historical counts appear in `recap.revision_checks` and `recap.corrections`. Revised observations continue to feed search, tracking and reports. The gallery shows the supporting timestamp and reason, and the recording's `corrections` list in the JSON preserves the earlier and updated fields.
+
+## Following a subject
+
+Each example below is one six-field row for the film script's cuts array. Source numbers follow recap order. Start and duration are in seconds. Use words from the focal subject description. A mention of another person in the surrounding scene is insufficient to identify their position.
+
+```json
+[1, 2.0, 4.5, "track", {"target": "blue jacket"}, "Keep the lead rider in view through the turn."]
+```
+
+When the target is unambiguous in a reviewed frame, a manual seed can bypass visual inference.
+
+```json
+[2, 1.0, 3.0, "track", {"view": "flat", "offset_s": 0.3, "box": [250, 150, 500, 900]}, "Follow the person carrying the dish."]
+```
+
+The box gives left, top, right and bottom in thousandths of the selected view from its top left. The offset is relative to the trim. Use flat for an upright ordinary frame, v1 through v4 for individual X4 horizon panels, or down for the local 260° downward tracking projection. The entire contact sheet has a different coordinate system.
+
+Local tracking measures the selected trim and reuses measurements between delivery shapes. X4 planning compares a steady view, a lead into movement and a wider view. The close skier mode can use a snow-specific silhouette. Ordinary footage uses a moving crop or fits the whole frame if coverage is uncertain. Check the preview's review list, tracking method, longest gaps and estimated clipping. Inspect both formats through turns, obstructions and similar-looking subjects. Re-seed, shorten the trim, use manual X4 keys or fit the flat frame if the target drifts.
+
+## Editorial memory
+
+Record explicit decisions for the current project. Use either an exact shot in a saved revision, a source interval, or a tag. Examples are independent.
+
+```powershell
+& $cut --json feedback --project $projectId --edit $editId --revision $rev --shot s01 --action keep --note 'Keep the closing reaction'
+& $cut --json feedback --project $projectId --asset $assetId --start-ms 2000 --end-ms 4200 --action wider
+& $cut --json feedback --project $projectId --tag cycling --action prefer
+& $cut --json feedback --project $projectId --tag cycling --action clear
+& $cut --json feedback --project $projectId --history
+```
+
+- Prefer and avoid change future search and shortlist ranking. Tags accept these actions and clear. Reject removes matching peaks and blocks any overlap in a new plan.
+- Keep boosts the source range. A keep recorded by shot also requires the entire range in later revisions of that edit.
+- Wider expands automatic X4 film framing by 12% within limits. A tracked flat shot checks an extra margin. Reframe flags the shot for review. Manual keys and locked shots stay intact.
+- Selection and camera decisions coexist. The latest in each group applies to that exact source interval. Clear removes both groups from the active set for that range. History remains in SQLite. Existing revisions retain their saved plan. Use a new selection or revision to apply changes.
+
+## Music and review
+
+Set credit to the actual on-screen music line, credit_detail to an optional second line, and license to the full metadata comment. Verify the required wording for the selected track. A missing second line stays blank.
+
+Each QA pass recomputes technical measurements. A matching video hash preserves visual review, approval, delivery, notes and listening information. If the bytes change or an old report lacks a verifiable hash, the old report is saved under qa-history and the new review starts pending. Inspect the decoded file and listen before marking those tasks complete.

@@ -1,0 +1,19 @@
+{
+  "manifest": "replace-with-the-manifest-from-recap",
+  "name": "First Light",
+  "title": ["FIRST LIGHT", "A MORNING OUT"],
+  "title_time": [0.2, 2.8],
+  "aspect": "16:9",
+  "music": "music/score.wav",
+  "credit": "Replace with track title and artist",
+  "credit_detail": "Replace with the required attribution",
+  "license": "Replace with your music licence information",
+  "cues": [[0, 0, 16, 0.4, 1.5]],
+  "music_db": [[0, -12], [10, -12], [12, -20], [16, -20]],
+  "natural_db": [[0, -4], [10, -4], [12, 0], [16, 0]],
+  "cuts": [
+    [1, 0, 4, "flat", [], "Establish the trailhead."],
+    [2, 3, 8, "keys", [[0, 170, -12, 115], [4, 179, -16, 120], [8, -172, -10, 115]], "Keep the rider in view through the bend."],
+    [1, 10, 4, "flat", [], "Let the reaction play out with the original sound."]
+  ]
+}

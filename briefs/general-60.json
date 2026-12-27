@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "general-60",
+  "profile": "general",
+  "target_s": 60,
+  "aspect": "16:9",
+  "intent": "Follow one event. Cut away to the setting and reactions, and keep some of the original sound.",
+  "sections": [
+    {
+      "name": "Opening",
+      "seconds": 8
+    },
+    {
+      "name": "Main event",
+      "seconds": 41
+    },
+    {
+      "name": "Closing shot",
+      "seconds": 11
+    }
+  ],
+  "music": null
+}

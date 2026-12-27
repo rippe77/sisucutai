@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "travel-75",
+  "profile": "travel",
+  "target_s": 75,
+  "aspect": "16:9",
+  "intent": "Show how the setting changes and who is travelling together. Carry natural sound across at least one cut.",
+  "sections": [
+    {
+      "name": "Arrival",
+      "seconds": 12
+    },
+    {
+      "name": "People and places",
+      "seconds": 31
+    },
+    {
+      "name": "Highlight",
+      "seconds": 25
+    },
+    {
+      "name": "Closing shot",
+      "seconds": 7
+    }
+  ],
+  "music": null
+}

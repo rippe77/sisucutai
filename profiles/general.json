@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "general",
+  "label": "General highlights",
+  "goal": "Find a mix of people, settings, details and clear action. Keep quiet cutaways that help the viewer follow the story.",
+  "boost": {
+    "action": 0.6,
+    "reaction": 0.8,
+    "group": 0.5,
+    "landscape": 0.5,
+    "detail": 0.4
+  },
+  "penalize": {
+    "duplicate": 0.6,
+    "blocked_lens": 0.7
+  },
+  "protect": [
+    "reaction",
+    "smile",
+    "celebration"
+  ],
+  "shot_ms": [
+    1800,
+    8000
+  ],
+  "min_gap_ms": 3000
+}

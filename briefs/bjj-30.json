@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "bjj-30",
+  "profile": "bjj",
+  "target_s": 30,
+  "aspect": "9:16",
+  "intent": "Follow one exchange from setup to finish. Keep both training partners in frame whenever the crop allows.",
+  "sections": [
+    {
+      "name": "Inside the gym",
+      "seconds": 4
+    },
+    {
+      "name": "The exchange",
+      "seconds": 21
+    },
+    {
+      "name": "A shared moment",
+      "seconds": 5
+    }
+  ],
+  "music": null
+}

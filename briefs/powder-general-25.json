@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "powder-general-25",
+  "profile": "general",
+  "target_s": 25,
+  "aspect": "16:9",
+  "intent": "Show the setting and the skier as equally important parts of an outing. Prefer clear, varied views and keep natural sound.",
+  "sections": [
+    {"name": "Setting", "seconds": 7},
+    {"name": "One complete turn", "seconds": 7},
+    {"name": "Snow spray", "seconds": 5},
+    {"name": "Reaction", "seconds": 6}
+  ],
+  "music": null
+}

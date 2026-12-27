@@ -1,0 +1,221 @@
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+from PIL import Image
+
+from sisucutai import camera, inventory, library, luna, scout, story, viewpoint, vision
+from sisucutai.core import Catalog, Config, ROOT, ScoutError, load
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    cfg = Config(ROOT/"settings.example.toml")
+    cfg.vision.update(backend="mock", workers=2)
+    cfg.root = tmp_path/"data"
+    cat = Catalog(cfg)
+    a = tmp_path/"one"/"nested"
+    b = tmp_path/"two"
+    a.mkdir(parents=True)
+    b.mkdir()
+    for i in range(5):
+        ((a if i < 3 else b)/f"clip {i}.mp4").write_bytes(bytes([i]))
+
+    def inspect(cfg, path):
+        return dict(path=str(path), quick=inventory.fingerprint(path), duration_ms=130000,
+                    start_s=0, frame_rate="25/1", video_index=0, audio=None, width=20, height=10,
+                    layout=[[20, 10]], rotation=0, sar="1:1", spherical=False,
+                    colour=dict(color_transfer=None, color_primaries=None, color_space=None))
+
+    monkeypatch.setattr(inventory, "inspect", inspect)
+    monkeypatch.setattr(camera, "presentation", lambda cat, a:
+                        [[t, t] for t in range(0, a["duration_ms"], 40)])
+    monkeypatch.setattr(camera, "extract", lambda cfg, a, samples:
+                        [Image.new("RGB", (20, 10), (t%255, 0, 0)) for t, _ in samples])
+    monkeypatch.setattr(scout, "measures", lambda *args: [])
+    def simulate_camera(images, kind, views):
+        assert kind == "flat"
+        row = dict(mount="table", placement="Small stand", mount_confidence=.8, situation="interaction",
+                   activity="dining", setting="restaurant", intent="people", target="Diners",
+                   target_confidence=.92, view="flat", x=.5, y=.5, evidence="People share a table.")
+        return [row.copy() for _ in images], dict(count=len(images), input_tokens=42,
+                                                  cached_input_tokens=5, output_tokens=7)
+    monkeypatch.setattr(viewpoint, "request", simulate_camera)
+    try:
+        yield cat, a.parent, b
+    finally:
+        cat.db.close()
+
+
+def test_incremental_roots_dedup_relink_and_offline(archive, tmp_path):
+    cat, a, b = archive
+    shutil.copyfile(b/"clip 4.mp4", b/"duplicate.mp4")
+    info = library.index(cat, "p", [a, b])
+    assert info["asset_count"] == 5 and info["covered_ms"] == 650000 and info["duplicates"] == 1
+    assert library.index(cat, "p")["hashed_files"] == 0
+    assert library.index(cat, "p", verify=True)["hashed_files"] == 6
+    with pytest.raises(ScoutError):
+        library.index(cat, "p", [a/"nested"])
+    with pytest.raises(ScoutError):
+        library.index(cat, "other", [cat.cfg.root])
+    with pytest.raises(ScoutError):
+        inventory.scan(cat, "p")
+    clip = a/"nested/clip 0.mp4"
+    clip.rename(a/"nested/renamed.mp4")
+    assert library.index(cat, "p")["relinked"] == 1
+    (a/"nested/clip 1.mp4").write_bytes(b"changed")
+    info = library.index(cat, "p")
+    assert info["changed"] == 1 and info["hashed_files"] == 1 and info["removed"] == 0
+    relocated = tmp_path/"relocated"
+    b.rename(relocated)
+    with pytest.raises(ScoutError):
+        library.index(cat, "p")
+    assert library.status(cat, "p")["total"] == 5
+    assert library.index(cat, "p", [a, relocated], replace=True)["relinked"] == 2
+    assert library.projects(cat)["projects"][0]["roots"] == 2
+
+
+def test_resumable_queue_shared_story_across_edits_and_projects(archive, monkeypatch):
+    cat, a, b = archive
+    library.index(cat, "p", [a, b])
+    q = library.Queue(cat, "p").run(limit=1)
+    assert q["ready"] == 1 and q["job"]["state"] == "paused"
+    assert q["estimated_remaining_s"] is not None
+    q = library.Queue(cat, "p").run()
+    assert q["ready"] == 5 and q["job"]["completed"] == 4
+    detail = library.summaries(cat, "p", query="synthetic highlight")
+    assert len(detail["items"]) == 5
+    assert all(r["highlights"][0]["samples"] > 1 for r in detail["items"])
+    assert library.summaries(cat, "p", query="no-such-event")["items"] == []
+    assert scout.catalogue(cat, "p")["observation_count"] > 325
+    monkeypatch.setattr(camera, "extract", lambda *_: pytest.fail("No frame extraction on cache hit"))
+    assert library.Queue(cat, "p").run()["job"]["completed"] == 0
+    assert library.index(cat, "second", [b])["ready"] == 2
+    b.rename(b.with_name("disconnected"))
+    for edit, brief in [("long", "powder-150"), ("short", "powder-reel-45")]:
+        r = scout.select(cat, "p", edit, ROOT/f"briefs/{brief}.json", False)
+        assert r["vision_calls"] == 0 and 1 <= r["candidate_count"] <= 20
+    assert scout.catalogue(cat, "p")["edits"] == ["long", "short"]
+
+
+def test_pause_during_recording_and_resume(archive, monkeypatch):
+    cat, a, b = archive
+    library.index(cat, "p", [b])
+    original = vision.Vision.observe
+    def stop(self, *args):
+        result = original(self, *args)
+        if self.calls == 2:
+            library.pause(cat, "p")
+        return result
+    with monkeypatch.context() as m:
+        m.setattr(vision.Vision, "observe", stop)
+        with cat.job("p", "analyze"):
+            result = library.Queue(cat, "p").run()
+        assert result["job"]["state"] == "paused" and result["coarse_completed"] == 2
+    resumed = library.Queue(cat, "p").run()
+    assert resumed["ready"] == 2 and resumed["job"]["cache_hits"] == 2
+
+
+def test_summary_context_luna_and_usage(archive, monkeypatch):
+    cat, a, b = archive
+    cat.cfg.vision.update(backend="codex")
+    cat.cfg.settings["privacy"]["allow_codex_images"] = True
+    monkeypatch.setattr(luna, "available", lambda: True)
+    costs = dict(input_tokens=42, cached_input_tokens=5, output_tokens=7)
+    calls = []
+
+    def invoke(prompt, schema, images=(), views=None):
+        assert str(b) not in prompt and "clip 3.mp4" not in prompt
+        if not images:
+            data = json.loads(prompt.splitlines()[-1])
+            assert data["observations"][1]["camera"]["activity"] == "dining"
+            t = data["observations"][1]["time_ms"]
+            return dict(synopsis="A test recording.", people=["red coat"], activities=["skiing"],
+                        environment=["forest"], uncertainties=["uncertain board"],
+                        events=[dict(time_ms=t, label="turn", evidence="A turn.")]), dict(count=0, **costs)
+        calls.append("red coat" in prompt)
+        return [vision.fixture(1000, views) for _ in images], dict(count=len(images), **costs)
+
+    monkeypatch.setattr(luna, "invoke", invoke)
+    library.index(cat, "p", [b])
+    r = library.Queue(cat, "p").run(limit=1)
+    assert any(calls) and not all(calls)
+    assert r["usage"]["input_tokens"] == (len(calls)+1+6)*42 and r["usage"]["calls"] == len(calls)+1+6
+    assert library.summaries(cat, "p", query="forest red coat")["items"]
+    camera_info = library.summaries(cat, "p", query="restaurant dining")["items"][0]
+    assert camera_info["highlights"][0]["camera"]["mode"] == "fit"
+
+
+def test_summary_evidence_bounded_and_invalid_timestamp_rejected(monkeypatch):
+    rows = [dict(t=i*2000, observation=vision.fixture(i*2000, ["flat"])) for i in range(500)]
+    data = story.evidence(rows)
+    assert data["total_samples"] == 500 and len(data["observations"]) == 96
+    assert data["observations"][-1]["time_ms"] == 998000
+    monkeypatch.setattr(luna, "invoke", lambda *_: (dict(events=[dict(time_ms=555)]), {}))
+    with pytest.raises(ScoutError, match="missing or duplicate"):
+        story.summarise(type("Engine", (), dict(backend="codex", check=lambda: None)), rows)
+
+
+def test_service_failure_resumes_only_missing_batches(archive, monkeypatch):
+    cat, _, b = archive
+    cat.cfg.vision.update(backend="codex", workers=1)
+    cat.cfg.settings["privacy"]["allow_codex_images"] = True
+    monkeypatch.setattr(luna, "available", lambda: True)
+    library.index(cat, "p", [b])
+    seen = []
+
+    def request(images, kind, views, context=None):
+        seen.append(len(images))
+        if len(seen) == 2:
+            raise ScoutError("CODEX_FAILED", "Limit reached.")
+        return [vision.fixture(1000, views) for _ in images], dict(
+            count=len(images), input_tokens=3, cached_input_tokens=0, output_tokens=2)
+
+    monkeypatch.setattr(luna, "request", request)
+    monkeypatch.setattr(story, "summarise", lambda v, rows: (dict(
+        synopsis="Test.", people=[], environment=[], activities=[], uncertainties=[],
+        events=[dict(time_ms=rows[0]["t"], label="test", evidence="test")]), {}))
+    with pytest.raises(ScoutError, match="Limit reached"):
+        library.Queue(cat, "p").run()
+    assert library.status(cat, "p")["job"]["state"] == "failed"
+    assert seen == [12, 12]
+    with cat.job("p", "analyze"):
+        result = library.Queue(cat, "p").run(limit=1)
+    assert result["job"]["cache_hits"] == 12 and result["ready"] == 1
+    assert result["usage"]["images"] == 65 + 12 + 68  # Six viewpoint batches with three context images.
+
+
+def test_real_cli_synthetic_tree_and_offline_reuse(tmp_path):
+    cfg = Config(ROOT/"settings.example.toml")
+    media = tmp_path/"Camera clips ☃"
+    sub = media/"day 2"
+    sub.mkdir(parents=True)
+    settings = tmp_path/"test.toml"
+    settings.write_text(
+        f"profiles_dir='{(ROOT/'profiles').as_posix()}'\n"
+        + "[vision]\nbackend='mock'\n[tools]\n"
+        + f"ffmpeg='{cfg.tool('ffmpeg')}'\nffprobe='{cfg.tool('ffprobe')}'\n", encoding="utf-8")
+    for i in range(4):
+        cfg.ff("-f", "lavfi", "-i", f"testsrc2=size=128x72:duration={3+i}:rate=12",
+               "-c:v", "libx264", "-threads", "1", (sub if i else media)/f"clip {i}.mp4")
+    initial = {p: (p.stat().st_mtime_ns, inventory.file_hash(p)) for p in media.rglob("*.mp4")}
+
+    def cli(*args):
+        p = subprocess.run([sys.executable, "-m", "sisucutai.cli", "--json", "--config", settings,
+                            args[0], "--project", "test", *args[1:]], capture_output=True, encoding="utf-8")
+        assert p.returncode == 0, (p.stdout, p.stderr)
+        return json.loads(p.stdout)["data"]
+
+    assert cli("index", "--source", media)["added"] == 4
+    assert cli("analyze", "--library", "--limit", "2")["ready"] == 2
+    assert cli("status")["job"]["state"] == "paused"
+    assert cli("analyze", "--library")["ready"] == 4
+    assert cli("analyze", "--library")["job"]["completed"] == 0
+    assert {p: (p.stat().st_mtime_ns, inventory.file_hash(p)) for p in media.rglob("*.mp4")} == initial
+    media.rename(tmp_path/"offline")
+    assert len(cli("summary")["items"]) == 4
+    assert cli("select", "--edit", "again", "--brief", ROOT/"briefs/powder-150.json")["vision_calls"] == 0
+    assert Path(cli("catalog", "--backup")["backup_path"]).is_file()

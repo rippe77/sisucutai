@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "powder-pilot-25",
+  "profile": "powder",
+  "target_s": 25,
+  "aspect": "16:9",
+  "intent": "Show one complete powder turn, a second burst of spray and a quiet reaction. Use ordinary camera footage when it adds a better angle or context. Keep natural sound. Check that the skier stays in frame before and after the spray.",
+  "sections": [
+    {
+      "name": "Setting",
+      "seconds": 4
+    },
+    {
+      "name": "One complete turn",
+      "seconds": 9
+    },
+    {
+      "name": "Snow spray",
+      "seconds": 7
+    },
+    {
+      "name": "Reaction",
+      "seconds": 5
+    }
+  ],
+  "music": null
+}

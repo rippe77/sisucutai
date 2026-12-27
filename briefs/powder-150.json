@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "powder-150",
+  "profile": "powder",
+  "target_s": 150,
+  "aspect": "16:9",
+  "intent": "Capture the trip and its best runs. Hold at least one full series of turns and let the sound of the skis come through.",
+  "sections": [
+    {
+      "name": "Open with snow spray",
+      "seconds": 6
+    },
+    {
+      "name": "The place and the group",
+      "seconds": 20
+    },
+    {
+      "name": "Tree runs and turns",
+      "seconds": 47
+    },
+    {
+      "name": "A pause or a laugh",
+      "seconds": 16
+    },
+    {
+      "name": "The best run",
+      "seconds": 52
+    },
+    {
+      "name": "After the run",
+      "seconds": 9
+    }
+  ],
+  "music": null
+}

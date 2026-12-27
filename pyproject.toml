@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sisucutai"
+version = "0.1.0"
+description = "Agent-driven video editing and 360-degree reframing on Windows"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "pillow>=11",
+    "numpy>=2.1",
+    "jsonschema>=4.22",
+    "opencv-python-headless>=4.10,<5",
+]
+
+[project.urls]
+Repository = "https://github.com/rippe77/sisucutai"
+
+[project.optional-dependencies]
+audio = ["faster-whisper>=1.2,<2", "onnxruntime>=1.20,<2"]
+
+[project.scripts]
+sisucutai = "sisucutai.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

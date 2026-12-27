@@ -1,0 +1,118 @@
+# SisuCutAI
+
+**Find the few seconds you need in hours of footage.** SisuCutAI is a Windows command-line tool for searching large video collections, choosing camera angles and cutting films from ordinary video and Insta360 X4 recordings. Describe what you are looking for to an agent, then review the source timestamps and frames it finds.
+
+> Find the rider in a blue jacket just before the trail splits. Show me the approach, the turn and the exit. Check the forward and rear views. Keep the original sound.
+
+Once the footage is analysed, you can search for subjects, actions, places in a scene, spoken words or sounds. The local catalogue keeps the evidence for future cuts. A new brief or a portrait version can reuse the same observations.
+
+## An example from the field
+
+[Watch Hokkaido 2026 Recap | Ski Touring & Freeride on YouTube](https://www.youtube.com/watch?v=tojwmudjbBs)
+
+The project started with **78 Insta360 X4 recordings totalling 1 h 57 min 20 s**. Each camera original and its preview counted as one recording. The initial analysis measured motion, contrast and sound locally, then evaluated **1,235 sampled moments** using reduced views of the 360° scene. The finished 2 min 34 s edit uses 38 shots from 26 recordings.
+
+A later analysis of the same library examined 4,037 sampled moments across all 78 recordings. It provided more detail for subsequent edits. These figures describe two runs on one collection. Sampling can miss brief events, especially during fast movement or occlusion.
+
+The video is linked externally. The source recordings, sample frames and analysis stay with the editor.
+
+## Architecture
+
+[![SisuCutAI architecture. The agent calls the Windows CLI. Local media processing and optional Codex visual analysis feed a searchable SQLite catalogue. The editor reuses it to plan, render and review films.](docs/architecture.svg)](docs/architecture.svg)
+
+The CLI coordinates one local media job at a time. Up to four Codex workers can analyse different recordings in parallel. Each recording keeps its own conversation. Accepted results are saved locally so a later search or edit can reuse them.
+
+- **Search across recordings.** Look for a subject by visible details, an action or a change in the scene. The agent turns your request into searches over stored descriptions and tags, then checks the strongest matches. Treat clothing as a visual clue. The tool does not verify identities.
+- **Direct a 360° camera after recording.** Follow the route from a helmet camera, keep a rider in frame on a rear pole, track a subject or set manual camera keys. Check each crop in landscape and portrait.
+- **Keep the sound.** Search locally transcribed speech, use natural audio, lower music during dialogue and export subtitle files. Supply your own music and credits.
+- **Revise without losing earlier cuts.** Save feedback, camera paths and named revisions. The film workflow supports up to three minutes at 3840 × 2160 or 2160 × 3840. Review decoded frames and audio before delivery.
+
+## Start on Windows
+
+Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks. Run these commands in PowerShell.
+
+```powershell
+git clone https://github.com/rippe77/sisucutai.git
+Set-Location sisucutai
+.\scripts\setup.ps1
+$cut = '.\.venv\Scripts\sisucutai.exe'
+& $cut --help
+```
+
+Setup creates a project environment and copies [the defaults](settings.example.toml) to `settings.local.toml` on first use. Run from this checkout so the CLI can find the templates and profiles. Check `flat_available` and `x4_available` in the setup report for your intended sources.
+
+| Task | Additional requirements |
+|---|---|
+| Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
+| X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
+| Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
+| Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
+| NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
+
+### Try a 25-second edit offline
+
+```powershell
+& .\.venv\Scripts\python.exe .\checks\acceptance.py --fixtures --out .\__pilot_demo__
+```
+
+Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portrait framing and a silent section. Choose a new output directory to keep another run. This rehearsal needs no private footage, cloud calls or X4 camera.
+
+### Search your own library
+
+Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
+
+```powershell
+$sourceDir = Read-Host 'Folder containing your recordings'
+& $cut --json index --project weekend --source $sourceDir
+& $cut --json catalog --project weekend
+```
+
+For cloud analysis, read [what gets sent](USAGE.md#cloud-analysis), sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in your local settings. Start with one recording. Remove `--limit 1` to continue through the remaining library when ready.
+
+```powershell
+& $cut --json doctor
+& $cut --json analyze --library --recap --sampling general --project weekend --limit 1
+& $cut --json status --project weekend
+& $cut --json recap --project weekend --query 'blue jacket' --limit 5
+```
+
+Open `.vs-data\projects\weekend\conversation.html` for visual evidence. The CLI matches all query words against saved English descriptions and tags. If a search is too narrow, try a single word such as `jacket`. Ask the agent to compare moments and build a [film script](examples/film.example.json) using your catalogue. For example, ask it to prepare a 45-second preview and wait for your review before rendering. Keep the same project ID when resuming.
+
+## Codex today and a possible Claude Code workflow
+
+The current workflow uses Codex for direction and visual analysis. The general pass uses a small set of frames for an initial camera and activity estimate, then keeps one Luna conversation per recording. It checks difficult events at higher reasoning effort. See [the model and sampling details](EDITING-TOOLS.md#recording-conversations).
+
+**Claude Code could be tested as the directing agent.** It could read [AGENTS.md](AGENTS.md), call the same `sisucutai --json` commands, search an existing catalogue and prepare a new cut. The visual analysis would still run through Codex. Replacing that part would require an adapter for image requests, structured results, conversation state and usage reporting. Claude Code integration is untested.
+
+## Privacy and storage
+
+Cloud image analysis is off by default. When enabled, the application sends reduced images and analysis context to Codex. Images may still reveal people, text and locations. Keep original media, proxies, audio, local settings, reports and catalogue backups private. An agent you run separately has its own access to the files and commands you give it.
+
+The default data folder is `.vs-data`. Back it up alongside your recordings. Codex conversation history is stored separately. See [catalogue backup and recovery](USAGE.md#reuse-an-analysis).
+
+## Guides
+
+| Goal | Read |
+|---|---|
+| Give an agent a task | [Project instructions and roles](AGENTS.md) |
+| Try a small pilot with up to three recordings and 600 seconds | [Pilot guide](USAGE.md) |
+| Search, sample and track a subject | [Analysis and editing tools](EDITING-TOOLS.md) |
+| Use the separate dense analysis workflow | [Library guide](LIBRARY.md) |
+| Choose shots, angles and timing | [Editing and framing](EDITING.md) |
+| Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
+
+## Development
+
+From a configured checkout with FFmpeg and FFprobe on `PATH`, run the offline checks before changing code.
+
+```powershell
+& .\.venv\Scripts\python.exe .\checks\acceptance.py
+& .\.venv\Scripts\python.exe -m pytest -q
+& .\.venv\Scripts\python.exe .\checks\acceptance.py --cli .\.venv\Scripts\sisucutai.exe
+```
+
+The CLI test uses generated clips and a mock model. Hardware decoding, native X4 projections and hosted models require separate checks.
+
+## Licence
+
+SisuCutAI is released under the [MIT License](LICENSE). External tools, models and the linked film have their own terms.

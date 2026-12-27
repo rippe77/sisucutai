@@ -1,0 +1,128 @@
+# SisuCutAI | Run the pilot
+
+## 1. Prepare the local installation
+
+Open PowerShell in the folder containing `AGENTS.md` and run `.\scripts\setup.ps1`. Repeating setup preserves the local settings and catalogue. Use the editable installation from the project directory so the supplied templates and examples remain available.
+
+The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. Tool lookup tries configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
+
+### Cloud analysis
+
+The default configuration blocks image uploads. To analyse authorised footage with Codex, sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in `settings.local.toml`. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.
+
+The pilot uses GPT-6 Luna Low. The [general adaptive pass](EDITING-TOOLS.md#recording-conversations) uses GPT-6.3 Astra High for sparse context, Luna Medium for observations and framing, and Luna High for selected event checks. The CLI supplies reduced images, relative timing, analysis instructions and context. People, signs and other identifiable details can still be visible. Keep full videos, proxies, audio and paths local. Codex stores session history separately from the catalogue.
+
+Check `codex login status`. The `doctor` command checks the login without making a model request. The first uncached batch confirms actual model access. The subscription's usage limits apply. Start with one worker. Up to four can run at once while local media operations remain serial. Changing the worker count preserves the observation cache.
+
+See [NVIDIA settings](TRIP-EDITS.md#optional-nvidia-rendering) to configure accelerated video processing.
+
+### Reuse an analysis
+
+Each successfully validated batch is checkpointed to `.vs-data/scout.sqlite`. A new edit ID or profile reuses the same source observations. Use `select` without `--refine` for a new shortlist with zero model calls. Choose a new edit ID to keep earlier selections separate. An explicit `--refine` can add samples. Resume an interrupted run with the same `analyze --pilot` command. There is no automatic cloud retry. A changed source, proxy, projection, prompt or model can require new observations. Prompts are versioned by content. Hosted model IDs identify the requested service model.
+
+`catalog` shows counts per video for the current model and lists edits for the backend. It works while the media is offline. The optional `--backup` creates an integrity-checked snapshot of the entire catalogue in `.vs-data/backups`, including all projects and private local paths. Protect these files. Back up the project folders and media separately for full recovery. Restore to a separate data directory with all SisuCutAI processes stopped. Copy the snapshot as `scout.sqlite` and point a copy of the settings file at the restored directory. The original source paths must be available to edit or render.
+
+## 2. Try the offline rehearsal
+
+Use PowerShell from the project directory with Python 3.11+, FFmpeg and FFprobe available. The retained demo directory must be new. If FFmpeg and FFprobe are already on PATH, skip the first line.
+
+```powershell
+$env:PATH = (Resolve-Path '..\reframe360\dist').Path + ';' + $env:PATH
+& .\.venv\Scripts\python.exe .\checks\acceptance.py
+& .\.venv\Scripts\python.exe .\checks\acceptance.py --fixtures --out .\__pilot_demo__
+```
+
+Open `__pilot_demo__\review.html` locally. Its player uses `draft.mp4` and its clickable frames come from `output-sheet.jpg` next to it. These are synthetic test patterns. Expect four shots, a change to a framed portrait image at 13 seconds, silence from 13 to 20 seconds and a return to the opening camera with sound at 20 seconds. Run without `--out` to use disposable files. This is a timing and assembly test. It does not evaluate ski footage, stitching or model quality.
+
+## 3. Run a real pilot after installation
+
+Run the following sections separately and stop on error. Replace the sample path before starting. The helper passes an argument list directly to the executable and checks the JSON response.
+
+```powershell
+$cut = (Resolve-Path '.\.venv\Scripts\sisucutai.exe').Path
+function Invoke-SisuCutAIPilot {
+    param([string[]]$Arguments)
+    $response = & $cut --json @Arguments
+    $code = $LASTEXITCODE
+    $result = $response | ConvertFrom-Json
+    if ($code -ne 0 -or $result.ok -ne $true) {
+        throw "SisuCutAI failed ($code) $($result.error.message) $($result.error.hint)"
+    }
+    $result.data
+}
+$project = @('--project','ski-demo')
+$edit = $project + @('--edit','luna-pilot')
+$sample = '.\samples\pilot'
+$brief = '.\briefs\powder-pilot-25.json'
+Invoke-SisuCutAIPilot -Arguments @('doctor')
+Invoke-SisuCutAIPilot -Arguments (@('init') + $project + @('--source',$sample))
+Invoke-SisuCutAIPilot -Arguments (@('scan') + $project)
+```
+
+Check the IDs, kinds, coverage and unresolved X4 pairs before spending model time. A fresh analysis requires Codex CLI with ChatGPT sign-in. The `mock` backend is only for synthetic tests. It assigns fictional labels to exercise the edit. Store a mock configuration separately from real settings.
+
+### Optional source ranges
+
+Save a JSON object outside the sample folder, such as `ranges.json`. Use exact source-relative filenames with forward slashes and half-open millisecond intervals measured from the first presentation timestamp. Specify the original for a pair. This example also confirms a reviewed multi-track MOV as ordinary video. The first non-cover video stream is used. Spherical metadata, lens streams and ambiguous HDR remain blocked.
+
+```json
+{
+  "X4/VID_20260101_120000_00_001.insv": {"range": [12000, 137000]},
+  "Phone/take.mov": {"kind": "flat", "range": [0, 17000]}
+}
+```
+
+```powershell
+Invoke-SisuCutAIPilot -Arguments (@('scan') + $project + @('--options','.\ranges.json'))
+```
+
+The project remembers the scan options. Supply an empty object to restore automatic allocation. Every supported recording in the designated folder counts towards the limit. Unspecified ranges share the remaining time. Rename files only between runs and rescan before continuing. Rescan after changes to the folder or source files.
+
+X4 discovery pairs a VID original with one LRV in the same folder by date, time and counter. Both `_01_` and `_11_` proxies are recognised. Keep both camera files present. The pilot requires a near-zero offset at three audio anchors, or three distinctive lens-motion matches if audio is unavailable. An ambiguous match blocks the asset. Treat separate cameras as independent takes.
+
+### Observe and select
+
+```powershell
+Invoke-SisuCutAIPilot -Arguments (@('analyze') + $project + @('--pilot'))
+Invoke-SisuCutAIPilot -Arguments (@('select') + $edit + @('--brief',$brief))
+Invoke-SisuCutAIPilot -Arguments (@('candidates') + $edit + @('--limit','20'))
+$review = Invoke-SisuCutAIPilot -Arguments (@('review') + $edit)
+$review.report_path
+```
+
+Review the event sheets. Use ordinary clips wherever they add context, a stronger reaction or a better angle. Compare potential matches from different cameras before claiming continuity. Create a first plan, then check its previews before assembly.
+
+```powershell
+$plan = Invoke-SisuCutAIPilot -Arguments (@('plan') + $edit)
+$plan.plan_path
+$revision = @('--revision', [string]$plan.revision)
+Invoke-SisuCutAIPilot -Arguments (@('preview') + $edit + $revision)
+```
+
+When the framing looks usable, make and check the draft.
+
+```powershell
+Invoke-SisuCutAIPilot -Arguments (@('draft') + $edit + $revision)
+Invoke-SisuCutAIPilot -Arguments (@('qa') + $edit + $revision)
+```
+
+## 4. Correct a shot without repeating inference
+
+> Keep the selected turn and natural sound. For the portrait shot, compare the full frame with a reviewed crop. For the X4 shot, check the skier before the spray, at the peak and on exit. Fix only the affected shots and save a new revision. Reuse existing observations and report the new call count.
+
+To import a corrected plan, edit a copy of the JSON. Set `base_revision` to the current revision, increment `revision` by one and keep valid candidate IDs. Never overwrite the previous plan. Repeat preview, draft and QA with the returned revision. A shot marked `"locked": true` must stay unchanged in later revisions.
+
+For a reviewed upright crop, use `"framing": {"mode":"crop","rotation_applied":true,"rect":[0.05,0.1,0.9,0.8],"reviewed":true}`. Rectangle coordinates specify left, top, width and height in fractions of the upright picture. Fit and crop preserve display aspect ratio and may add padding. FFmpeg applies metadata rotation once. The native X4 path uses world mode and a Rec.709 proxy draft. X4 keyframe offsets are shot-relative. Native keyframe times include source in-time exactly once.
+
+```powershell
+$file = Read-Host 'Path to revised plan JSON'
+$plan = Invoke-SisuCutAIPilot -Arguments (@('plan') + $edit + @('--import',$file))
+$revision = @('--revision', [string]$plan.revision)
+Invoke-SisuCutAIPilot -Arguments (@('preview') + $edit + $revision)
+```
+
+After interruption, repeat `analyze --pilot` on the same project to resume unchanged coverage. For a cached rerank, run `select` without `--refine`. Check `vision_calls` is zero. Finish with `templates/pilot-report.md`. Review a new revision only if there was a concrete issue. Stop after at most three revisions.
+
+Open the `report_path` returned by QA locally. Each revision has its own `review.html`, `selection.json`, `events.json`, camera sheets, `plan.json`, `preview.json`, `segments.json`, `draft.mp4`, `output-sheet.jpg` and `qa.json`. Technical checks cover the actual decoded frames, sound, padding and timing. Check framing, movement, action, sound and story by playing the draft. Approval remains a human decision.
+
+The data root holds `scout.sqlite` and the project folders. Preserve them across edits. The `cache/shots` folder contains reusable encoded segments and can be evicted between jobs. Existing reports, revisions and observations remain available. Do not edit the database or the saved plan in place.

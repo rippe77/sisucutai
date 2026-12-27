@@ -1,0 +1,64 @@
+# Copy to settings.local.toml and adjust the example paths.
+# Resolve relative paths from the directory containing this file.
+schema_version = 1
+data_root = '.vs-data'
+profiles_dir = 'profiles'
+
+[tools]
+reframe360 = '..\reframe360\dist\reframe360.exe'
+ffmpeg = '..\reframe360\dist\ffmpeg.exe'
+ffprobe = '..\reframe360\dist\ffprobe.exe'
+
+[render]
+# Choose nvidia on a supported Windows machine with the 0.6.4 video build.
+backend = 'software'
+reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
+
+[vision]
+backend = 'codex'
+endpoint = 'http://127.0.0.1:11434'
+model = 'gpt-6-luna'
+# Estimate the recording context once before new general sampling.
+astra_context = true
+num_ctx = 4096
+num_predict = 320
+temperature = 0.0
+workers = 1
+timeout_s = 120
+retry_limit = 2
+
+[sampling]
+coarse_step_ms = 2000
+dense_step_ms = 250
+dense_padding_ms = 2000
+max_dense_fraction = 0.10
+yaw_deg = [0, 90, 180, -90]
+pitch_deg = -5
+horizontal_fov_deg = 110
+tile_width = 384
+tile_height = 216
+flat_long_edge = 768
+pilot_max_assets = 3
+pilot_max_source_s = 600
+
+[resources]
+min_free_gib = 10
+cache_limit_gib = 25
+render_workers = 1
+exclusive_heavy_jobs = true
+
+[privacy]
+include_media_in_json = false
+redact_source_paths = true
+# Enable only in an editor-authorised installation for reduced sample images.
+allow_codex_images = false
+
+[pilot]
+brief = 'briefs/powder-pilot-25.json'
+max_candidates = 20
+max_revisions = 3
+width = 1280
+height = 720
+fps = 25
+audio_hz = 48000
+flat_framing = 'fit'

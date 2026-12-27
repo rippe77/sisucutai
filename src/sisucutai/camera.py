@@ -176,7 +176,7 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
         else:
             require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
             equirect.sheet(cfg, a, path, keys, times, size)
-        return {"projection": projection}
+        return {"projection": projection, "decoder": "software"}
     if command == "reframe-clip" and cfg.nvidia:
         return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original)
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.

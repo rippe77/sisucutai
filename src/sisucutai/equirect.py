@@ -153,7 +153,9 @@ def clip(cfg, asset, path, keys, size):
                   "-map", f"0:{asset['video_index']}", "-vf", f"fps={fps}:start_time=0"]
     decode = [*ffmpeg, *inputs, "-frames:v", count, "-an", "-pix_fmt", "bgr24", "-f", "rawvideo", "-"]
     encode = [*ffmpeg, "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}",
-              "-framerate", fps, "-i", "-", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", path]
+              "-framerate", fps, "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv,"
+              "format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709",
+              *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", path]
     previous = None
     directions = mapping = None
     frame_bytes = width * height * 3

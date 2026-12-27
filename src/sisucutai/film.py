@@ -177,7 +177,7 @@ def clips(cat, data, original=False):
         if isinstance(shot.get("framing"),dict):
             key = digest(key,"tracked-flat-1",shot["framing"])
         if a["kind"] == "equirect":
-            key = digest(key, "equirect-projection-2")
+            key = digest(key, "equirect-projection-3")
         if cfg.nvidia:
             key = digest(key, engines[a["kind"]])
         path = cache(cfg)/(key+".mp4")

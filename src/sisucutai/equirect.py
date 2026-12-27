@@ -36,21 +36,25 @@ def vertical_fov(horizontal, size):
 
 def filter_for(pose, size):
     width, height = size
+    # v360 measures roll in image coordinates, where the vertical axis points down.
     return (f"v360=input=equirect:output=sg:w={width}:h={height}:"
             f"yaw={pose.get('yaw', 0)}:pitch={pose.get('pitch', 0)}:"
-            f"roll={pose.get('roll', 0)}:h_fov={pose['fov']}:"
+            f"roll={-pose.get('roll', 0)}:h_fov={pose['fov']}:"
             f"v_fov={vertical_fov(pose['fov'], size)},setsar=1,"
             "sidedata=mode=delete:type=SPHERICAL")
 
 
 def frame(cfg, asset, keys, time, size):
     duration = asset["duration_ms"] / 1000
-    last_frame = duration - 1 / float(Fraction(asset["frame_rate"]))
-    seek = max(0, min(time, last_frame) + asset["start_s"] - asset["format_start"])
+    last_frame = asset.get("last_frame_s", duration - 1 / float(Fraction(asset["frame_rate"])))
+    # The catalogue rounds PTS and duration to milliseconds. Seek just before
+    # the rounding interval so FFmpeg does not skip the selected frame at EOF.
+    seek = max(0, min(time, last_frame) + asset["start_s"] - asset["format_start"] - .000501)
     raw = cfg.ff("-ss", f"{seek:.6f}", "-i", asset["path"],
                  "-map", f"0:{asset['video_index']}", "-frames:v", 1,
                  "-vf", filter_for(aim(keys, time), size),
                  "-c:v", "png", "-f", "image2pipe", "-")
+    require(raw, "Could not decode the requested spherical frame.")
     return Image.open(BytesIO(raw)).convert("RGB")
 
 

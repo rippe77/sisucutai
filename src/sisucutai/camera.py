@@ -148,6 +148,12 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
     require(a["kind"] in ("x4", "equirect") and a["mapping"]["verified"], "Unverified spherical input.")
     if a["kind"] == "equirect":
         from . import equirect
+        if command == "inspect-sphere" and times:
+            samples = project(cfg, a, times, VIEWS)
+            images = [samples[t][view] for t in times for view in VIEWS]
+            labels = [f"{t / 1000:.3f}s {view}" for t in times for view in VIEWS]
+            mosaic(images, labels, 4).save(path, quality=92)
+            return {"projection": "four-directions"}
         if command == "reframe-clip":
             equirect.clip(cfg, a, path, keys, size)
             return {"projection": "equirectangular-stereographic"}

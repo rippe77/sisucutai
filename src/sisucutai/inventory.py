@@ -83,6 +83,26 @@ def coverage(assets, requested, budget=600_000):
         budget -= length
 
 
+def stitched_timing(cfg, path, video, media):
+    """Resolve conflicting MP4 durations against the final presentation timestamps."""
+    rate = Fraction(video["r_frame_rate"])
+    count = int(video.get("nb_frames", 0))
+    require(rate > 0, "Invalid spherical frame rate.")
+    if not count or abs(count / rate - media["duration_ms"] / 1000) <= 1 / rate:
+        return
+    start = media["start_s"]
+    tail = max(start, start + media["duration_ms"] / 1000 - 2)
+    packets = cfg.probe(path, "-select_streams", str(video["index"]), "-read_intervals",
+                        f"{tail:.6f}%", "-show_entries", "packet=pts_time,duration_time,flags")
+    last = max((p for p in packets.get("packets", []) if "pts_time" in p
+                and "D" not in p.get("flags", "")), key=lambda p: float(p["pts_time"]), default=None)
+    require(last is not None, "Could not verify the end of the spherical recording.")
+    pts = float(last["pts_time"]) - start
+    require(pts >= 0, "Invalid spherical presentation timestamp.")
+    media["last_frame_s"] = pts
+    media["duration_ms"] = round(1000 * (pts + (float(last.get("duration_time", 0)) or 1 / rate)))
+
+
 def inspect(cfg, path):
     info = cfg.probe(path)
     videos = [s for s in info["streams"] if s["codec_type"] == "video"
@@ -116,6 +136,8 @@ def inspect(cfg, path):
     if path.suffix.lower() == ".360":
         from . import gopro_max
         media.update(gopro_max.describe(videos, info["streams"]))
+    elif media["equirect"] and path.suffix.lower() == ".mp4":
+        stitched_timing(cfg, path, v, media)
     return media
 
 
@@ -265,8 +287,13 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         return content
 
     def metadata(path, content):
-        cache = "max_stream_v2" if path.suffix.lower() == ".360" else "stream_v2"
+        native_max = path.suffix.lower() == ".360"
+        cache = "max_stream_v2" if native_max else "stream_v3"
         saved = cat.get(cache, content) if library and not verify else None
+        if not saved and library and not verify and not native_max:
+            previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
+            if previous and not previous.get("spherical"):
+                saved = previous
         if saved:
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)

@@ -24,7 +24,6 @@ LAYOUT = {
            "v3 bottom left and v4 bottom right. The four views are simultaneous."),
     "flat": "Each image has one upright view called flat.",
 }
-LAYOUT["equirect"] = LAYOUT["x4"]
 
 
 def environment():
@@ -130,8 +129,8 @@ def parse(output, shape, views):
 def request(images, kind, views, context=None):
     """Only RGB pixels and the fixed prompt cross the media boundary."""
     # Reuse the four-view layout without changing the existing inference cache key.
-    if kind == "gopro_max":
-        kind = "equirect"
+    if kind in ("equirect", "gopro_max"):
+        kind = "x4"
     count = len(images)
     require(1 <= count <= LIMIT and kind in LAYOUT, "Invalid Luna batch.")
     shape = schema(views, count)

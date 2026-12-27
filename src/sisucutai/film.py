@@ -170,6 +170,9 @@ def clips(cat, data, original=False):
     size = output_size(data) if original else HD[data["script"]["aspect"]]
     result = []
     engines = {kind:cfg.render_id(kind) for kind in {s["kind"] for s in data["shots"]}}
+    # A matrix change on the concat input resets the final FFmpeg filter graph.
+    # Match flat sources to the tagged spherical clips in mixed deliveries.
+    match_colour = original and ("equirect" in engines or "gopro_max" in engines)
     for shot in data["shots"]:
         a = inv["assets"][shot["asset_id"]]
         length = (shot["source_out_ms"]-shot["source_in_ms"])/1000
@@ -177,6 +180,8 @@ def clips(cat, data, original=False):
                      shot["source_in_ms"], shot["source_out_ms"], shot.get("keyframes"), shot.get("ease"))
         if isinstance(shot.get("framing"),dict):
             key = digest(key,"tracked-flat-1",shot["framing"])
+        if match_colour and a["kind"] == "flat":
+            key = digest(key, "flat-rec709-1")
         if a["kind"] == "equirect":
             key = digest(key, "equirect-projection-3")
         key = camera.projection_key(a, key)
@@ -193,10 +198,12 @@ def clips(cat, data, original=False):
                                       size=size, original=original)
             else:
                 width,height = size if original else tuple(i//3 for i in size)
+                matrix = ":out_color_matrix=bt709:out_range=tv" if match_colour else ""
+                tags = "," + camera.REC709 if match_colour else ""
                 cfg.ff(*cfg.decode_args(), "-ss", shot["source_in_ms"]/1000, "-i", a["path"], "-t", length,
                        "-vf", follow.crop_filter(shot.get("framing"))+
-                       f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,"
-                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30",
+                       f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2{matrix},"
+                       f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30{tags}",
                        "-an", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", tmp)
             stream = next(s for s in cfg.probe(tmp)["streams"] if s["codec_type"] == "video")
             require(abs(float(stream["duration"])-length) < .09, "Wrong native duration.")

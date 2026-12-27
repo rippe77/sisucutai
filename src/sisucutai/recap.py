@@ -241,7 +241,7 @@ def recap(cat, project, limit=None):
             cat.put("recap_progress", project, progress)
     require(not progress["failed"], "Some Luna batches failed.", "Resume to retry missing batches.", "CODEX_FAILED")
     result = report(cat, project, combined=False)
-    publish(cat.cfg.root/"projects"/project/"recap.json", result)
+    publish(cat.cfg.analysis_dir(project)/"recap.json", result)
     gallery = review(cat, result)
     return {**progress, "ready": result["ready"], "images": result["images"], "report": str(gallery)}
 
@@ -361,13 +361,15 @@ def search(result, query, limit=20, decisions=()):
 def review(cat, result, name="recap"):
     """Write an offline index with supporting frames for every observation."""
     project = result["project"]
-    folder = cat.cfg.root/"projects"/project
+    folder = cat.cfg.analysis_dir(project)
     assets = cat.get("manifest", project)["assets"]
     dest = folder/"recap-frames"
     dest.mkdir(parents=True, exist_ok=True)
     # Identical batches can have been analysed in another project on the same machine.
     # Recover the reduced evidence without opening unrelated originals or calling Luna.
-    caches = [p for p in folder.parent.glob("*/recap-frames") if p != dest]
+    projects = cat.cfg.root / "projects"
+    pattern = "*/analysis/recap-frames" if cat.cfg.split else "*/recap-frames"
+    caches = [p for p in projects.glob(pattern) if p != dest]
     pages = ["""<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SisuCutAI | Visual evidence</title><style>

@@ -126,3 +126,23 @@ After interruption, repeat `analyze --pilot` on the same project to resume uncha
 Open the `report_path` returned by QA locally. Each revision has its own `review.html`, `selection.json`, `events.json`, camera sheets, `plan.json`, `preview.json`, `segments.json`, `draft.mp4`, `output-sheet.jpg` and `qa.json`. Technical checks cover the actual decoded frames, sound, padding and timing. Check framing, movement, action, sound and story by playing the draft. Approval remains a human decision.
 
 The data root holds `scout.sqlite` and the project folders. Preserve them across edits. The `cache/shots` folder contains reusable encoded segments and can be evicted between jobs. Existing reports, revisions and observations remain available. Do not edit the database or the saved plan in place.
+
+## Separate code and private projects
+
+Keep the checkout and the private workspace in sibling directories. For a fresh installation,
+place a single line such as `config_file = '../my-workspace/settings.local.toml'` in the
+ignored `settings.local.toml` in the checkout. Copy the example settings to the target
+file. All relative paths in that file use its own directory as the base. Set `data_root = '.'`,
+`profiles_dir = '../sisucutai/profiles'` and `storage_layout = 'split'` above the first table.
+Check your tool paths and run `sisucutai doctor` before importing footage. An explicit
+`--config` takes precedence over `SISUCUTAI_CONFIG`, followed by the checkout settings.
+
+The default `classic` layout keeps existing installations compatible. In `split`, the catalogue
+and worker lock live under `database/`. Project reports and frames go under
+`projects/<id>/analysis/`, beside `edits/`. Use `projects/<id>/exports/` for deliveries and
+`music/` for private score files. Reference scores relative to the data root. Original
+footage can stay outside the workspace. A split workspace also accepts private input
+copies under `sources/`, which is reserved for source media.
+
+Changing the setting does not move an existing catalogue. Back up the database and projects
+first. Keep stored paths and plan references consistent when moving any private files.

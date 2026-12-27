@@ -325,7 +325,7 @@ def _recording(cat, project, a, window, state, worker):
                                             if e["label"] in ("Laughter","Shout","Sudden sound"))]
         requested = coarse(recap.signals(cat,a),lo,hi,sounds)
     fresh = False
-    dest = cat.cfg.root/"projects"/project/"recap-frames"
+    dest = cat.cfg.analysis_dir(project)/"recap-frames"
     dest.mkdir(exist_ok=True,parents=True)
     paths = {s["t"]:dest/f"{b['key']}-{s['t']}.jpg" for b in existing for s in b["items"]}
 
@@ -410,7 +410,7 @@ def _report(cat, project, *, refresh_sweeps=False):
     if refresh_sweeps:
         from . import sweeps
         sweeps.attach(cat, result, recap.FOV, refresh=True)
-    publish(cat.cfg.root/"projects"/project/"conversation.json",result)
+    publish(cat.cfg.analysis_dir(project)/"conversation.json",result)
     return result, recap.review(cat,result,name="conversation")
 
 

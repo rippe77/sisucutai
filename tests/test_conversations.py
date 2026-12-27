@@ -60,10 +60,11 @@ def test_resume_requires_exact_thread_and_new_attachments(monkeypatch):
     assert calls==["one","two","mismatch"]
 
 
-@pytest.fixture
-def library(tmp_path,monkeypatch):
+@pytest.fixture(params=["classic", "split"])
+def library(tmp_path,monkeypatch,request):
     cfg=Config(ROOT/"settings.example.toml")
     cfg.root=tmp_path/"data"
+    cfg.split = request.param == "split"
     cfg.vision.update(workers=4,backend="codex",retry_limit=1,astra_context=False)
     cat=Catalog(cfg)
     assets={str(i):dict(asset_id=str(i),kind="flat",sha256=str(i),duration_ms=52000,
@@ -267,4 +268,7 @@ def test_historical_correction_survives_new_visual_turns(library,monkeypatch):
     report=recap.report(cat,"p")
     assert recap.overview(report)["revision_checks"]==recap.overview(report)["corrections"]==1
     assert recap.search(report,"fall")["items"]
-    assert "Revised using" in (cat.cfg.root/"projects"/"p"/"conversation.html").read_text(encoding="utf-8")
+    folder = cat.cfg.analysis_dir("p")
+    assert (folder / "conversation.json").is_file()
+    assert any((folder / "recap-frames").glob("*.jpg"))
+    assert "Revised using" in (folder / "conversation.html").read_text(encoding="utf-8")

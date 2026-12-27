@@ -108,7 +108,7 @@ def candidates(video, folder, fov):
 
 def attach(cat, result, fov, refresh=False):
     """Report reading uses SQLite only. A refresh uses cached reduced sheets and no model."""
-    folder = cat.cfg.root/"projects"/result["project"]/"recap-frames"
+    folder = cat.cfg.analysis_dir(result["project"])/"recap-frames"
     for video in result["videos"]:
         video.pop("sweeps", None)
         if not video.get("adaptive_complete") or not video["asset_id"].startswith("x4-"):

@@ -92,14 +92,25 @@ class Config:
             with self.path.open("xb") as f:
                 f.write(example.read_bytes())
         require(self.path.is_file(), "Configuration file missing.", "Use --config PATH or run scripts/setup.ps1.")
+        local = tomllib.loads(self.path.read_text(encoding="utf-8-sig"))
+        if "config_file" in local:
+            require(len(local) == 1 and isinstance(local["config_file"], str) and local["config_file"],
+                    "A settings pointer must contain only a nonempty config_file path.")
+            self.path = (self.path.parent / local["config_file"]).resolve()
+            require(self.path.is_file(), "External configuration file missing.", "Check config_file.")
+            local = tomllib.loads(self.path.read_text(encoding="utf-8-sig"))
+            require("config_file" not in local, "Configuration pointers cannot be chained.")
         base = self.path.parent
         self.settings = tomllib.loads(example.read_text(encoding="utf-8-sig"))
-        for k, v in tomllib.loads(self.path.read_text(encoding="utf-8-sig")).items():
+        for k, v in local.items():
             if isinstance(v, dict):
                 self.settings.setdefault(k, {}).update(v)
             else:
                 self.settings[k] = v
         self.root = (base / self.settings["data_root"]).resolve()
+        layout = self.settings.get("storage_layout", "classic")
+        require(layout in ("classic", "split"), "Unknown storage_layout. Choose classic or split.")
+        self.split = layout == "split"
         self.profiles = (base / self.settings["profiles_dir"]).resolve()
         self.vision = self.settings["vision"]
         require(self.vision["backend"] in ("mock", "ollama", "codex"), "Unsupported vision backend.")
@@ -120,6 +131,21 @@ class Config:
         if self.nvidia:
             video = (base / render["reframe360_video"]).resolve()
             self.tools["reframe360_video"] = str(video) if video.is_file() else None
+
+    @property
+    def database_dir(self):
+        return self.root / "database" if self.split else self.root
+
+    def analysis_dir(self, project):
+        folder = self.root / "projects" / identifier(project)
+        return folder / "analysis" if self.split else folder
+
+    def allows_source(self, source):
+        """Check resolved paths. Split workspaces reserve sources exclusively for inputs."""
+        if source.is_relative_to(self.root):
+            inputs = self.root / "sources"
+            return self.split and inputs.resolve() == inputs and source.is_relative_to(inputs)
+        return not self.root.is_relative_to(source)
 
     def decode_args(self):
         return ["-hwaccel", "cuda"] if self.nvidia else []
@@ -158,8 +184,11 @@ class Catalog:
     """Atomic document checkpoints. Observations and extractions are shared across edits."""
     def __init__(self, cfg):
         self.cfg = cfg
-        cfg.root.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(cfg.root / "scout.sqlite", isolation_level=None)
+        other = cfg.root if cfg.split else cfg.root / "database"
+        require(not (other / "scout.sqlite").exists(), "Found a catalogue in another layout.",
+                "Check storage_layout before opening or migrating the catalogue.")
+        cfg.database_dir.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(cfg.database_dir / "scout.sqlite", isolation_level=None)
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS records (
@@ -212,7 +241,7 @@ class Catalog:
     @contextmanager
     def job(self, project, name):
         # A separate database holds the process lock so each sample can commit independently.
-        lock = sqlite3.connect(self.cfg.root / "worker.sqlite", timeout=0)
+        lock = sqlite3.connect(self.cfg.database_dir / "worker.sqlite", timeout=0)
         try:
             lock.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:

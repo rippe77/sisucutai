@@ -15,7 +15,7 @@ from .core import ScoutError, digest, fingerprint, publish, require
 def register(cat, project, source):
     source = source.resolve()
     require(source.is_dir(), "Sample folder missing.")
-    require(not source.is_relative_to(cat.cfg.root) and not cat.cfg.root.is_relative_to(source),
+    require(cat.cfg.allows_source(source),
             "Source and data folders overlap.", "Choose separate folders.")
     require(cat.get("source", project, str(source)) == str(source), "Project already has a different source.")
     cat.put("source", project, str(source))
@@ -34,7 +34,8 @@ def files(root):
             return not (attr & stat.FILE_ATTRIBUTE_REPARSE_POINT or p.is_symlink()) and p.resolve().is_relative_to(root)
 
         dirs[:] = sorted(n for n in dirs if safe(n) and n not in (".vs-data", "__pilot_demo__")
-                         and not (Path(folder, n) / "scout.sqlite").exists())
+                         and not (Path(folder, n) / "scout.sqlite").exists()
+                         and not (Path(folder, n) / "database" / "scout.sqlite").exists())
         for name in sorted(names):
             p = Path(folder, name)
             if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts"):
@@ -354,5 +355,5 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None):
         return dict(assets=assets, id=identity, summary=summary)
     cat.put("manifest", project, dict(assets=assets, id=identity, summary=summary))
     cat.put("scan_options", project, options)
-    publish(cfg.root / "projects" / project / "manifest.json", summary)
+    publish(cfg.analysis_dir(project) / "manifest.json", summary)
     return summary

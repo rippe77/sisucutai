@@ -23,7 +23,8 @@ def roots_for(cat, project, sources, replace):
     require(roots, "Specify at least one source folder for a new library.")
     for i, root in enumerate(roots):
         require(root.is_dir() and root.resolve() == root, "A source folder is unavailable or redirected.")
-        for other in [cat.cfg.root, *roots[:i]]:
+        require(cat.cfg.allows_source(root), "Source folder overlaps generated data.")
+        for other in roots[:i]:
             require(not root.is_relative_to(other) and not other.is_relative_to(root),
                     "Source folders and the data directory must be separate.")
     return roots
@@ -73,7 +74,7 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None):
     except BaseException:
         cat.db.rollback()
         raise
-    publish(cat.cfg.root/"projects"/project/"manifest.json", summary)
+    publish(cat.cfg.analysis_dir(project)/"manifest.json", summary)
     return {k: v for k, v in summary.items() if k not in ("coverage", "kinds")} | dict(
         project=project, roots=len(roots), ready=ready, pending=len(assets)-ready,
         unresolved_count=len(summary["unresolved"]))
@@ -173,7 +174,7 @@ def status(cat, project):
     require(cat.get("roots", project), "This project has no library index.")
     job = cat.get("library_job", project, {})
     if job.get("state") == "running":
-        lock = sqlite3.connect(cat.cfg.root/"worker.sqlite", timeout=0)
+        lock = sqlite3.connect(cat.cfg.database_dir/"worker.sqlite", timeout=0)
         try:
             lock.execute("BEGIN EXCLUSIVE")
             job["state"] = "interrupted"
@@ -220,7 +221,7 @@ class Queue:
         self.cat.put("library_job", self.project, self.job)
 
     def heartbeat(self):
-        db = sqlite3.connect(self.cat.cfg.root/"scout.sqlite", isolation_level=None)
+        db = sqlite3.connect(self.cat.cfg.database_dir/"scout.sqlite", isolation_level=None)
         try:
             while not self.finished.wait(5):
                 db.execute("INSERT OR REPLACE INTO records VALUES('heartbeat',?,?)",

@@ -156,7 +156,8 @@ def doctor(cfg):
         model_id = cfg.vision["model"] if available() else None
     else:
         model_id = model(cfg)
-    return dict(config=str(cfg.path), data_root=str(cfg.root), tools=cfg.tools, versions=versions, audio=audio_status(cfg),
+    return dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
+                tools=cfg.tools, versions=versions, audio=audio_status(cfg),
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and
                 (not cfg.nvidia or bool(versions["reframe360_video"])),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],
@@ -304,7 +305,7 @@ def execute(args):
         sources = args.source or []
     for path in sources:
         source = path.resolve()
-        require(source.is_dir() and not cfg.root.is_relative_to(source) and not source.is_relative_to(cfg.root),
+        require(source.is_dir() and cfg.allows_source(source),
                 "Missing sample directory or overlap with the data directory.", "Use separate source and data roots.")
     cat = Catalog(cfg)
     try:

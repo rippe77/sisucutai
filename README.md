@@ -59,6 +59,13 @@ Open `__pilot_demo__\review.html` locally. The four shots exercise timing, portr
 
 ### Search your own library
 
+For a stitched, monoscopic GoPro 360 MP4 with equirectangular metadata, create a fixed 1080p view before indexing. Choose a separate folder for projected files and pass that folder to `index`. The conversion runs locally, copies the first audio track, and preserves the source. The indexed clip represents the chosen view, so choose a new output file to try a different angle.
+
+```powershell
+& $cut --json project-360 --project gopro --source 'D:\GoPro\clip.mp4' --output 'D:\Projected\clip-forward.mp4' --yaw 0 --pitch 0 --fov 95
+& $cut --json index --project gopro --source 'D:\Projected'
+```
+
 Choose a source folder outside the data directory. Indexing reads the files and checks recording pairs locally. Inspect unresolved items before analysis.
 
 ```powershell

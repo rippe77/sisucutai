@@ -29,6 +29,7 @@ def parser():
         ("doctor", "Check executable versions, storage, configured vision backend and GPU"),
         ("projects", "List registered libraries and pilots"),
         ("index", "Discover full recordings recursively and queue missing analysis"),
+        ("project-360", "Prepare a flat view from an equirectangular MP4 for indexing"),
         ("status", "Report progress, time estimate and recorded Codex usage"),
         ("pause", "Stop scheduling batches and keep completed observations"),
         ("summary", "Search cached recording summaries, people, settings and highlights"),
@@ -59,6 +60,12 @@ def parser():
             sub.add_argument("--source", type=Path, action="append", help="Add a library root. Repeat for more roots.")
             sub.add_argument("--replace-roots", action="store_true", help="Relink the library to the supplied roots")
             sub.add_argument("--verify", action="store_true", help="Recompute full file hashes and stream metadata")
+        if name == "project-360":
+            sub.add_argument("--source", type=Path, required=True, help="Single equirectangular MP4")
+            sub.add_argument("--output", type=Path, required=True, help="New MP4 outside the source folder")
+            sub.add_argument("--yaw", type=float, default=0, help="View yaw in degrees")
+            sub.add_argument("--pitch", type=float, default=0, help="View pitch in degrees")
+            sub.add_argument("--fov", type=float, default=95, help="Horizontal field of view in degrees")
         if name == "film":
             sub.add_argument("--edit", required=True, type=identifier)
             sub.add_argument("--script", required=True, type=Path)
@@ -171,6 +178,9 @@ def dispatch(cat, args):
         return library.projects(cat)
     if cmd == "index":
         return library.index(cat, p, args.source, args.replace_roots, args.verify)
+    if cmd == "project-360":
+        from .projection import project_flat
+        return project_flat(cat.cfg, args.source, args.output, args.yaw, args.pitch, args.fov)
     if cmd == "init":
         require(not cat.get("roots", p), "Choose a separate ID for the pilot.")
         return inventory.register(cat, p, args.source)

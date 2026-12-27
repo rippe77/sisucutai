@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from sisucutai import camera, finish, inventory, luna
+from sisucutai import camera, finish, inventory, luna, tracking
 from sisucutai.core import Config, ROOT, ScoutError, digest
-from sisucutai.equirect import aim, frame, projection_map, rays
+from sisucutai.equirect import aim, clip, frame, projection_map, rays
 
 
 def test_virtual_camera_wraps_at_the_longitude_seam():
@@ -74,6 +74,46 @@ def test_stitched_export_uses_actual_last_pts_when_duration_is_inconsistent():
     media = dict(start_s=0, duration_ms=78211)
     inventory.stitched_timing(cfg, "test.mp4", video, media)
     assert media["duration_ms"] == 78745 and media["last_frame_s"] == 78.711967
+
+
+@pytest.mark.parametrize("stereo, accepted", [(None, True), ("2D", True), ("top and bottom", False)])
+def test_stitched_mono_metadata(tmp_path, stereo, accepted):
+    source = tmp_path / "source.mp4"
+    source.touch()
+    tags = [dict(side_data_type="Spherical Mapping", projection="equirectangular")]
+    if stereo:
+        tags.append(dict(side_data_type="Stereo 3D", type=stereo))
+    video = dict(codec_type="video", index=0, width=640, height=320, time_base="1/90000",
+                 r_frame_rate="30/1", duration="2", side_data_list=tags)
+    cfg = SimpleNamespace(probe=lambda _: dict(streams=[video], format={}))
+    assert inventory.inspect(cfg, source)["equirect"] is accepted
+
+
+def test_stereographic_anchor_round_trip():
+    pose = camera.VIEWS["v2"]
+    point = dict(t=20, target_confidence=1, mode="detail", view="v2",
+                 x=300.5/384, y=75.5/216)
+    segment = dict(samples=[point], mode="detail")
+    _, yaw, pitch, _ = tracking.anchor_run(segment, 20, stereographic=True)[0]
+    maps = projection_map(rays((384, 216), pose["fov"]), pose, 3600, 1800)
+    x, y = cv2.convertMaps(*maps, cv2.CV_32FC1)
+    assert yaw == pytest.approx((x[75, 300] + .5) / 10 - 180, abs=.01)
+    assert pitch == pytest.approx(90 - (y[75, 300] + .5) / 10, abs=.01)
+
+
+def test_spherical_clip_uses_rec709_for_saturated_colours(tmp_path):
+    cfg = Config(ROOT / "settings.example.toml")
+    if not cfg.tools["ffmpeg"] or not cfg.tools["ffprobe"]:
+        pytest.skip("Needs FFmpeg and FFprobe")
+    src, out = tmp_path / "red.mp4", tmp_path / "view.mp4"
+    cfg.ff("-f", "lavfi", "-i", "color=red:s=256x128:r=30", "-frames:v", 6,
+           "-c:v", "libx264", src)
+    a = dict(inventory.inspect(cfg, src), kind="equirect")
+    clip(cfg, a, out, [dict(t=t, fov=90) for t in (0, .2)], (160, 90))
+    assert inventory.inspect(cfg, out)["colour"] == dict(
+        color_space="bt709", color_range="tv", color_transfer="bt709", color_primaries="bt709")
+    raw = cfg.ff("-i", out, "-frames:v", 1, "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    assert raw[0] > 245 and max(raw[1:3]) < 8
 
 
 def test_preview_matches_render_roll_and_decodes_last_frame(tmp_path):

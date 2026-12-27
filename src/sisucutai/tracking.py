@@ -223,11 +223,11 @@ def hint(track, t):
                                  "intent", "target", "target_confidence")}
 
 
-def anchor_run(segment, peak):
+def anchor_run(segment, peak, *, stereographic=False):
     """Hold social and detail shots. Follow only nearby, consistent subject anchors."""
     samples = segment["samples"]
     i = min(range(len(samples)), key=lambda j: abs(samples[j]["t"]-peak))
-    target = viewpoint.target_aim(samples[i])
+    target = viewpoint.target_aim(samples[i], stereographic=stereographic)
     if not target:
         return None
     points = [[samples[i]["t"], *target]]
@@ -236,7 +236,7 @@ def anchor_run(segment, peak):
             prev = target
             for j in range(i+step, len(samples) if step == 1 else -1, step):
                 item = samples[j]
-                aim_at = viewpoint.target_aim(item)
+                aim_at = viewpoint.target_aim(item, stereographic=stereographic)
                 if not aim_at or abs((aim_at[0]-prev[0]+180)%360-180) > 65:
                     break
                 points.append([item["t"], *aim_at])
@@ -266,7 +266,7 @@ def resolve(track, peak):
         return dict(info, source=seg["signal"]), run
     if seg["signal"] == "flow" and item["intent"] in ("action", "people", "detail"):
         info["mode"] = item["intent"]
-    run = anchor_run(dict(seg, mode=info["mode"]), peak)
+    run = anchor_run(dict(seg, mode=info["mode"]), peak, stereographic=track["kind"] != "x4")
     if run is None:
         return dict(info, mode="scene", source="original", review=True), None
     return dict(info, source="visual", review=bool(seg["signal"]) or info["review"]), run

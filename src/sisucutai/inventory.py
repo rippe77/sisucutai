@@ -129,7 +129,7 @@ def inspect(cfg, path):
                 equirect=any(d.get("projection") == "equirectangular"
                              and all(d.get(axis, 0) == 0 for axis in ("yaw", "pitch", "roll"))
                              for d in v.get("side_data_list", []))
-                         and not any(d.get("side_data_type") == "Stereo 3D"
+                         and not any(d.get("side_data_type") == "Stereo 3D" and d.get("type") != "2D"
                                      for d in v.get("side_data_list", [])),
                 audio={k: audio.get(k) for k in ("sample_rate", "channels", "channel_layout", "start_time")}
                 if audio else None)

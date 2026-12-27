@@ -156,7 +156,7 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
             return {"projection": "four-directions"}
         if command == "reframe-clip":
             equirect.clip(cfg, a, path, keys, size)
-            return {"projection": "equirectangular-stereographic"}
+            return {"projection": "equirectangular-stereographic", "decoder": "software"}
         require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
         equirect.sheet(cfg, a, path, keys, times, size)
         return {"projection": "ffmpeg-v360"}

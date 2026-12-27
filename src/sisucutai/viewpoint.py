@@ -107,8 +107,8 @@ def decide(item, override="auto"):
                 overridden=override != "auto")
 
 
-def target_aim(item):
-    """Unproject the local target centre in the selected reframe360 tile."""
+def target_aim(item, *, stereographic=False):
+    """Unproject the target centre using the same optics as the selected tile."""
     if item["view"] not in camera.VIEWS or item["target_confidence"] < .60:
         return None
     view = camera.VIEWS[item["view"]]
@@ -119,7 +119,7 @@ def target_aim(item):
         dx *= .6
         dy *= .6
     radius = max(1e-8, math.hypot(dx, dy))
-    curve = 1 + (view["fov"]-100)/100
+    curve = 2 if stereographic else 1 + (view["fov"]-100)/100
     angle = curve * math.atan(radius * math.tan(math.radians(view["fov"]/2/curve)))
     side, up = dx/radius*math.sin(angle), dy/radius*math.sin(angle)
     tilt = math.radians(view["pitch"])

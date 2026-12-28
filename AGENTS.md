@@ -10,6 +10,8 @@ On import, check `index` or pilot `scan` for `x4_lens_question`. Ask the editor 
 
 Use [the editing tools](EDITING-TOOLS.md) for general sampling, local audio, tracking and project feedback. Read active decisions with `feedback --project ID` before choosing shots. Record the editor's explicit decisions against a known shot, source range or tag. Preserve earlier plans and update the project report for decisions that need narrative context.
 
+Search [local moments](EDITING-TOOLS.md#moments-found-on-import) for jumps, impacts, forces and voices with `moments` before asking for new visual analysis. Visual sampling can miss short events. Map comments with a viewing time through `feedback --at`. Read `checks` in every film preview. When the editor says a film is public, mark its revision with `published`. Treat reuse as information and never as a reason to refuse a shot.
+
 Before selecting, framing, cutting or reviewing footage, read [EDITING.md](EDITING.md). Use it across all five roles. On resumption, recover the active brief, editor feedback, last delivered revision and its plan from the project report. Keep project details and new decisions in that report using the [handoff checklist](EDITING.md#leave-a-handoff).
 
 Choose the subject from the current activity and camera placement. Check the whole movement in each requested aspect ratio. Preserve previous cuts and their source observations. For an explicitly requested trip film use [TRIP-EDITS.md](TRIP-EDITS.md) for the production stages and optional NVDEC/NVENC settings. The 25-second draft instructions in the role files apply to the pilot.

@@ -29,6 +29,8 @@ The video is linked externally. The source recordings, sample frames and analysi
 The CLI coordinates one local media job at a time. Up to four Codex workers can analyse different recordings in parallel. Each recording keeps its own conversation. Accepted results are saved locally so a later search or edit can reuse them.
 
 - **Search across recordings.** Look for a subject by visible details, an action or a change in the scene. The agent turns your request into searches over stored descriptions and tags, then checks the strongest matches. Treat clothing as a visual clue. The tool does not verify identities.
+- **Find jumps, falls and shouts on import.** The tool reads the motion sensor of Insta360 X4 originals and the sound of every recording locally. It estimates air time, strong forces and sudden speed changes. [See what it detects](EDITING-TOOLS.md#moments-found-on-import).
+- **Cut to the beat.** Give shot lengths in bars or beats of your own music.
 - **Direct a 360° camera after recording.** Follow the route from a helmet camera, keep a rider in frame on a rear pole, track a subject or set manual camera keys. Check each crop in landscape and portrait.
 - **Keep the sound.** Search locally transcribed speech, use natural audio, lower music during dialogue and export subtitle files. Supply your own music and credits.
 - **Revise without losing earlier cuts.** Save feedback, camera paths and named revisions. The film workflow supports up to three minutes at 3840 × 2160 or 2160 × 3840. Review decoded frames and audio before delivery.
@@ -109,11 +111,13 @@ For cloud analysis, read [what gets sent](USAGE.md#cloud-analysis), sign in with
 
 Open `..\sisucutai-data\projects\weekend\analysis\conversation.html` for visual evidence. In the classic layout, open `.vs-data\projects\weekend\conversation.html`. The CLI matches all query words against saved English descriptions and tags. If a search is too narrow, try a single word such as `jacket`. Ask the agent to compare moments and build a [film script](examples/film.example.json) using your catalogue. For example, ask it to prepare a 45-second preview and wait for your review before rendering. Keep the same project ID when resuming.
 
-## Codex today and a possible Claude Code workflow
+## Working with Codex or Claude Code
 
-The current workflow uses Codex for direction and visual analysis. The general pass uses a small set of frames for an initial camera and activity estimate, then keeps one Luna conversation per recording. It checks difficult events at higher reasoning effort. See [the model and sampling details](EDITING-TOOLS.md#recording-conversations).
+Visual analysis runs through Codex. The general pass uses a small set of frames for an initial camera and activity estimate, then keeps one Luna conversation per recording. It checks difficult events at higher reasoning effort. See [the model and sampling details](EDITING-TOOLS.md#recording-conversations).
 
-**Claude Code could be tested as the directing agent.** It could read [AGENTS.md](AGENTS.md), call the same `sisucutai --json` commands, search an existing catalogue and prepare a new cut. The visual analysis would still run through Codex. Replacing that part would require an adapter for image requests, structured results, conversation state and usage reporting. Claude Code integration is untested.
+**Codex or Claude Code can direct the edit.** Claude Code has been used on Windows to search an existing catalogue, choose shots, set camera moves, render landscape and portrait 4K films and revise them from an editor's comments. It worked from [AGENTS.md](AGENTS.md) and the same `sisucutai --json` commands, without changes to the application. It reused the saved observations, so directing needed no new Codex analysis.
+
+Start Claude Code in the private workspace and add the checkout with `--add-dir ..\sisucutai`. Ask it to read `AGENTS.md` and the role files under `.agents/skills`, which it may not discover by itself. New footage still needs Codex for visual analysis. Using Claude for that part would require an adapter for image requests, structured results, conversation state and usage reporting.
 
 ## Privacy and storage
 

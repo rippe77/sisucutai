@@ -1,4 +1,5 @@
 """Project-local editorial decisions. Preserve history and immutable earlier edits."""
+import re
 import time
 
 from .core import load, require
@@ -19,9 +20,40 @@ def active(cat, project):
     return [item for group in latest.values() for item in group.values()]
 
 
+def seconds(text):
+    """Read a viewing time such as 72.5, 1:12 or 01:12.5."""
+    found = re.fullmatch(r"(?:(\d+):)?(\d+(?:\.\d+)?)", text.strip())
+    require(found and (found[1] is None or float(found[2]) < 60), "Use times such as 0:32, 1:12.5 or 72.5.")
+    return 60*int(found[1] or 0)+float(found[2])
+
+
+def locate(data, text):
+    """Map a time, or a range such as 1:10-1:14, in a finished edit to its shots and source ranges.
+
+    One time selects the whole shot on screen. A range selects only the parts inside it.
+    """
+    first, dash, last = text.partition("-")
+    lo = round(seconds(first)*1000)
+    hi = round(seconds(last)*1000) if dash else lo
+    require(lo <= hi and (not dash or lo < hi), "Give the earlier time first.")
+    rows = []
+    for shot in data["shots"]:
+        a, b = shot["timeline_in_ms"], shot["timeline_out_ms"]
+        if not (a <= lo < b if not dash else a < hi and lo < b):
+            continue
+        cut = (max(a, lo), min(b, hi)) if dash else (a, b)
+        rows.append(dict(shot=shot["shot_id"], asset_id=shot["asset_id"], reason=shot.get("reason", ""),
+                         start_ms=shot["source_in_ms"]+cut[0]-a, end_ms=shot["source_in_ms"]+cut[1]-a,
+                         timeline_in_s=a/1000, timeline_out_s=b/1000))
+    require(rows, "This time is outside the edit.")
+    return rows
+
+
 def command(cat, args):
     p = args.project
     history = cat.get("feedback", p, [])
+    if args.at:
+        return timed(cat, args, history)
     if not args.action:
         return dict(items=history if args.history else active(cat,p))
     inv = cat.get("manifest", p)
@@ -48,6 +80,25 @@ def command(cat, args):
                action=args.action, note=args.note, edit=args.edit, revision=args.revision, shot=args.shot)
     cat.put("feedback", p, [*history, row])
     return row
+
+
+def timed(cat, args, history):
+    """List or record decisions by viewing time. The edit can be any saved film in the project."""
+    p = args.project
+    require(args.edit and args.revision and args.revision > 0 and not args.history and
+            all(v is None for v in (args.shot, args.asset, args.start_ms, args.end_ms, args.tag)),
+            "Use --at with --edit and --revision only.")
+    require(len(args.note) <= 1000, "Maximum note length is 1000 characters.")
+    found = locate(load(cat.edit_dir(p, args.edit)/f"v{args.revision:03d}"/"plan.json"), args.at)
+    if not args.action:
+        return dict(items=found)
+    assets = cat.get("manifest", p)["assets"]
+    require(all(r["asset_id"] in assets for r in found), "Choose a current recording.")
+    rows = [dict(id=len(history)+i, at=time.time(), asset_id=r["asset_id"], start_ms=r["start_ms"],
+                 end_ms=r["end_ms"], tag=None, action=args.action, note=args.note, edit=args.edit,
+                 revision=args.revision, shot=r["shot"], viewed_at=args.at) for i, r in enumerate(found, 1)]
+    cat.put("feedback", p, [*history, *rows])
+    return dict(items=rows)
 
 
 def matches(entries, aid, lo, hi, tags=()):

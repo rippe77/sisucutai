@@ -34,7 +34,10 @@ def parser():
         ("summary", "Search cached recording summaries, people, settings and highlights"),
         ("recap", "List timecoded trip observations from the adaptive library pass"),
         ("audio", "Analyse sound and speech locally. Resume missing windows only"),
-        ("feedback", "List or record project preferences by shot, source range or tag"),
+        ("feedback", "List or record project preferences by viewing time, shot, source range or tag"),
+        ("moments", "List jumps, impacts, strong forces, shouts and laughter found locally on import"),
+        ("music", "Find the tempo, bars and sections of a local music file"),
+        ("published", "List or mark published edits so that later cuts can report reused footage"),
         ("transcript", "Search saved speech and sound events on the source clock"),
         ("film", "Prepare, review or render an explicitly named trip revision"),
         ("init", "Register a read-only sample folder"),
@@ -75,9 +78,30 @@ def parser():
                 sub.add_argument("--"+key, type=identifier)
             for key in ("revision", "start-ms", "end-ms"):
                 sub.add_argument("--"+key, type=int)
+            sub.add_argument("--at", metavar="TIME", help="Viewing time in the edit, such as 0:32 or 1:10-1:14. "
+                             "Omit --action to only see which shot it is")
             sub.add_argument("--tag")
             sub.add_argument("--note", default="")
             sub.add_argument("--history", action="store_true")
+        if name == "moments":
+            from .moments import KINDS
+            sub.add_argument("--kind", choices=KINDS, action="append", default=[], help="Repeat for several kinds")
+            sub.add_argument("--asset", type=identifier)
+            sub.add_argument("--limit", type=int, default=20)
+            sub.add_argument("--update", action="store_true",
+                             help="Compute missing results for footage imported with an earlier version")
+        if name == "music":
+            sub.add_argument("--track", required=True, help="File inside the data root, such as music/score.wav")
+            sub.add_argument("--bpm", type=float, help="Known tempo, for example to choose half or double time")
+            sub.add_argument("--beats-per-bar", type=int, default=4)
+            sub.add_argument("--first-downbeat", type=float, help="Known time of a first beat of a bar in seconds")
+        if name == "published":
+            sub.add_argument("--edit", type=identifier, help="Omit to list published edits")
+            sub.add_argument("--revision", type=int)
+            sub.add_argument("--name", help="Public title. Default is the name in the film script")
+            sub.add_argument("--date", help="Publication date for your own records")
+            sub.add_argument("--note", default="")
+            sub.add_argument("--remove", action="store_true", help="Remove the mark from this revision")
         if name in ("audio", "transcript"):
             sub.add_argument("--asset", type=identifier)
             sub.add_argument("--limit", type=int, help="Recording limit for audio or result limit for transcript")
@@ -185,6 +209,17 @@ def dispatch(cat, args):
     if cmd == "feedback":
         from . import feedback
         return feedback.command(cat, args)
+    if cmd == "moments":
+        from . import moments
+        done = dict(update=moments.update(cat, p, args.asset)) if args.update else {}
+        return done | moments.search(cat, p, args.kind, args.asset, args.limit)
+    if cmd == "music":
+        from . import music
+        grid = music.analyze(cat, args.track, args.bpm, args.beats_per_bar, args.first_downbeat)
+        return {k: v for k, v in grid.items() if k != "beats"}
+    if cmd == "published":
+        from . import published
+        return published.command(cat, args)
     if cmd in ("audio", "transcript"):
         from . import audio
         if cmd == "transcript":
@@ -200,8 +235,12 @@ def dispatch(cat, args):
             data = report(cat, p)
         if args.query is None:
             return data
+        from . import moments
         from .feedback import active
-        return search(data, args.query, args.limit, active(cat,p))
+        found = search(data, args.query, args.limit, active(cat,p))
+        if kinds := moments.requested(args.query):
+            found["moments"] = moments.search(cat, p, kinds, limit=args.limit)["items"]
+        return found
     if cmd == "film":
         from . import film
         if args.stage == "subtitles":
@@ -314,7 +353,9 @@ def execute(args):
     cat = Catalog(cfg)
     try:
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")
-                or args.command == "feedback" and not args.action):
+                or args.command == "feedback" and not args.action
+                or args.command == "moments" and not args.update
+                or args.command == "published" and not args.edit):
             return dispatch(cat, args)
         with cat.job(args.project, args.command) as result:
             result.update(dispatch(cat, args))

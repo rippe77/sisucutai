@@ -209,6 +209,33 @@ class Catalog:
                 version INTEGER PRIMARY KEY, applied REAL NOT NULL
             );
             INSERT OR IGNORE INTO schema_versions VALUES(1, unixepoch());
+
+            -- One row per local detector run on one recording. This is where each moment comes from.
+            CREATE TABLE IF NOT EXISTS detections (
+                id INTEGER PRIMARY KEY,
+                content TEXT NOT NULL,      -- SHA-256 of the recording, shared by every project
+                detector TEXT NOT NULL,     -- motion or voices
+                version TEXT NOT NULL,
+                input TEXT NOT NULL,        -- the measured signal, such as the insta360 motion sensor
+                model TEXT NOT NULL,        -- optional sound model and its file hash, otherwise empty
+                settings TEXT NOT NULL,     -- thresholds as JSON
+                start_ms INTEGER NOT NULL,  -- analysed part of the recording
+                end_ms INTEGER NOT NULL,
+                computed REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS detections_by_content ON detections(content, detector);
+            CREATE TABLE IF NOT EXISTS moments (
+                id INTEGER PRIMARY KEY,
+                detection INTEGER NOT NULL REFERENCES detections(id),
+                kind TEXT NOT NULL,
+                start_ms INTEGER NOT NULL,  -- original video clock
+                end_ms INTEGER NOT NULL,
+                score REAL NOT NULL,        -- 1 is the detection threshold of this kind
+                details TEXT NOT NULL       -- measurements of this kind as JSON
+            );
+            CREATE INDEX IF NOT EXISTS moments_by_detection ON moments(detection, start_ms);
+            CREATE INDEX IF NOT EXISTS moments_by_kind ON moments(kind, score);
+            INSERT OR IGNORE INTO schema_versions VALUES(2, unixepoch());
         """)
 
     def get(self, category, key, default=None):

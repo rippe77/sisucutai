@@ -8,7 +8,7 @@ import time
 import numpy as np
 from PIL import Image
 
-from . import audio, camera, luna, luna_worker, recap, recording_context, revisions, story, tiered, viewpoint
+from . import audio, camera, luna, luna_worker, moments, recap, recording_context, revisions, story, tiered, viewpoint
 from .core import ROOT, ScoutError, digest, publish, require
 
 PROMPT = (ROOT/"templates/adaptive-prompt.txt").read_text(encoding="utf-8-sig")
@@ -129,7 +129,7 @@ def observe(images, kind, times, stage, thread, client, profile=None):
     return dict(data, usage=usage)
 
 
-def coarse(rows, lo, hi, sounds):
+def coarse(rows, lo, hi, sounds, cues=()):
     """Cover quiet material too. Reserve distinct peaks for motion, contrast and audio."""
     picked = set()
     row_times = [r["t"] for r in rows]
@@ -161,6 +161,9 @@ def coarse(rows, lo, hi, sounds):
         if speech:
             s = max(speech, key=lambda x:x["end_ms"]-x["start_ms"])
             add(min(end-1,(s["start_ms"]+s["end_ms"])//2))
+        for t in cues:
+            if start <= t < end:
+                add(t)
         picked.update(local)
     return sorted(picked)
 
@@ -323,7 +326,13 @@ def _recording(cat, project, a, window, state, worker):
         info = audio.cached(cat,a)
         sounds = [*info.get("speech",[]), *(e for e in info.get("events",[])
                                             if e["label"] in ("Laughter","Shout","Sudden sound"))]
-        requested = coarse(recap.signals(cat,a),lo,hi,sounds)
+        # Fix the jump, impact and voice cues at the start. Later detector changes must not
+        # reopen a finished recording.
+        cues = cat.get("adaptive_cues",key,[])
+        if not existing:
+            cues = moments.cues(cat,a)
+            cat.put("adaptive_cues",key,cues)
+        requested = coarse(recap.signals(cat,a),lo,hi,sounds,cues)
     fresh = False
     dest = cat.cfg.analysis_dir(project)/"recap-frames"
     dest.mkdir(exist_ok=True,parents=True)

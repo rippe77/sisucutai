@@ -129,6 +129,19 @@ Open the `report_path` returned by QA locally. Each revision has its own `review
 
 The data root holds the catalogue and project folders. Preserve them across edits. The `cache/shots` folder contains reusable encoded segments and can be evicted between jobs. Existing reports, revisions and observations remain available. Do not edit the database or the saved plan in place.
 
+### Catalogue tables
+
+The catalogue is one SQLite file, `scout.sqlite`. Opening it with a new version adds missing tables and leaves the existing data as it is. `schema_versions` lists the additions.
+
+| Table | Contents |
+|---|---|
+| `records` | Documents by category and ID, such as inventories, visual observations, speech, feedback, film plans, music grids and published edits |
+| `detections` | One row per local detector run: recording SHA-256, detector, version, measured signal, sound model with its file hash, thresholds, analysed range and time |
+| `moments` | One row per finding: the detection it came from, kind, start and end on the original clock, score and measurements |
+| `library_items`, `runs`, `errors` | Queue state, job history and failures |
+
+A moment always points to the run that produced it, and the run points to the recording by content instead of a path. A music grid stores its file hash, analyser version and settings. A published edit stores its revision, plan digest and source ranges.
+
 ## Separate code and private projects
 
 The [recommended setup](README.md#start-on-windows) uses two sibling directories. To customise it,

@@ -41,7 +41,7 @@ The local HTML and JSON reports are in the project directory under the configure
 
 ## Direct, assemble and review
 
-The JSON script binds a numbered source list to its manifest digest. Each cut gives the one-based source number in recap order, source start in seconds, duration in seconds, camera method, camera guide and editorial reason. The renderer refuses repeated ranges within a cut and limits the total duration to three minutes. A shorter brief takes priority.
+The JSON script binds a numbered source list to its manifest digest. Each cut gives the one-based source number in recap order, source start in seconds, duration in seconds or [bars and beats](EDITING-TOOLS.md#cutting-to-music), camera method, camera guide and editorial reason. The renderer refuses repeated ranges within a cut and limits the total duration to three minutes. A shorter brief takes priority.
 
 | Film method | Camera decision and guide |
 |---|---|
@@ -57,6 +57,20 @@ For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]
 
 Music cues contain timeline start, track start, duration, fade in and fade out in seconds. Use a music file inside the data root. Automation rows give time and gain in dB. Original camera audio is retained, high-pass filtered, levelled and faded at the cuts. Set `credit` and optional `credit_detail` for the screen and `license` for the file metadata. See [local speech and sound](EDITING-TOOLS.md#local-speech-and-sound) for subtitles and music automation during speech. The title uses local Windows fonts. Each version has independent timing, overlays and camera choices.
 
+These optional settings replace most custom assembly code.
+
+| Script field | Effect |
+|---|---|
+| `title_art`, `credit_art` | A transparent PNG in the output size, or a folder with frames `0000.png`, `0001.png` and so on at 30 fps, inside the data root. A folder plays once from the start time and carries its own fades. |
+| `credit_time` | Start and end of the closing credit in seconds. |
+| `end_fade` | Length of the closing fade in seconds. The default is 0.55. |
+| `grade` | Contrast and saturation. The default is `[1.025, 1.075]`. |
+| `max_bytes` | File size limit. Portrait films default to 2,000,000,000 bytes. |
+
+Read `checks` in the preview result before rendering. It gives the length, screen time per camera placement, the longest run with one placement and any overlap with [published films](EDITING-TOOLS.md#published-films). Its warnings cover pans faster than 90° per second, tracking gaps of at least 0.8 seconds and music that runs past the end. Inspect these shots first. Use manual keys through a long tracking gap.
+
+The mix is test-encoded and lowered if its decoded peak would exceed −1 dBFS. `sound.json` records the change. QA rejects audio that reaches full scale.
+
 Run the stages for each requested format. Check exit status and JSON `ok` after each stage. A preview request stops after review of the preview.
 
 ```powershell
@@ -71,6 +85,8 @@ New film plans use 3840 × 2160 for 16:9 or 2160 × 3840 for 9:16. Legacy plans 
 ## Portrait delivery
 
 The suggested delivery target for a finished 9:16 file is **2160 × 3840 and strictly under 2,000,000,000 bytes**, including audio and MP4 overhead. Landscape delivery has no corresponding size cap.
+
+The `render` stage caps the bitrate for portrait films, so its file normally fits. It stops before publishing the file if the limit is exceeded. Use the following steps for files made in another way.
 
 1. If the full-quality file already fits, use it. Otherwise target about 1.90 GB to leave headroom. Estimate the average video budget in bit/s as `floor(8 * 1900000000 / duration_seconds) - audio_bits_per_second`.
 2. Use variable bitrate and NVDEC/NVENC where available. Reuse the verified 4K shots, framing, overlays and audio mix. Preserve the full duration and earlier masters. Save the smaller version under a separate name.

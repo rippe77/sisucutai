@@ -7,10 +7,12 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import film, tracking, inventory
+from . import film, tracking, inventory, music as score_timing
 from .core import digest, load, publish, require, retain_review
 
 RATE = 48000
+CEILING = -1.  # Highest decoded AAC peak in dBFS.
+PORTRAIT_BYTES = 2_000_000_000
 
 
 def sound(cfg, a, start, n, wind_filter=False, *, report=None):
@@ -45,6 +47,32 @@ def rms_db(samples):
     return float(10*np.log10(1e-10+(samples**2).mean()))
 
 
+def peak_db(samples):
+    return float(20*np.log10(1e-9+np.abs(samples).max()))
+
+
+def write_wave(path, pcm):
+    with wave.open(str(path), "wb") as w:
+        w.setparams((2,2,RATE,len(pcm),"NONE","not compressed"))
+        w.writeframes((pcm*32767).astype("<i2").tobytes())
+
+
+def settle(cfg, path, pcm):
+    """AAC can overshoot the mix. Measure a trial encode and lower the level only when needed."""
+    trial, trim = path.with_name("mix-trial.m4a"), 0.
+    try:
+        for _ in range(4):
+            write_wave(path, pcm*10**(trim/20))
+            cfg.ff("-i", path, "-c:a", "aac", "-b:a", "256k", "-y", trial)
+            peak = peak_db(np.frombuffer(cfg.ff("-i", trial, "-f", "f32le", "-"), np.float32))
+            if peak <= CEILING:
+                return round(trim, 2), round(peak, 2)
+            trim -= peak-CEILING+.05
+    finally:
+        trial.unlink(missing_ok=True)
+    require(False, "Could not bring the audio peak under the limit.", "Lower music_db and natural_db.")
+
+
 def mix(cat, data, folder):
     script = data["script"]
     cfg = cat.cfg
@@ -72,7 +100,7 @@ def mix(cat, data, folder):
                           np.float32).reshape(-1,2)
     music = np.zeros_like(bed)
     for cue in script["cues"]:
-        at, start, seconds, fade_in, fade_out = [round(t*RATE) for t in cue]
+        at, start, seconds, fade_in, fade_out = [round(t*RATE) for t in score_timing.cue_times(cue, len(bed)/RATE)]
         require(0 <= at and 0 <= start and fade_in+fade_out <= seconds and seconds > 0 and
                 0 <= fade_in and 0 <= fade_out and start+seconds <= len(track) and
                 at+seconds <= len(bed), "Music cue out of bounds.")
@@ -92,10 +120,9 @@ def mix(cat, data, folder):
         duck(music, data["speech"], script["duck_db"], RATE)
     pcm = .91*np.tanh((bed+music)*1.12)
     path = folder/"mix.wav"
-    with wave.open(str(path), "wb") as w:
-        w.setparams((2,2,RATE,len(pcm),"NONE","not compressed"))
-        w.writeframes((pcm*32767).astype("<i2").tobytes())
-    publish(folder/"sound.json", dict(sources=levels, mix_dbfs=rms_db(pcm), score=script["credit"]))
+    trim, peak = settle(cfg, path, pcm)
+    publish(folder/"sound.json", dict(sources=levels, mix_dbfs=rms_db(pcm)+trim, score=script["credit"],
+                                      peak_trim_db=trim, encoded_peak_dbfs=peak))
     return path
 
 
@@ -202,6 +229,28 @@ def align_clocks(cfg, paths):
     return aligned
 
 
+def artwork(cfg, name):
+    """Custom title or credit art: one transparent PNG, or a folder of frames 0000.png, 0001.png at 30 fps."""
+    path = (cfg.root/name).resolve()
+    require(path.is_relative_to(cfg.root) and (path.is_file() or (path/"0000.png").is_file()),
+            "Missing title or credit artwork.", "Give a PNG or a folder with 0000.png inside the data root.")
+    first = path if path.is_file() else path/"0000.png"
+    with Image.open(first) as image:
+        return path, image.size
+
+
+def budget(cfg, script, seconds, portrait):
+    """Keep the delivery under a byte limit by capping the bitrate during the only encode."""
+    limit = script.get("max_bytes", PORTRAIT_BYTES if portrait else None)
+    require(limit is None or type(limit) is int and limit >= 1_000_000, "Use a whole number of bytes in max_bytes.")
+    if not limit:
+        return None, []
+    # Short films never reach the limit. Stay within what an H.264 decoder accepts at 4K.
+    rate = min(240_000_000, int(8*limit*.95/seconds)-256_000)
+    require(rate > 200_000, "max_bytes is too small for this duration.")
+    return limit, ["-maxrate", rate, "-bufsize", 2*rate]
+
+
 def render(cat, data, folder):
     require((folder/"preview.json").exists() and load(folder/"preview.json")["plan"] == digest(data),
             "Review the matching preview first.")
@@ -213,15 +262,21 @@ def render(cat, data, folder):
     size = film.output_size(data)
     seconds = data["shots"][-1]["timeline_out_ms"]/1000
     intro, outro = folder/"title.png", folder/"credit.png"
-    if script.get("title_style") == "ridge":
-        ridge_card(size, intro, script["title"])
-        if "end_card" in script:
+    ridge = script.get("title_style") == "ridge"
+    if "title_art" not in script:
+        ridge_card(size, intro, script["title"]) if ridge else lettering(size, intro, script["title"])
+    if "credit_art" not in script:
+        if ridge and "end_card" in script:
             ridge_card(size, outro, script["end_card"], True)
         else:
             lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
-    else:
-        lettering(size, intro, script["title"])
-        lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
+    art = [[intro, False], [outro, False]]
+    for i, name in enumerate(("title_art", "credit_art")):
+        if name in script:
+            path, dimensions = artwork(cfg, script[name])
+            require(dimensions == size, f"{name} must match the output size {size[0]} x {size[1]}.")
+            art[i] = [path, path.is_dir()]
+    limit, cap = budget(cfg, script, seconds, size[1] > size[0])
     audio = mix(cat, data, folder)
     sources = film.clips(cat, data, original=True)
     if cfg.nvidia:
@@ -237,20 +292,31 @@ def render(cat, data, folder):
     listing = film.cache(cfg)/"film.ffconcat"
     publish(listing, "\n".join(rows)+"\n")
     title_at, title_end = script["title_time"]
+    credit_at, credit_end = script.get("credit_time", [max(0, seconds-3.85), seconds-.14])
+    require(0 <= title_at < title_end <= seconds and 0 <= credit_at < credit_end <= seconds,
+            "Title and credit times must fit the film.")
+    fade = script.get("end_fade", .55)
+    contrast, saturation = script.get("grade", [1.025, 1.075])
+    require(0 < fade < seconds and .5 <= contrast <= 1.5 and 0 <= saturation <= 2, "Invalid end_fade or grade.")
     def overlay(i, start, end):
+        if art[i-2][1]:
+            # Animated artwork carries its own fades. Only move it to the requested frame.
+            return f"[{i}:v]format=rgba,setpts=PTS-STARTPTS+{round(start*30)}/30/TB[card{i}]"
         return (f"[{i}:v]format=rgba,fade=t=in:st={start}:d=0.27:alpha=1,"
                 f"fade=t=out:st={end-.38}:d=0.38:alpha=1[card{i}]")
     ops = [f"[0:v]setpts=PTS-STARTPTS,fps=30:start_time=0,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={round(seconds*30)},"
-           f"scale={size[0]}:{size[1]}:out_range=tv,eq=contrast=1.025:saturation=1.075[base]",
-           overlay(2, title_at, title_end), overlay(3, seconds-3.85, seconds-.14),
-           "[base][card2]overlay=shortest=1[main]",
-           f"[main][card3]overlay=shortest=1,fade=t=out:st={seconds-.56}:d=0.55,format=yuv420p[v]"]
+           f"scale={size[0]}:{size[1]}:out_range=tv,eq=contrast={contrast}:saturation={saturation}[base]",
+           overlay(2, title_at, title_end), overlay(3, credit_at, credit_end),
+           f"[base][card2]overlay={'eof_action=pass' if art[0][1] else 'shortest=1'}[main]",
+           f"[main][card3]overlay={'eof_action=pass' if art[1][1] else 'shortest=1'},"
+           f"fade=t=out:st={seconds-fade-.01}:d={fade},format=yuv420p[v]"]
+    inputs = [part for path, moving in art for part in
+              (("-framerate", 30, "-i", path/"%04d.png") if moving else ("-loop", 1, "-framerate", 30, "-i", path))]
     tmp = folder/"master.partial.mp4"
-    cfg.ff(*cfg.decode_args(), "-f", "concat", "-safe", 1, "-i", listing, "-i", audio, "-loop", 1, "-framerate", 30,
-           "-i", intro, "-loop", 1, "-framerate", 30, "-i", outro,
+    cfg.ff(*cfg.decode_args(), "-f", "concat", "-safe", 1, "-i", listing, "-i", audio, *inputs,
            "-filter_complex_threads", 4, "-filter_complex", ";".join(ops), "-map", "[v]", "-map", "1:a:0",
            "-map_metadata", -1, "-metadata", f"title={script['name']}", "-metadata", f"comment={script['license']}",
-           "-t", seconds, *cfg.encode_args(), "-pix_fmt", "yuv420p",
+           "-t", seconds, *cfg.encode_args(), *cap, "-pix_fmt", "yuv420p",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac",
            "-b:a", "256k", "-movflags", "+faststart", "-y", tmp, timeout=3600)
     streams = cfg.probe(tmp)["streams"]
@@ -259,8 +325,11 @@ def render(cat, data, folder):
     require(int(video["nb_frames"]) == round(seconds*30) and
             all(abs(float(s["start_time"])) < .001 for s in (video, sound_stream)),
             "Assembly timing mismatch. Check the first and last presentation timestamps.")
+    size_bytes = tmp.stat().st_size
+    require(not limit or size_bytes < limit, f"The file has {size_bytes} bytes and the limit is {limit}.",
+            "Lower max_bytes a little in a new revision to tighten the bitrate.")
     tmp.replace(final)
-    return dict(video=str(final), seconds=seconds, original=True)
+    return dict(video=str(final), seconds=seconds, original=True, bytes=size_bytes)
 
 
 def qa(cat, data, folder):
@@ -303,7 +372,7 @@ def qa(cat, data, folder):
             f"Decoded {count} of {round(seconds*30)} frames, {len(images)} of {len(wanted)} samples.")
     sheets = film.sheet(images, labels, height>width, folder, "output")
     report = dict(file=str(output), frames=count, size=[width,height], seconds=seconds, fps=30,
-                  audio_duration=float(a["duration"]), audio_peak_dbfs=float(20*np.log10(1e-9+abs(audio).max())),
+                  audio_duration=float(a["duration"]), audio_peak_dbfs=peak_db(audio),
                   rms_dbfs=rms_db(audio), black_frames=black, repeated_frames=freezes,
                   reviewed_samples=len(images), decoded_sheets=sheets, visual_review="pending", human_approval="pending")
     report["video_sha256"] = inventory.file_hash(output)
@@ -311,4 +380,6 @@ def qa(cat, data, folder):
     publish(folder/"qa.json", report)
     require(not any(b == a+1 for a,b in zip(freezes,freezes[1:])),
             "Consecutive repeated frames. Inspect the shot clock and decoded evidence.")
+    require(report["audio_peak_dbfs"] < 0, f"Audio peaks at {report['audio_peak_dbfs']:+.2f} dBFS and can distort.",
+            "Lower the mix and render a new revision.")
     return report

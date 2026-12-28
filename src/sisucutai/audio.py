@@ -38,7 +38,8 @@ class LocalModels:
                 r"Run .\scripts\setup.ps1 -Audio or use --mode levels.")
         self.identity = digest("local-audio-v1", mode, [fingerprint(p) for p in files])
 
-    def events(self, samples, offset, end):
+    def scores(self, samples):
+        """Return one row of sound class scores for each 480 ms step."""
         if self.yam is None:
             require(find_spec("onnxruntime"), "ONNX Runtime is missing.", r"Run .\scripts\setup.ps1 -Audio.")
             import onnxruntime as rt
@@ -49,7 +50,10 @@ class LocalModels:
             with (self.sounds/"yamnet_class_map.csv").open(encoding="utf-8-sig") as file:
                 self.labels = [r["display_name"] for r in csv.DictReader(file)]
         # YAMNet windows cover 960 ms with 480 ms hops.
-        scores = self.yam.run(["output_0"], {"waveform": samples})[0]
+        return self.yam.run(["output_0"], {"waveform": samples})[0]
+
+    def events(self, samples, offset, end):
+        scores = self.scores(samples)
         open_events = {}
         events = []
         for i, row in enumerate(scores):

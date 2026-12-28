@@ -39,6 +39,40 @@ For a new film script, add "duck_db": 9 to lower the music by 9 dB during speech
 & $cut --json film --project $projectId --edit $editId --revision $rev --script $scriptFile --stage subtitles
 ```
 
+## Moments found on import
+
+`index` and pilot `scan` measure new recordings locally. They read the motion sensor data from Insta360 X4 originals and the sound of every recording. No images leave the computer and no visual analysis starts. Two hours of X4 footage took about 30 seconds on the test computer.
+
+```powershell
+& $cut --json moments --project $projectId --kind jump --limit 10
+& $cut --json moments --project $projectId --asset $assetId
+& $cut --json moments --project $projectId --update
+```
+
+The last command fills in results for footage imported with an earlier version. It leaves visual observations alone.
+
+| Kind | What it suggests | Saved measurements |
+|---|---|---|
+| `jump` | At least 0.18 s close to free fall | `air_s`, `landing_g`, rotation. `rise_m` assumes a landing at take-off height and `drop_m` a fall straight off an edge. |
+| `impact` | Two seconds of hard shaking, such as a fall, a collision or a dropped camera | `shake_g`, `peak_g`, `tumble` for a large rotation |
+| `g_force` | Sustained load, such as a compression, a banked corner or a deep turn. Vibration is averaged out. | `peak_g`, `peak_ms` |
+| `surge` | Strong horizontal acceleration: a launch, braking or a fast corner | `peak_g`, `speed_change_kmh` |
+| `action` | The most energetic riding. Large snow clouds often fall here. | `score` |
+| `still` | At least four seconds with a steady camera | length |
+| `shout` | A loud, high-pitched voice | `pitch_hz`, `above_db` |
+| `laughter` | Laughter according to the optional sound model from `setup.ps1 -Audio` | `model_score` |
+
+- All results are estimates. Look and listen before choosing a cut. A swinging pole can resemble air time, and a radio voice can resemble a shout.
+- A score of 1 is the detection threshold of that kind. Compare scores only within one kind. A list without `--kind` takes the best of each kind in turn.
+- The sensor has no direction of travel. It cannot tell braking from acceleration or a corner, and it cannot measure speed, snow depth or snow quality. Turn rhythm and walking could not be recognised reliably in tests with real ski footage.
+- Times use the original video clock. Sensor and sound events agreed within about two video frames in the X4 test recordings.
+- `recap --query jump` also returns matching sensor and sound moments in a separate `moments` list.
+- A new general analysis takes extra samples at jumps, impacts and voices, at most two per 36 seconds. Recordings analysed earlier keep their samples and need no new model calls.
+
+Results belong to the content of the recording, so other projects and edits reuse them. The `detections` table stores the origin of every run: recording hash, detector and version, measured signal, sound model, thresholds, analysed range and time. The `moments` table refers to it. A changed detector adds a new run and keeps the earlier one as history. See [the catalogue tables](USAGE.md#catalogue-tables).
+
+**To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader returns acceleration in g, rotation in rad/s and times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. Only X4 files have been verified so far.
+
 ## Adaptive visual scouting
 
 Use the general pass for new projects. Run audio first if speech and reactions should guide the sampling. To extend an older project, begin with a single recording or a known gap. Only broaden the analysis within the editor's requested scope.
@@ -122,18 +156,47 @@ The box gives left, top, right and bottom in thousandths of the selected view fr
 
 Local tracking measures the selected trim and reuses measurements between delivery shapes. Spherical planning compares a steady view, a lead into movement and a wider view. The close skier mode can use a snow-specific silhouette. Ordinary footage uses a moving crop or fits the whole frame if coverage is uncertain. Check the preview's review list, tracking method, longest gaps and estimated clipping. Inspect both formats through turns, obstructions and similar-looking subjects. Re-seed, shorten the trim, use manual camera keys or fit the flat frame if the target drifts.
 
+## Cutting to music
+
+```powershell
+& $cut --json music --project $projectId --track music/score.wav
+```
+
+The local analysis returns the tempo, the first beat of each bar and the points where the music changes. Section levels are relative to the loudest section. A fast song can fit two tempos equally well. Check `half_beat_ambiguous` and `downbeat_margin`, then listen. Pass `--first-downbeat 0.56` or `--bpm 220` if the grid is off, and put the same values in the film script.
+
+A cut length in the script can be seconds or music, such as `"2 bars"`, `"1 bar"` or `"3 beats"`. Cut points follow the beats of the current music cue and land on whole video frames. Use `"end"` as the time of the last manual camera key and as the length of a music cue, because the exact length in seconds follows from the music.
+
+```json
+"grid": {"first_downbeat": 0.56},
+"cues": [[0, 0.56, "end", 0.05, 1.5]],
+"cuts": [[1, 12.4, "2 bars", "keys", [[0, 170, -20, 115], [1.5, 190, -18, 115], ["end", 215, -18, 110]], "Follow the turn."]]
+```
+
+## Published films
+
+```powershell
+& $cut --json published --project $projectId --edit $editId --revision $rev --name 'Public title' --date 2026-01-31
+& $cut --json published --project $projectId
+```
+
+Mark a revision once the editor says it is public. Later previews list the shots that reuse its source ranges and the share of new footage. Search results show `published_in`. This is information for the editor. Reuse stays allowed. Use `--remove` to undo a mark.
+
 ## Editorial memory
 
 Record explicit decisions for the current project. Use either an exact shot in a saved revision, a source interval, or a tag. Examples are independent.
 
 ```powershell
 & $cut --json feedback --project $projectId --edit $editId --revision $rev --shot s01 --action keep --note 'Keep the closing reaction'
+& $cut --json feedback --project $projectId --edit $editId --revision $rev --at 0:32
+& $cut --json feedback --project $projectId --edit $editId --revision $rev --at 0:32 --action reject --note 'Leave this out'
+& $cut --json feedback --project $projectId --edit $editId --revision $rev --at 1:10-1:14 --action prefer
 & $cut --json feedback --project $projectId --asset $assetId --start-ms 2000 --end-ms 4200 --action wider
 & $cut --json feedback --project $projectId --tag cycling --action prefer
 & $cut --json feedback --project $projectId --tag cycling --action clear
 & $cut --json feedback --project $projectId --history
 ```
 
+- Use `--at` for comments with a viewing time. One time selects the whole shot on screen. A range selects only the source parts inside it. Without `--action` the command only shows the shot. The edit can be any saved film in the project, so a comment such as "use the cloud at 1:12 in the other version" maps to its source.
 - Prefer and avoid change future search and shortlist ranking. Tags accept these actions and clear. Reject removes matching peaks and blocks any overlap in a new plan.
 - Keep boosts the source range. A keep recorded by shot also requires the entire range in later revisions of that edit.
 - Wider expands automatic spherical film framing by 12% within limits. A tracked flat shot checks an extra margin. Reframe flags the shot for review. Manual keys and locked shots stay intact.
@@ -160,7 +223,7 @@ The local check follows a compact dark foreground region in the downward project
 
 ## Film script options for exposed terrain
 
-Use `"wind_filter": true` for a stronger high-pass filter on natural sound. Check that voices still sound clear. The setting preserves the original audio files. For a continuous manual sweep, set `"linear_shots": ["s06"]` with the IDs of shots using `keys`. This keeps the virtual camera moving through intermediate points. Choose the shortest intended path across the yaw boundary and inspect the whole move.
+Use `"wind_filter": true` for a stronger high-pass filter on natural sound. Check that voices still sound clear. The setting preserves the original audio files. A shot with three or more manual `keys` moves in one continuous motion through the intermediate points. It holds still between equal keys and never swings past a key. Use `"linear_shots": ["s06"]` for a constant speed between keys, or `"stepped_shots": ["s06"]` to ease to a stop at each key. Choose the shortest intended path across the yaw boundary and inspect the whole move.
 
 Set `"title_style": "ridge"` and supply three strings in `title` for a small heading, a main line and a subtitle. An optional three-line `end_card` replaces the on-screen music credit. Use it only when the music permits that choice. Keep the actual score information in `credit` and `license`. The title cards use Windows Segoe UI fonts. Without these options, the original title and credit behaviour remains available.
 

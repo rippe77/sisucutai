@@ -474,4 +474,6 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
     cat.put("manifest", project, manifest)
     cat.put("scan_options", project, options)
     publish(cfg.analysis_dir(project) / "manifest.json", summary)
-    return summary | import_questions(assets, previous.get("assets", {}))
+    from . import moments
+    return summary | dict(moments=moments.update(cat, project, tick=tick)) | import_questions(
+        assets, previous.get("assets", {}))

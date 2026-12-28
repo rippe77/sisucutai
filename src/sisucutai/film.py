@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import camera, recap, tracking, follow
+from . import camera, music, recap, tracking, follow
 from .core import ScoutError, digest, identifier, load, publish, require
 
 SIZES = {"16:9": (3840, 2160), "9:16": (2160, 3840)}
@@ -45,6 +45,36 @@ def measure(cat, a, shot):
         points = tracking.smooth(raw, "helmet" if mode == "route" else "selfie")
         cat.put("film_motion", key, points)
     return points
+
+
+def flow(keys):
+    """Turn three or more manual keys into one continuous move.
+
+    Easing every segment on its own would stop the camera at each key. Monotone slopes keep the speed
+    through a key, hold still between equal keys and never swing past a requested angle.
+    """
+    at = np.array([k[0] for k in keys], float)
+    x = np.linspace(0, at[-1], min(61, max(len(keys), round(at[-1]/.08)+1)))
+    index = np.clip(np.searchsorted(at, x, "right")-1, 0, len(at)-2)
+    step = np.diff(at)
+    h, u = step[index], (x-at[index])/step[index]
+    out = [x]
+    for column in (1, 2, 3):
+        v = np.array([k[column] for k in keys], float)
+        if column == 1:
+            v = np.unwrap(v, period=360)
+        rate = np.diff(v)/step
+        slope = np.zeros(len(v))
+        for i in range(1, len(v)-1):
+            a, b = rate[i-1], rate[i]
+            if a*b > 0:
+                p, q = 2*step[i]+step[i-1], step[i]+2*step[i-1]
+                slope[i] = (p+q)/(p/a+q/b)
+        out.append((2*u**3-3*u**2+1)*v[index]+(u**3-2*u**2+u)*h*slope[index]
+                   +(3*u**2-2*u**3)*v[index+1]+(u**3-u**2)*h*slope[index+1])
+    rows = np.round(np.array(out).T, 3).tolist()
+    rows[-1][0] = keys[-1][0]
+    return rows
 
 
 def steer(shot, portrait, points):
@@ -94,6 +124,8 @@ def compile_shots(inv, script):
         lo = round(start*1000)
         length = round(duration*1000)
         hi = lo+length
+        if mode == "keys" and guide and guide[-1][0] == "end":
+            guide = [*guide[:-1], [length/1000, *guide[-1][1:]]]
         require(a["range"][0] <= lo and hi <= a["range"][1] and length >= 200,
                 f"Invalid trim on shot {i}.")
         require((mode in ("flat","track") and a["kind"] == "flat") or
@@ -114,7 +146,7 @@ def plan(cat, project, script, edit, revision):
     folder = cat.edit_dir(project, edit)/f"v{revision:03d}"
     folder.mkdir(parents=True, exist_ok=True)
     inv = cat.inventory(project)
-    shots = compile_shots(inv, script)
+    shots = compile_shots(inv, music.fit(cat, script))
     if (folder/"plan.json").exists():
         data = load(folder/"plan.json")
         require(data["script"] == script, "Revision already exists. Use a new revision.")
@@ -138,6 +170,10 @@ def plan(cat, project, script, edit, revision):
     require(isinstance(linear, list) and all(isinstance(s, str) and s in
             {cut["shot_id"] for cut in shots if cut["mode"] == "keys"} for s in linear),
             "Use manual shot IDs in linear_shots.")
+    stepped = script.get("stepped_shots", [])
+    require(isinstance(stepped, list) and all(isinstance(s, str) and s in
+            {cut["shot_id"] for cut in shots if cut["mode"] == "keys"} for s in stepped)
+            and not set(stepped).intersection(linear), "Use manual shot IDs in stepped_shots, not also in linear_shots.")
     for shot in shots:
         a = inv["assets"][shot["asset_id"]]
         profile = profiles.get(shot["asset_id"], "auto")
@@ -156,13 +192,17 @@ def plan(cat, project, script, edit, revision):
         try:
             points = measure(cat, a, shot) if shot["mode"] != "keys" else []
             shot["keyframes"] = steer(shot, portrait, points)
+            smooth = (shot["mode"] == "keys" and len(shot["guide"]) > 2
+                      and shot["shot_id"] not in (*linear, *stepped))
+            if smooth:
+                shot["keyframes"] = steer(dict(shot, guide=flow(shot["guide"])), portrait, points)
         except ScoutError as exc:
             raise ScoutError(exc.code, f"{shot['shot_id']}: {exc}", exc.hint, exc.status) from exc
         shot["measurements"] = len(points)
         if shot["mode"] != "keys" and expand:
             for key in shot["keyframes"]:
                 key["fov"] = min(300, round(key["fov"] * 1.12, 2))
-        shot["ease"] = "linear" if points or shot["shot_id"] in linear else "smooth"
+        shot["ease"] = "linear" if points or smooth or shot["shot_id"] in linear else "smooth"
     data = dict(script=script, shots=shots, project=project, edit=identifier(edit), revision=revision,
                 size=list(SIZES[script["aspect"]]))
     if duck_db or script.get("subtitles"):
@@ -262,7 +302,9 @@ def preview(cat, data, folder):
                     images.append(Image.fromarray(frame[:,:,::-1]))
                     labels.append(f"{s['shot_id']} #{s['number']} +{i/cap.get(cv2.CAP_PROP_FPS):.2f}s")
     paths = sheet(images, labels, data["script"]["aspect"] == "9:16", folder, "preview")
-    publish(folder/"preview.json", dict(paths=paths, plan=digest(data)))
-    return dict(previews=paths, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},
+    from . import cutcheck
+    checks = cutcheck.summary(cat, data)
+    publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks))
+    return dict(previews=paths, checks=checks, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},
                 review=[s["shot_id"] for s in data["shots"] if s.get("framing_review")
                         or s.get("tracking",{}).get("review")])

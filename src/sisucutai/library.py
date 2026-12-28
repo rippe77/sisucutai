@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from . import camera, inventory, scout, story
+from . import camera, inventory, moments, scout, story
 from .core import ScoutError, digest, encode, identifier, load, publish, require
 
 
@@ -75,9 +75,10 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None, *,
         cat.db.rollback()
         raise
     publish(cat.cfg.analysis_dir(project)/"manifest.json", summary)
+    found = moments.update(cat, project, tick=tick)
     return {k: v for k, v in summary.items() if k not in ("coverage", "kinds")} | dict(
         project=project, roots=len(roots), ready=ready, pending=len(assets)-ready,
-        unresolved_count=len(summary["unresolved"])) | inventory.import_questions(assets, prior)
+        unresolved_count=len(summary["unresolved"]), moments=found) | inventory.import_questions(assets, prior)
 
 
 def projects(cat):

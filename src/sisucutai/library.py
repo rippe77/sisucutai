@@ -92,7 +92,8 @@ def projects(cat):
     for project, in cat.db.execute("SELECT id FROM records WHERE category='source' ORDER BY id"):
         roots = cat.get("roots", project)
         inv = cat.get("manifest", project, {})
-        result.append(dict(project=project, mode="library" if roots else "pilot", roots=len(roots or [1]),
+        result.append(dict(project=project, mode="library" if roots is not None else "pilot",
+                           roots=len(roots) if roots is not None else 1,
                            recordings=len(inv.get("assets", {}))))
     return dict(projects=result)
 

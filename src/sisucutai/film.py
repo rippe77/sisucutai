@@ -120,9 +120,47 @@ def steer(shot, portrait, points):
     return [dict(offset_ms=round(t)-start, **tracking.aim([v,pitch,fov])) for t,v in zip(times,yaw)]
 
 
+def source_inventory(cat, script, *, check=False):
+    """Resolve the script's numbered sources without taking paths from the script."""
+    refs = script["sources"]
+    require(isinstance(refs, list) and refs and "manifest" not in script,
+            "Use either a manifest or a nonempty sources list.")
+    inventories, assets, identity, seen = {}, {}, [], set()
+    for ref in refs:
+        require(isinstance(ref, dict) and set(ref) == {"project", "asset_id"},
+                "Each source needs a project and an asset_id.")
+        project, aid = identifier(ref["project"]), identifier(ref["asset_id"])
+        if project not in inventories:
+            inventories[project] = cat.get("manifest", project, {}).get("assets", {})
+        a = inventories[project].get(aid)
+        require(a, "Recording missing from its source project.")
+        require(aid not in assets and a["sha256"] not in seen, "List each recording only once.")
+        if check:
+            cat.check_media(project, [a])
+        seen.add(a["sha256"])
+        assets[aid] = a
+        identity.append((project, aid, a["sha256"], a.get("proxy", {}).get("sha256"), a["range"],
+                         a["kind"], a.get("mapping")))
+    return dict(id=digest(identity), assets=assets)
+
+
+def inventory_for_plan(cat, data, *, check=False):
+    script, project = data["script"], data["project"]
+    if "sources" in script:
+        inv = source_inventory(cat, script, check=check)
+        require(inv["id"] == data["source_manifest"], "A selected recording has changed. Use a new revision.")
+    else:
+        inv = cat.inventory(project) if check else cat.get("manifest", project)
+        require(script["manifest"] == inv["id"], "Inventory changed.")
+    return inv
+
+
 def compile_shots(inv, script):
-    require(script["manifest"] == inv["id"], "The inventory has changed. Check the source IDs.")
-    assets = recap.ordered(inv)
+    if "sources" in script:
+        assets = [inv["assets"][ref["asset_id"]] for ref in script["sources"]]
+    else:
+        require(script["manifest"] == inv["id"], "The inventory has changed. Check the source IDs.")
+        assets = recap.ordered(inv)
     elapsed = 0
     shots = []
     for i, (n, start, duration, mode, guide, reason) in enumerate(script["cuts"], 1):
@@ -143,6 +181,8 @@ def compile_shots(inv, script):
         shots.append(dict(shot_id=f"s{i:02d}", asset_id=a["asset_id"], number=n, kind=a["kind"],
                           source_in_ms=lo, source_out_ms=hi, timeline_in_ms=elapsed,
                           timeline_out_ms=elapsed+length, mode=mode, guide=guide, reason=reason))
+        if "sources" in script:
+            shots[-1].update(source_project=script["sources"][n-1]["project"], sha256=a["sha256"])
         elapsed += length
     require(0 < elapsed <= 180000, "Trip edits must run for at most three minutes.")
     return shots
@@ -152,11 +192,13 @@ def plan(cat, project, script, edit, revision):
     require(revision > 0 and script["aspect"] in SIZES, "Choose a revision and a supported aspect.")
     folder = cat.edit_dir(project, edit)/f"v{revision:03d}"
     folder.mkdir(parents=True, exist_ok=True)
-    inv = cat.inventory(project)
+    inv = source_inventory(cat, script, check=True) if "sources" in script else cat.inventory(project)
     shots = compile_shots(inv, music.fit(cat, script))
     if (folder/"plan.json").exists():
         data = load(folder/"plan.json")
         require(data["script"] == script, "Revision already exists. Use a new revision.")
+        if "sources" in script:
+            require(inv["id"] == data["source_manifest"], "A selected recording has changed. Use a new revision.")
         return folder, data
     duck_db = script.get("duck_db", 0)
     require(type(duck_db) in (float,int) and 0 <= duck_db <= 36, "Use a music reduction from 0 to 36 dB.")
@@ -164,6 +206,8 @@ def plan(cat, project, script, edit, revision):
     from . import feedback
     decisions = feedback.active(cat, project)
     feedback.constrain(decisions, shots, edit)
+    sources = {s.get("source_project", project) for s in shots}
+    foreign = {p: feedback.active(cat, p) for p in sources if p != project}
     wider = {entry["id"] for entry in decisions if entry["action"] == "wider"}
     portrait = script["aspect"] == "9:16"
     profiles = script.get("lens_profiles", {})
@@ -187,6 +231,13 @@ def plan(cat, project, script, edit, revision):
         if profile != "auto":
             shot["lens_profile"] = profile
         expand = bool(wider.intersection(shot.get("feedback_ids", [])))
+        if shot.get("source_project") in foreign:
+            hints = feedback.matches(foreign[shot["source_project"]], shot["asset_id"],
+                                     shot["source_in_ms"], shot["source_out_ms"])
+            require(not any(h["action"] == "reject" for h in hints), "Shot overlaps a rejected source range.")
+            expand |= any(h["action"] == "wider" for h in hints)
+            if hints:
+                shot["source_feedback_ids"] = [h["id"] for h in hints]
         if shot["mode"] == "track":
             follow.direct(cat, a, shot, portrait, expand)
             if shot["kind"] in ("x4", "equirect") and expand:
@@ -212,20 +263,26 @@ def plan(cat, project, script, edit, revision):
         shot["ease"] = "linear" if points or smooth or shot["shot_id"] in linear else "smooth"
     data = dict(script=script, shots=shots, project=project, edit=identifier(edit), revision=revision,
                 size=list(SIZES[script["aspect"]]))
+    if "sources" in script:
+        data["source_manifest"] = inv["id"]
     if duck_db or script.get("subtitles"):
         from . import audio
         data["speech"] = audio.timeline(cat, inv, shots)
         if script.get("subtitles"):
             audio.subtitles(folder, data["speech"])
     publish(folder/"plan.json", data)
+    if "sources" in script and cat.get("source", project) is None:
+        # A regular library can own edits before its first local folder is indexed.
+        cat.put("source", project, "")
+        cat.put("roots", project, [])
+        cat.put("manifest", project, dict(id=digest([]), assets={}))
     cat.put("film", f"{project}/{edit}/{revision}", data)
     return folder, data
 
 
 def clips(cat, data, original=False):
     cfg = cat.cfg
-    inv = cat.inventory(data["project"])
-    require(data["script"]["manifest"] == inv["id"], "Inventory changed.")
+    inv = inventory_for_plan(cat, data, check=True)
     # Native previews enforce their own long-side limit.
     size = output_size(data) if original else HD[data["script"]["aspect"]]
     result = []

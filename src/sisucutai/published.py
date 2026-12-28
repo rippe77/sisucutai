@@ -22,7 +22,8 @@ def command(cat, args):
     assets = cat.get("manifest", p)["assets"]
     shots = [dict(shot_id=s["shot_id"], asset_id=s["asset_id"], start_ms=s["source_in_ms"], end_ms=s["source_out_ms"],
                   # A content hash still matches after a move or in another project.
-                  sha256=assets.get(s["asset_id"], {}).get("sha256")) for s in data["shots"]]
+                  source_project=s.get("source_project", p),
+                  sha256=s.get("sha256") or assets.get(s["asset_id"], {}).get("sha256")) for s in data["shots"]]
     row = dict(at=time.time(), edit=args.edit, revision=args.revision, date=args.date, note=args.note,
                name=args.name or data.get("script", {}).get("name", args.edit), plan=digest(data), shots=shots)
     cat.put("published", p, [*others, row])
@@ -31,8 +32,8 @@ def command(cat, args):
 
 def ranges(cat):
     """Collect every published source range on this machine."""
-    return [dict(s, name=row["name"], edit=row["edit"])
-            for body, in cat.db.execute("SELECT body FROM records WHERE category='published' ORDER BY id")
+    return [dict(s, name=row["name"], edit=row["edit"], project=project)
+            for project, body in cat.db.execute("SELECT id,body FROM records WHERE category='published' ORDER BY id")
             for row in json.loads(body) for s in row["shots"]]
 
 
@@ -45,9 +46,9 @@ def names(used, a, lo, hi):
     return sorted({r["name"] for r in matching(used, a, lo, hi)})
 
 
-def reuse(cat, assets, shots, edit=None):
+def reuse(cat, assets, shots, edit=None, project=None):
     """Report overlap with earlier published edits as information, never as an error."""
-    used = [r for r in ranges(cat) if r["edit"] != edit]
+    used = [r for r in ranges(cat) if r["edit"] != edit or (project and r["project"] != project)]
     rows, total, repeated = [], 0, 0
     for s in shots:
         lo, hi = s["source_in_ms"], s["source_out_ms"]

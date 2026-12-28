@@ -76,7 +76,7 @@ def settle(cfg, path, pcm):
 def mix(cat, data, folder):
     script = data["script"]
     cfg = cat.cfg
-    assets = cat.get("manifest", data["project"])["assets"]
+    assets = film.inventory_for_plan(cat, data)["assets"]
     natural = []
     levels = []
     for shot in data["shots"]:

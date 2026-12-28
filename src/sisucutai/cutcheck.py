@@ -9,15 +9,15 @@ LOST = 800  # Milliseconds without a measurement, usually behind a snow cloud or
 
 def mounts(cat, project, inv, shots):
     """Look up the camera placement of each shot in the saved visual observations."""
-    if not cat.get("roots", project):
-        return ["unknown"]*len(shots)
     from .recap import report
-    samples = {v["asset_id"]: [(item["t"], item["mount"]) for b in v["batches"] for item in b["items"]]
-               for v in report(cat, project)["videos"]}
+    sources = {s.get("source_project", project) for s in shots}
+    samples = {(p, v["asset_id"]): [(item["t"], item["mount"]) for b in v["batches"] for item in b["items"]]
+               for p in sources if cat.get("roots", p) for v in report(cat, p)["videos"]}
     out = []
     for shot in shots:
         lo, hi = shot["source_in_ms"], shot["source_out_ms"]
-        rows = [r for r in samples.get(shot["asset_id"], []) if lo-5000 <= r[0] <= hi+5000]
+        key = (shot.get("source_project", project), shot["asset_id"])
+        rows = [r for r in samples.get(key, []) if lo-5000 <= r[0] <= hi+5000]
         inside = [m for t, m in rows if lo <= t < hi]
         near = sorted(rows, key=lambda r: abs(r[0]-(lo+hi)/2))[:3]
         votes = Counter(m for m in inside or [m for _, m in near] if m != "unknown")
@@ -63,7 +63,7 @@ def unmeasured(shot, points):
 
 def summary(cat, data):
     from . import film
-    shots, inv = data["shots"], cat.get("manifest", data["project"])
+    shots, inv = data["shots"], film.inventory_for_plan(cat, data)
     names = mounts(cat, data["project"], inv, shots)
     share, run = cameras(names, shots)
     warnings = []
@@ -83,4 +83,4 @@ def summary(cat, data):
         if cue[2] != "end" and cue[0]+cue[2] > total+.001:
             warnings.append(dict(cue=i, issue="music_cue_too_long", seconds=round(cue[0]+cue[2]-total, 2)))
     return dict(seconds=total, cameras=share, longest_same_camera=run, warnings=warnings,
-                published=published.reuse(cat, inv["assets"], shots, data["edit"]))
+                published=published.reuse(cat, inv["assets"], shots, data["edit"], data["project"]))

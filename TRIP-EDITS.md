@@ -10,6 +10,27 @@ The PowerShell examples use `$projectId` for the chosen project, `$sourceDir` fo
 
 Start with a private copy of the [fictional film script](examples/film.example.json). It assumes a flat recording followed by an X4 recording, with a score at least 16 seconds long. Run `recap --project ID` without a query and copy `data.manifest` into the script. Check `data.videos` for recording numbers and match the trims and camera methods to your own sources. Supply your own score and credits. Keep project scripts inside the local data directory.
 
+## Use recordings from multiple projects
+
+Use the [query guide](docs/DATABASE.md) to identify the project and asset ID of each selected original. Read the source projects' feedback, camera settings and lens decisions. Keep the existing film script fields, replacing the top-level `manifest` with an ordered `sources` list. For example, the following excerpt references two flat videos.
+
+```json
+{
+  "sources": [
+    {"project": "weekend", "asset_id": "flat-0123456789abcdef0123"},
+    {"project": "spring", "asset_id": "flat-456789abcdef01234567"}
+  ],
+  "cuts": [
+    [2, 4.5, 3.0, "flat", [], "Approach"],
+    [1, 8.0, 2.5, "flat", [], "Reaction"]
+  ]
+}
+```
+
+Cut numbers are one-based positions in this list. List each original once. Reuse its number for separate trims. Supply only the references you need. The usual `film --project ID` sets the destination for revisions, feedback and published edits. It can name an existing project or start a regular library without a local folder. Later you can add folders with `index --source`.
+
+The plan records the source projects, hashes, ranges and proxy mapping identity. A changed selected source requires a new revision. Unrelated new recordings leave the plan valid. The selected originals and their required proxies must be online. Source exclusions still apply. Use the destination project's `feedback --at` or `--shot` to revise a mixed edit. The original single-manifest format keeps its existing numbering.
+
 ## Scout
 
 For general sampling, continue [one Luna conversation per recording](EDITING-TOOLS.md#recording-conversations) across the overview, detail requests and later targeted checks. Use `conversation.html` for the latest evidence. Keep earlier reports as historical references.

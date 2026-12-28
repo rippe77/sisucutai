@@ -29,6 +29,8 @@ def parser():
     for name, help_text in [
         ("doctor", "Check executable versions, storage, configured vision backend and GPU"),
         ("projects", "List registered libraries and pilots"),
+        ("upgrade", "Back up the catalogue and fill missing recording metadata locally"),
+        ("query", "Run one read-only SQL query over the local catalogue"),
         ("index", "Discover full recordings recursively and queue missing analysis"),
         ("status", "Report progress, time estimate and recorded model usage"),
         ("pause", "Stop scheduling batches and keep completed observations"),
@@ -56,8 +58,11 @@ def parser():
         ("qa", "Decode and measure the rendered draft"),
     ]:
         sub = subs.add_parser(name, help=help_text, description=help_text)
-        if name not in ("doctor", "projects"):
+        if name not in ("doctor", "projects", "query", "upgrade"):
             sub.add_argument("--project", required=True, type=identifier)
+        if name == "query":
+            sub.add_argument("--sql-file", type=Path, help="UTF-8 SELECT file. Default reads standard input")
+            sub.add_argument("--limit", type=int, default=100, help="Output row limit, from 1 to 1000")
         if name in ("select", "candidates", "review", "plan", "preview", "draft", "qa"):
             sub.add_argument("--edit", required=True, type=identifier)
         if name in ("index", "scan"):
@@ -216,7 +221,8 @@ def dispatch(cat, args):
     if cmd == "init":
         require(not cat.get("roots", p), "Choose a separate ID for the pilot.")
         return inventory.register(cat, p, args.source)
-    cat.source(p)
+    if cmd != "film":
+        require(cat.get("source", p) is not None, "Unknown project.", "Use projects to list IDs.", "PROJECT_NOT_FOUND")
     if cmd == "vision":
         return providers.command(cat, p, args.use)
     pilot_refine = cmd == "select" and args.refine and not cat.get("roots", p)
@@ -262,9 +268,8 @@ def dispatch(cat, args):
             from . import audio
             folder = cat.edit_dir(p,e)/f"v{args.revision:03d}"
             data = load(folder/"plan.json")
-            inv = cat.get("manifest", p)
-            require(data["script"] == load(args.script) and data["script"]["manifest"] == inv["id"],
-                    "Choose a matching plan and script.")
+            inv = film.inventory_for_plan(cat, data)
+            require(data["script"] == load(args.script), "Choose a matching plan and script.")
             cues = data["speech"] if "speech" in data else audio.timeline(cat, inv, data["shots"])
             return audio.subtitles(folder, cues)
         folder, data = film.plan(cat, p, load(args.script), e, args.revision)
@@ -358,6 +363,17 @@ def execute(args):
     cfg = Config(args.config)
     if args.command == "doctor":
         return doctor(cfg)
+    if args.command == "upgrade":
+        from .upgrade import upgrade
+        return upgrade(cfg)
+    if args.command == "query":
+        from . import archive
+        if args.sql_file:
+            with args.sql_file.open(encoding="utf-8-sig") as file:
+                sql = file.read(archive.MAX_SQL+1)
+        else:
+            sql = sys.stdin.buffer.read(archive.MAX_SQL+1).decode("utf-8-sig")
+        return archive.query(cfg, sql, args.limit)
     sources = []
     if args.command == "init":
         sources = [args.source]

@@ -105,6 +105,7 @@ def stitched_timing(cfg, path, media):
 
 
 def inspect(cfg, path):
+    from . import capture
     info = cfg.probe(path)
     videos = [s for s in info["streams"] if s["codec_type"] == "video"
               and not s.get("disposition", {}).get("attached_pic")]
@@ -139,6 +140,8 @@ def inspect(cfg, path):
         media["nb_frames"] = v.get("nb_frames", 0)
         if media["equirect"]:
             stitched_timing(cfg, path, media)
+    if path.suffix.lower() != ".lrv":
+        media["_capture"] = capture.read(cfg, path, info)
     return media
 
 
@@ -354,6 +357,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         return content
 
     def metadata(path, content):
+        from . import capture
         saved = cat.get("stream_v3", content) if library and not verify else None
         if not saved and library and not verify:
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
@@ -364,8 +368,13 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
                 and "stereo" not in saved and panorama_layout(saved)):
             saved = None
         if saved:
+            if path.suffix.lower() != ".lrv" and not capture.known(cat, content):
+                capture.refresh(cat, content, path)
             return dict(saved, path=str(path), quick=fingerprint(path))
         result = inspect(cfg, path)
+        details = result.pop("_capture", None)
+        if details:
+            capture.store(cat, content, details)
         if library:
             cat.put("stream_v3", content, {k: v for k, v in result.items() if k not in ("path", "quick")})
         return result

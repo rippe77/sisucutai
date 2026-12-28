@@ -146,6 +146,8 @@ The data root holds the catalogue and project folders. Preserve them across edit
 
 ### Catalogue tables
 
+For cross-project searches, use [the SQL guide and schema](docs/DATABASE.md). Run `.\scripts\upgrade.ps1` after updating an existing checkout to back up the database and fill in the metadata for available originals.
+
 The catalogue is one SQLite file, `scout.sqlite`. Opening it with a new version adds missing tables and leaves the existing data as it is. `schema_versions` lists the additions.
 
 | Table | Contents |
@@ -153,6 +155,7 @@ The catalogue is one SQLite file, `scout.sqlite`. Opening it with a new version 
 | `records` | Documents by category and ID, such as inventories, visual observations, speech, feedback, film plans, music grids and published edits |
 | `detections` | One row per local detector run: recording SHA-256, detector, version, measured signal, sound model with its file hash, thresholds, analysed range and time |
 | `moments` | One row per finding: the detection it came from, kind, start and end on the original clock, score and measurements |
+| `recording_metadata` | Camera model, time fields and optional local coordinates keyed by original content |
 | `library_items`, `runs`, `errors` | Queue state, job history and failures |
 
 A moment always points to the run that produced it, and the run points to the recording by content instead of a path. A music grid stores its file hash, analyser version and settings. A published edit stores its revision, plan digest and source ranges.

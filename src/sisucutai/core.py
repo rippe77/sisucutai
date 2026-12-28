@@ -183,15 +183,25 @@ class Config:
 
 class Catalog:
     """Atomic document checkpoints. Observations and extractions are shared across edits."""
-    def __init__(self, cfg):
+    def __init__(self, cfg, *, readonly=False, initialize=True):
         self.cfg = cfg
         other = cfg.root if cfg.split else cfg.root / "database"
         require(not (other / "scout.sqlite").exists(), "Found a catalogue in another layout.",
                 "Check storage_layout before opening or migrating the catalogue.")
+        path = cfg.database_dir / "scout.sqlite"
+        if readonly or not initialize:
+            require(path.is_file(), "No catalogue found. Check the settings and data root.")
+            mode = "ro" if readonly else "rw"
+            self.db = sqlite3.connect(path.resolve().as_uri()+"?mode="+mode, uri=True, isolation_level=None)
+            return
         cfg.database_dir.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(cfg.database_dir / "scout.sqlite", isolation_level=None)
-        self.db.executescript("""
-            PRAGMA journal_mode=WAL;
+        self.db = sqlite3.connect(path, isolation_level=None)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.schema()
+
+    def schema(self, *, upgrade=False):
+        from .capture import SCHEMA
+        self.db.executescript(("BEGIN IMMEDIATE;" if upgrade else "") + """
             CREATE TABLE IF NOT EXISTS records (
                 category TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(category,id)
             );
@@ -237,7 +247,7 @@ class Catalog:
             CREATE INDEX IF NOT EXISTS moments_by_detection ON moments(detection, start_ms);
             CREATE INDEX IF NOT EXISTS moments_by_kind ON moments(kind, score);
             INSERT OR IGNORE INTO schema_versions VALUES(2, unixepoch());
-        """)
+        """ + SCHEMA)
 
     def get(self, category, key, default=None):
         row = self.db.execute("SELECT body FROM records WHERE category=? AND id=?", (category, key)).fetchone()
@@ -267,7 +277,7 @@ class Catalog:
         return path
 
     @contextmanager
-    def job(self, project, name):
+    def exclusive(self):
         # A separate database holds the process lock so each sample can commit independently.
         lock = sqlite3.connect(self.cfg.database_dir / "worker.sqlite", timeout=0)
         try:
@@ -275,6 +285,18 @@ class Catalog:
         except sqlite3.OperationalError as exc:
             lock.close()
             raise ScoutError("BUSY", "A job is already running.", "Retry after it finishes.", 1) from exc
+        try:
+            yield
+        finally:
+            lock.close()
+
+    @contextmanager
+    def job(self, project, name):
+        with self.exclusive(), self._run(project, name) as result:
+            yield result
+
+    @contextmanager
+    def _run(self, project, name):
         token, start, result = uuid.uuid4().hex, time.monotonic(), {}
         try:
             # With exclusive access, an unfinished row can only be from an earlier process.
@@ -288,7 +310,6 @@ class Catalog:
         finally:
             self.db.execute("UPDATE runs SET elapsed=?,result=? WHERE id=?",
                             (time.monotonic() - start, encode(result), token))
-            lock.close()
 
     def source(self, project):
         folder = self.get("source", project)

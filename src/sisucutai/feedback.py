@@ -65,6 +65,9 @@ def command(cat, args):
         data = load(cat.edit_dir(p, args.edit)/f"v{args.revision:03d}"/"plan.json")
         shot = next((s for s in data["shots"] if s["shot_id"] == args.shot), None)
         require(shot, "Unknown shot.")
+        if "sources" in data.get("script", {}):
+            from .film import inventory_for_plan
+            inv = inventory_for_plan(cat, data)
         aid, lo, hi = shot["asset_id"], shot["source_in_ms"], shot["source_out_ms"]
     if tag:
         require(not aid and lo is None and hi is None and args.action in ("prefer", "avoid", "clear"),
@@ -89,10 +92,15 @@ def timed(cat, args, history):
             all(v is None for v in (args.shot, args.asset, args.start_ms, args.end_ms, args.tag)),
             "Use --at with --edit and --revision only.")
     require(len(args.note) <= 1000, "Maximum note length is 1000 characters.")
-    found = locate(load(cat.edit_dir(p, args.edit)/f"v{args.revision:03d}"/"plan.json"), args.at)
+    data = load(cat.edit_dir(p, args.edit)/f"v{args.revision:03d}"/"plan.json")
+    found = locate(data, args.at)
     if not args.action:
         return dict(items=found)
-    assets = cat.get("manifest", p)["assets"]
+    if "sources" in data.get("script", {}):
+        from .film import inventory_for_plan
+        assets = inventory_for_plan(cat, data)["assets"]
+    else:
+        assets = cat.get("manifest", p)["assets"]
     require(all(r["asset_id"] in assets for r in found), "Choose a current recording.")
     rows = [dict(id=len(history)+i, at=time.time(), asset_id=r["asset_id"], start_ms=r["start_ms"],
                  end_ms=r["end_ms"], tag=None, action=args.action, note=args.note, edit=args.edit,

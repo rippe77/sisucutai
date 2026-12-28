@@ -29,6 +29,7 @@ The video is linked externally. The source recordings, sample frames and analysi
 The CLI coordinates one local media job at a time. Up to four workers can analyse different recordings in parallel. Each recording keeps its own conversation. Accepted results are saved locally so a later search or edit can reuse them.
 
 - **Search across recordings.** Look for a subject by visible details, an action or a change in the scene. The agent turns your request into searches over stored descriptions and tags, then checks the strongest matches. Treat clothing as a visual clue. The tool does not verify identities.
+- **Search across projects.** Use [read-only SQL](docs/DATABASE.md) to find footage by date, camera, available GPS metadata, speech, action or previous use. [Combine recordings from several projects](TRIP-EDITS.md#use-recordings-from-multiple-projects) in one film without copying the footage.
 - **Find jumps, falls and shouts on import.** The tool reads the motion sensor of Insta360 X4 originals and the sound of every recording locally. It estimates air time, strong forces and sudden speed changes. [See what it detects](EDITING-TOOLS.md#moments-found-on-import).
 - **Cut to the beat.** Give shot lengths in bars or beats of your own music.
 - **Direct a 360° camera after recording.** Follow the route from a helmet camera, keep a rider in frame on a rear pole, track a subject or set manual camera keys. Check each crop in landscape and portrait.
@@ -36,6 +37,8 @@ The CLI coordinates one local media job at a time. Up to four workers can analys
 - **Revise without losing earlier cuts.** Save feedback, camera paths and named revisions. The film workflow supports up to three minutes at 3840 × 2160 or 2160 × 3840. Review decoded frames and audio before delivery.
 
 ## Start on Windows
+
+Already using SisuCutAI? After updating, run `.\scripts\upgrade.ps1` from the checkout to back up the catalogue and fill in recording metadata. See [upgrade and recovery](docs/DATABASE.md#update-an-existing-installation).
 
 Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks.
 

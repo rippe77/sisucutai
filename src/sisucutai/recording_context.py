@@ -1,9 +1,12 @@
-"""Sparse Astra observations for new general passes. Hints never replace Luna's evidence."""
+"""Sparse context samples for new general passes. Hints never replace the evidence of a visual turn.
+
+Codex uses Astra here. Claude Code uses Haiku for these samples too.
+"""
 import json
 import math
 import re
 
-from . import camera, luna_worker, recap, story, tiered, viewpoint
+from . import camera, luna_worker, providers, recap, story, tiered, viewpoint
 from .core import digest, require
 
 LIMIT = 5
@@ -56,10 +59,24 @@ def schema(count):
     return story.structure(items=dict(type="array", items=item, minItems=count, maxItems=count))
 
 
-def key(a):
-    # Independent of the Luna conversation so an upgrade cannot invalidate accepted observations.
+def instructions(model):
+    # Astra and Luna share the plain wording. Haiku gets the same definitions here and in its visual turns.
+    return PROMPT if model == luna_worker.ASTRA else PROMPT + tiered.LABELS
+
+
+def key(a, model=luna_worker.ASTRA):
+    # Independent of the recording conversation so an upgrade cannot invalidate accepted observations.
     return digest("recording-profile-v1", recap.signal_key(a), recap.FOV, a["kind"], LAYOUT[a["kind"]],
-                  luna_worker.ASTRA, EFFORT, PROMPT, schema(LIMIT), MIN_CONFIDENCE, "labelled-648x736")
+                  model, EFFORT, instructions(model), schema(LIMIT), MIN_CONFIDENCE, "labelled-648x736")
+
+
+def saved(cat, a):
+    """Return the stored profile and its key. Either service's profile serves both."""
+    for service in providers.SERVICES.values():
+        profile_key = key(a, service.profile_model)
+        if profile := cat.get("recording_profile", profile_key):
+            return profile_key, profile
+    return None, None
 
 
 def sample_times(pts, lo, hi):
@@ -93,22 +110,22 @@ def changes(rows):
     return [dict(after_ms=a, by_ms=b, fields=fields) for (a,b),fields in sorted(gaps.items())]
 
 
-def assess(client, images, kind, times):
+def assess(client, images, kind, times, model=luna_worker.ASTRA):
     n = len(images)
     require(1 <= n <= LIMIT and n == len(times) and times == sorted(set(times)),
             "Invalid recording profile samples.")
     if kind in ("x4", "equirect"):
         images = [tiered.sheet(im) for im in images]
-    prompt = PROMPT.format(count=n, layout=LAYOUT[kind], times=times)
-    data, usage = client.invoke(prompt, schema(n), images, thread="", effort=EFFORT, model=luna_worker.ASTRA)
+    prompt = instructions(model).format(count=n, layout=LAYOUT[kind], times=times)
+    data, usage = client.invoke(prompt, schema(n), images, thread=None, effort=EFFORT, model=model)
     rows = sorted(data["items"], key=lambda row:row["slot"])
     for slot, (row, t) in enumerate(zip(rows, times, strict=True), 1):
         require(row["slot"] == slot and (slot > 1 or not row["changed"]) and
                 all(math.isfinite(row[f+"_confidence"]) for f in FIELDS),
-                "Invalid recording profile response.", code="CODEX_RESPONSE")
+                "Invalid recording profile response.", code="VISION_RESPONSE")
         row["t"] = t
     usage.pop("thread_id", None)
-    return dict(model=luna_worker.ASTRA, samples=rows, changes=changes(rows), usage=usage)
+    return dict(model=model, samples=rows, changes=changes(rows), usage=usage)
 
 
 def guidance(profile, times):

@@ -1,7 +1,7 @@
 """Recording-level evidence, bounded refinement and reusable editorial context."""
 from collections import Counter
 
-from . import luna
+from . import providers
 from .core import ROOT, digest, encode, require
 
 PROMPT = (ROOT / "templates/recording-prompt.txt").read_text(encoding="utf-8-sig")
@@ -52,11 +52,11 @@ def evidence(rows):
 
 def summarise(vision, rows):
     data = evidence(rows)
-    if vision.backend == "codex":
+    if service := providers.SERVICES.get(vision.backend):
         vision.check()
-        result, usage = luna.invoke(PROMPT + "\n" + encode(data), SCHEMA)
+        result, usage = service.invoke(PROMPT + "\n" + encode(data), SCHEMA)
     else:
-        require(vision.backend == "mock", "Library analysis requires Codex or test fixtures.")
+        require(vision.backend == "mock", "Library analysis requires Codex, Claude or test fixtures.")
         top = max(rows, key=strength)
         result = dict(synopsis="Synthetic test sequence.", people=[], environment=[],
                       activities=list(data["tags"])[:8], uncertainties=["Synthetic fixture."],

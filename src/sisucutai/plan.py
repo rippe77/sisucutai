@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import time
 
-from . import camera, scout
+from . import camera, providers, scout
 from .core import identifier, load, publish, require
 
 BEATS = [
@@ -250,6 +250,6 @@ def read(cat, project, edit, revision):
     plan = cat.get("plans", f"{project}/{edit}/{revision}")
     folder = cat.edit_dir(project, edit) / f"v{revision:03d}"
     require(plan and plan == load(folder/"plan.json"), "Missing or modified plan.", "Import corrections as a new revision.")
-    require(plan["basis"] == cat.cfg.vision["backend"], "Wrong backend for this revision.")
+    require(providers.compatible(plan["basis"], cat.cfg.vision["backend"]), "Wrong backend for this revision.")
     require(load(folder/"selection.json")["manifest"] == plan["manifest"], "Inventory mismatch.")
     return plan, folder

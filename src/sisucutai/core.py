@@ -113,12 +113,13 @@ class Config:
         self.split = layout == "split"
         self.profiles = (base / self.settings["profiles_dir"]).resolve()
         self.vision = self.settings["vision"]
-        require(self.vision["backend"] in ("mock", "ollama", "codex"), "Unsupported vision backend.")
-        if self.vision["backend"] == "codex":
-            require(self.vision["model"] == "gpt-6-luna", "The Codex backend uses gpt-6-luna.")
+        require(self.vision["backend"] in ("mock", "ollama", "codex", "claude", "auto"), "Unsupported vision backend.")
+        if self.vision["backend"] in ("codex", "claude", "auto"):
+            require(self.vision["backend"] != "codex" or self.vision["model"] == "gpt-6-luna",
+                    "The Codex backend uses gpt-6-luna.")
             require(type(self.vision["astra_context"]) is bool, "Use true or false for vision.astra_context.")
             require(type(self.vision["workers"]) is int and 1 <= self.vision["workers"] <= 4,
-                    "Choose between one and four Codex workers.")
+                    "Choose between one and four analysis workers.")
         configured = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if v}
         self.tools = {}
         for name in ("ffmpeg", "ffprobe", "reframe360"):

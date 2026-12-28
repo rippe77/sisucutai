@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from . import camera
+from . import camera, providers
 from .core import ScoutError, digest, identifier, load, require
 from .inventory import pcm, projection_question
 from .vision import Vision, usage
@@ -68,10 +68,8 @@ def sample_index_key(project, inv, vision):
 
 
 def engine(cat):
-    if cat.cfg.vision["backend"] == "codex":
-        from .luna import Luna
-        return Luna(cat)
-    return Vision(cat)
+    service = providers.service(cat.cfg)
+    return service.engine(cat) if service else Vision(cat)
 
 
 def catalogue(cat, project):
@@ -94,7 +92,7 @@ def catalogue(cat, project):
     for key, in cat.db.execute("SELECT id FROM records WHERE category='selection' ORDER BY id"):
         if key.startswith(project + "/"):
             selection = cat.get("selection", key)
-            if selection["manifest"] == inv["id"] and selection["backend"] == vision.backend:
+            if selection["manifest"] == inv["id"] and providers.compatible(selection["backend"], vision.backend):
                 edits.append(key.split("/", 1)[1])
     return dict(project=project, backend=vision.backend, model=vision.model_id,
                 videos=list(videos.values()), edits=edits, observation_count=sum(
@@ -106,7 +104,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
     inv = inv or cat.inventory(project)
     require(inv["assets"], "No usable recordings.", "Check unresolved entries from scan.")
     vision = vision or engine(cat)
-    cloud = vision.backend == "codex"
+    cloud = vision.backend in providers.SERVICES
     root_key = sample_index_key(project, inv, vision)
     lookup = cat.get("samples", root_key, {})
     failed = hits = count = 0
@@ -422,5 +420,6 @@ def selection(cat, project, edit):
     data = cat.get("selection", project + "/" + edit)
     require(data, "Edit missing.", "Run select first.")
     require(data["manifest"] == cat.get("manifest", project)["id"], "Inventory changed.", "Rerun select.")
-    require(data["backend"] == cat.cfg.vision["backend"], "Selected backend changed.", "Rerun select.")
+    require(providers.compatible(data["backend"], cat.cfg.vision["backend"]),
+            "Selected backend changed.", "Rerun select.")
     return data

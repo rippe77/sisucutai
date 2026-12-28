@@ -242,6 +242,6 @@ def test_hint_used_in_all_visual_stages_and_not_forced():
     for kind in ("x4","flat"):
         for stage in ("coarse","detail","targeted","verify","transition"):
             result=adaptive.observe([Image.new("RGB",(640,680))],kind,[25],stage,"",
-                                    SimpleNamespace(invoke=invoke),profile)
+                                    SimpleNamespace(invoke=invoke,visual_model=luna.MODEL),profile)
             assert result["items"][0]["mount"]=="helmet"
             assert result["usage"]["effort"]==("high" if stage in tiered.EFFORT else "medium")

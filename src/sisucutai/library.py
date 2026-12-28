@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 
-from . import camera, inventory, moments, scout, story
+from . import camera, inventory, moments, providers, scout, story
 from .core import ScoutError, digest, encode, identifier, load, publish, require
 
 
@@ -36,11 +36,17 @@ def cache_key(asset, vision):
                   "extract-v3", 2000, 250)
 
 
+def saved_key(cat, asset, vision):
+    """Keep a finished analysis of either service. Otherwise plan the work for the current one."""
+    keys = [cache_key(asset, e) for e in (providers.engines(cat) if vision.backend != "mock" else [vision])]
+    return next((k for k in keys if cat.get("analysis", k)), keys[0])
+
+
 def index(cat, project, sources=None, replace=False, verify=False, tick=None, *, projections=()):
     roots = roots_for(cat, project, sources, replace)
     prior = cat.get("manifest", project, {}).get("assets", {})
     vision = scout.engine(cat)
-    require(vision.backend in ("codex", "mock"), "Use the Codex configuration for a library.")
+    require(vision.backend in (*providers.SERVICES, "mock"), "Use the Codex or Claude backend for a library.")
     inv = inventory.scan(cat, project, {}, roots=roots, verify=verify, tick=tick, projections=projections)
     assets = inv["assets"]
     old_paths = {a["path"]: aid for aid, a in prior.items()}
@@ -62,7 +68,7 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None, *,
         cat.db.execute("DELETE FROM library_items WHERE project=?", (project,))
         ready = 0
         for aid, asset in assets.items():
-            key = cache_key(asset, vision)
+            key = saved_key(cat, asset, vision)
             expected = len(scout.midpoints(*asset["range"]))
             complete = bool(cat.get("analysis", key))
             ready += int(complete)
@@ -147,7 +153,7 @@ def select(cat, project, edit, brief, refine):
     for aid, key, state, _, _, _ in rows_for(cat, project):
         if state != "ready":
             continue
-        require(key == cache_key(inv["assets"][aid], vision), "Analysis settings changed. Resume the library.")
+        require(key == saved_key(cat, inv["assets"][aid], vision), "Analysis settings changed. Resume the library.")
         result = cat.get("analysis", key)
         total += len(result["samples"])
         used += 1
@@ -261,7 +267,7 @@ class Queue:
         cat.check_media(project, [asset])
         self.state(aid, "running")
         previous = cat.get("analysis", key)
-        if previous and cat.cfg.vision["backend"] == "codex":
+        if previous and providers.service(cat.cfg):
             self.update(asset_id=aid, stage="framing", recording_started=time.time())
             tracking.ensure(cat, project, asset, usage=self.usage, check=self.check)
             self.state(aid, "ready", len(scout.midpoints(*asset["range"])))
@@ -279,7 +285,7 @@ class Queue:
         require(not coarse["failed_count"], "Coarse extraction failed.", code="SAMPLE_FAILED")
         rows = [cat.get("observations", k) for k in samples]
         track = None
-        if vision.backend == "codex":
+        if vision.backend in providers.SERVICES:
             self.update(stage="framing")
             tracking.ensure(cat, project, asset, usage=self.usage, check=self.check)
             self.check()
@@ -332,7 +338,7 @@ class Queue:
             self.update(scan={k: v for k, v in snapshot.items() if k != "unresolved"})
             assets = cat.get("manifest", project)["assets"]
             from . import tracking
-            if cat.cfg.vision["backend"] == "codex":
+            if providers.service(cat.cfg):
                 for aid, _, state, *_ in rows_for(cat, project):
                     if state == "ready" and not tracking.current(cat, assets[aid], project):
                         self.state(aid, "pending")
@@ -346,7 +352,8 @@ class Queue:
                 except ScoutError as exc:
                     self.state(aid, "failed", issue=exc.code)
                     cat.error(aid, exc.code, str(exc))
-                    if exc.code.startswith("CODEX") or exc.code in ("MODEL_OFFLINE", "INVALID_SUMMARY"):
+                    if exc.code.startswith(("CODEX", "CLAUDE", "VISION")) or exc.code in (
+                            "MODEL_OFFLINE", "INVALID_SUMMARY"):
                         raise
                     errors = True
                     continue

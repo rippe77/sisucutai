@@ -6,6 +6,7 @@ import shutil
 import sys
 import time
 
+from . import providers
 from .core import Catalog, Config, ScoutError, encode, identifier, load, require, run
 
 
@@ -29,7 +30,7 @@ def parser():
         ("doctor", "Check executable versions, storage, configured vision backend and GPU"),
         ("projects", "List registered libraries and pilots"),
         ("index", "Discover full recordings recursively and queue missing analysis"),
-        ("status", "Report progress, time estimate and recorded Codex usage"),
+        ("status", "Report progress, time estimate and recorded model usage"),
         ("pause", "Stop scheduling batches and keep completed observations"),
         ("summary", "Search cached recording summaries, people, settings and highlights"),
         ("recap", "List timecoded trip observations from the adaptive library pass"),
@@ -37,6 +38,7 @@ def parser():
         ("feedback", "List or record project preferences by viewing time, shot, source range or tag"),
         ("moments", "List jumps, impacts, strong forces, shouts and laughter found locally on import"),
         ("music", "Find the tempo, bars and sections of a local music file"),
+        ("vision", "Show or choose the service that looks at reduced images: Codex or Claude"),
         ("published", "List or mark published edits so that later cuts can report reused footage"),
         ("transcript", "Search saved speech and sound events on the source clock"),
         ("film", "Prepare, review or render an explicitly named trip revision"),
@@ -95,6 +97,9 @@ def parser():
             sub.add_argument("--bpm", type=float, help="Known tempo, for example to choose half or double time")
             sub.add_argument("--beats-per-bar", type=int, default=4)
             sub.add_argument("--first-downbeat", type=float, help="Known time of a first beat of a bar in seconds")
+        if name == "vision":
+            sub.add_argument("--use", choices=["codex", "claude", "ask"],
+                             help="Save the editor's answer for this project. Use ask to clear it")
         if name == "published":
             sub.add_argument("--edit", type=identifier, help="Omit to list published edits")
             sub.add_argument("--revision", type=int)
@@ -135,8 +140,8 @@ def parser():
         if name == "analyze":
             sub.add_argument("--recap", action="store_true", help="Use adaptive trip analysis on the current index")
             sub.add_argument("--sampling", choices=["general","legacy"], help=(
-                "General uses up to five Astra context samples for new full recordings by default. "
-                "Luna Medium checks action and framing together in one thread per recording. "
+                "General uses up to five context samples for new full recordings by default. "
+                "Medium effort checks action and framing together in one thread per recording. "
                 "High reviews difficult events. Legacy resumes the original ski pass."))
             sub.add_argument("--asset", type=identifier, help="Restrict general adaptive analysis to one recording")
             sub.add_argument("--start-ms", type=int, help="Targeted range start on source clock")
@@ -179,17 +184,21 @@ def doctor(cfg):
     disk = next(p for p in (cfg.root, *cfg.root.parents) if p.exists())
     free = round(shutil.disk_usage(disk).free / 2**30, 2)
     flat = bool(versions["ffmpeg"] and versions["ffprobe"])
-    if cfg.vision["backend"] == "codex":
-        from .luna import available
-        model_id = cfg.vision["model"] if available() else None
+    backend, services = cfg.vision["backend"], {}
+    if providers.service(cfg):
+        found = providers.ready()
+        services = dict(vision_services=providers.describe(cfg, found))
+        usable = [s.model for k, s in providers.SERVICES.items() if k in found and backend in (k, "auto")]
+        model_id = ", ".join(usable) or None
+        name = model_id if backend == "auto" else providers.SERVICES[backend].model
     else:
-        model_id = model(cfg)
+        name, model_id = cfg.vision["model"], model(cfg)
     return dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
                 tools=cfg.tools, versions=versions, audio=audio_status(cfg),
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and
                 (not cfg.nvidia or bool(versions["reframe360_video"])),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],
-                backend=cfg.vision["backend"], model=cfg.vision["model"], model_digest=model_id,
+                backend=backend, model=name, model_digest=model_id, **services,
                 workers=cfg.vision["workers"], allow_codex_images=cfg.settings["privacy"]["allow_codex_images"],
                 model_available=bool(model_id), resources=usage(cfg, bool(model_id)),
                 encoder=cfg.encode_args()[1], decoder="nvdec" if cfg.nvidia else "software")
@@ -201,11 +210,16 @@ def dispatch(cat, args):
     if cmd == "projects":
         return library.projects(cat)
     if cmd == "index":
-        return library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection)
+        auto = providers.resolve(cat, p)
+        result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection)
+        return result | (providers.import_note(cat, p) if auto else {})
     if cmd == "init":
         require(not cat.get("roots", p), "Choose a separate ID for the pilot.")
         return inventory.register(cat, p, args.source)
     cat.source(p)
+    if cmd == "vision":
+        return providers.command(cat, p, args.use)
+    auto = providers.resolve(cat, p, work=cmd in ("analyze", "framing"))
     if cmd == "feedback":
         from . import feedback
         return feedback.command(cat, args)
@@ -268,6 +282,7 @@ def dispatch(cat, args):
             result["film"] = film_progress
         if args.quota:
             from .luna import quota
+            # Claude Code shows its usage windows only in its own /usage view.
             result["account_windows"] = quota() if cat.cfg.vision["backend"] == "codex" else None
         return result
     if cmd == "pause":
@@ -275,7 +290,8 @@ def dispatch(cat, args):
     if cmd == "summary":
         return library.summaries(cat, p, args.asset, args.query, args.limit)
     if cmd == "scan":
-        return inventory.scan(cat, p, load(args.options) if args.options else None, projections=args.projection)
+        result = inventory.scan(cat, p, load(args.options) if args.options else None, projections=args.projection)
+        return result | (providers.import_note(cat, p) if auto else {})
     if cmd == "catalog":
         data = scout.catalogue(cat, p)
         if cat.get("recap_progress", p):
@@ -308,7 +324,7 @@ def dispatch(cat, args):
         require(not cat.get("roots", p) and args.limit is None, "Use --library for a library queue or limit.")
         start = time.monotonic()
         result = scout.analyze(cat, p)
-        if cat.cfg.vision["backend"] == "codex" and not result["failed_count"]:
+        if providers.service(cat.cfg) and not result["failed_count"]:
             from . import tracking
             result["framing"] = tracking.analyze(cat, p)
             result["vision_calls"] += result["framing"]["vision_calls"]
@@ -355,7 +371,8 @@ def execute(args):
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")
                 or args.command == "feedback" and not args.action
                 or args.command == "moments" and not args.update
-                or args.command == "published" and not args.edit):
+                or args.command == "published" and not args.edit
+                or args.command == "vision" and not args.use):
             return dispatch(cat, args)
         with cat.job(args.project, args.command) as result:
             result.update(dispatch(cat, args))

@@ -8,7 +8,7 @@ import tempfile
 import cv2
 import numpy as np
 
-from . import camera, luna, viewpoint
+from . import camera, luna, providers, viewpoint
 from .core import ROOT, digest, require
 
 SIDE = 640
@@ -300,8 +300,14 @@ def path(track, start, end, peak):
 VERSION = "activity-3"
 
 
-def cache_id(a, override):
-    return digest(VERSION, viewpoint.key(a), override)
+def cache_id(a, override, model=luna.MODEL):
+    return digest(VERSION, viewpoint.key(a, model), override)
+
+
+def stored(cat, a, choice):
+    """The current service's track, otherwise the one made with the other service."""
+    return next((track for m in providers.models(cat)
+                 if (track := cat.get("tracking", cache_id(a, choice, m))) is not None), None)
 
 
 def option_key(project, a):
@@ -316,17 +322,17 @@ def legacy(cat, a, choice):
 
 
 def saved(cat, a, project):
-    if cat.cfg.vision["backend"] != "codex" or not a.get("sha256") or (
+    if not providers.service(cat.cfg) or not a.get("sha256") or (
             a["kind"] == "x4" and not a.get("proxy")):
         return None
     override = cat.get("mount_override", option_key(project, a), "auto")
-    return cat.get("tracking", cache_id(a, override)) or legacy(cat, a, override)
+    return stored(cat, a, override) or legacy(cat, a, override)
 
 
 def current(cat, a, project):
     choice = cat.get("mount_override", option_key(project, a), "auto")
-    return cat.db.execute("SELECT 1 FROM records WHERE category='tracking' AND id=?",
-                          (cache_id(a, choice),)).fetchone() is not None
+    return any(cat.db.execute("SELECT 1 FROM records WHERE category='tracking' AND id=?",
+                              (cache_id(a, choice, m),)).fetchone() for m in providers.MODELS)
 
 
 def summary(track):
@@ -426,7 +432,7 @@ def calculate(cat, a, override, usage, check):
                         row["mode"] = "action"
     mounts = {s["mount"] for s in segments}
     modes = {s["mode"] for s in segments}
-    return dict(version=VERSION, kind=a["kind"], model=luna.MODEL, segments=segments,
+    return dict(version=VERSION, kind=a["kind"], segments=segments,
                 mount=next(iter(mounts)) if len(mounts) == 1 else "mixed",
                 mode=next(iter(modes)) if len(modes) == 1 else "mixed",
                 measurements=sum(len(s["points"]) for s in segments), samples=len(labels),
@@ -434,23 +440,23 @@ def calculate(cat, a, override, usage, check):
 
 
 def ensure(cat, project, a, override=None, usage=None, check=lambda: None):
-    require(cat.cfg.vision["backend"] == "codex", "Use a Codex project for camera analysis.")
+    service = providers.service(cat.cfg)
+    require(service, "Camera analysis needs the Codex or Claude backend.")
     require(override in (None, "auto", *viewpoint.MOUNTS), "Unsupported placement override.")
     option = option_key(project, a)
     choice = override or cat.get("mount_override", option, "auto")
-    key = cache_id(a, choice)
-    track = cat.get("tracking", key)
+    track = stored(cat, a, choice)
     cached = track is not None
     if not cached:
         cat.check_media(project, [a])
         threads = cv2.getNumThreads()
         try:
             cv2.setNumThreads(min(threads, 3))
-            track = calculate(cat, a, choice, usage, check)
+            track = dict(calculate(cat, a, choice, usage, check), model=service.model)
         finally:
             cv2.setNumThreads(threads)
         cat.check_media(project, [a])
-        cat.put("tracking", key, track)
+        cat.put("tracking", cache_id(a, choice, service.model), track)
     if override is not None:
         cat.put("mount_override", option, choice)
     return dict(asset_id=a["asset_id"], cached=cached, **summary(track))

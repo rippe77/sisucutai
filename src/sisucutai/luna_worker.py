@@ -17,13 +17,18 @@ from .core import ScoutError, require
 ASTRA = "gpt-6.3-astra"
 
 
-def attachment(image):
-    require(max(image.size) <= 768, "Only reduced images can be sent to Codex.")
+def jpeg(image):
+    """Encode reduced pixels without metadata. Both services receive exactly these bytes."""
+    require(max(image.size) <= 768, "Only reduced images can be sent for analysis.")
     rgb = image.convert("RGB")
     rgb.info.clear()
     out = io.BytesIO()
     rgb.save(out, "JPEG", quality=90)
-    return dict(type="image", url="data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode("ascii"))
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def attachment(image):
+    return dict(type="image", url="data:image/jpeg;base64," + jpeg(image))
 
 
 def _reader(stream, inbox):
@@ -38,6 +43,8 @@ def _reader(stream, inbox):
 
 class Worker:
     """The coordinator leases a worker exclusively until that recording's final turn."""
+    visual_model = luna.MODEL
+
     def __init__(self):
         self.home = self.proc = self.reader = None
         self.thread = None

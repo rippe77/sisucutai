@@ -8,7 +8,7 @@ import uuid
 import pytest
 from PIL import Image
 
-from sisucutai import adaptive, camera, luna, recap, story
+from sisucutai import adaptive, camera, luna, luna_worker, recap, story
 from sisucutai.core import Catalog, Config, ROOT, ScoutError
 
 
@@ -205,7 +205,7 @@ def test_legacy_low_x4_tiers_resume_and_overlay(library,monkeypatch):
                 rows[0]["cue"]="fall"
         return data,dict(thread_id=session,input_tokens=20,output_tokens=6,cached_input_tokens=10,
                          transport="app-server",effort=effort)
-    monkeypatch.setattr(adaptive.luna_worker.Worker,"invoke",infer)
+    monkeypatch.setattr(luna_worker.Worker,"invoke",infer)
     monkeypatch.setattr(recap,"projected",lambda c,a,ts:[Image.new("RGB",(640,680)) for _ in ts])
     # Simulate the catalogue at the end of the earlier Low-only sampling phase.
     clock = camera.presentation(cat,a)

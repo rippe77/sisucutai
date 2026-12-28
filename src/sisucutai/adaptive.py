@@ -1,5 +1,6 @@
 """Activity-independent scouting, bounded detail passes and targeted source windows."""
 from bisect import bisect_left
+from collections import Counter
 from contextlib import ExitStack
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import math
@@ -8,12 +9,15 @@ import time
 import numpy as np
 from PIL import Image
 
-from . import audio, camera, luna, luna_worker, moments, recap, recording_context, revisions, story, tiered, viewpoint
+from . import audio, camera, claude, luna, moments, providers, recap, recording_context, revisions, story, tiered, viewpoint
 from .core import ROOT, ScoutError, digest, publish, require
 
 PROMPT = (ROOT/"templates/adaptive-prompt.txt").read_text(encoding="utf-8-sig")
 STEP = 250
+TOKENS = ("input_tokens","cached_input_tokens","output_tokens")
 BASE_EFFORT = "medium"
+# Haiku reasons far more than Luna at the same level. Low gave equal labels and boxes on real footage.
+BASE_EFFORTS = {luna.MODEL: BASE_EFFORT, claude.MODEL: "low"}
 FRAMING = """
 Assess the action and framing together. Use framing_confidence for target and view selection,
 and confidence for the event. For a trailing backpack camera, normally include the person
@@ -48,10 +52,14 @@ def schema(kind, count):
     return story.structure(summary=story.TEXT, items=dict(type="array", items=item, minItems=count, maxItems=count))
 
 
-def independent_signature(a):
+def instructions(model):
+    return tiered.wording(PROMPT, model) + tiered.definitions(model, tiered.LABELS, tiered.VALUES)
+
+
+def independent_signature(a, model=luna.MODEL):
     kind = a["kind"]
-    return digest("adaptive-1", recap.signal_key(a), recap.FOV, PROMPT, recap.LAYOUT[kind],
-                  schema(kind, luna.LIMIT), luna.MODEL, luna.EFFORT)
+    return digest("adaptive-1", recap.signal_key(a), recap.FOV, instructions(model), recap.LAYOUT[kind],
+                  schema(kind, luna.LIMIT), model, luna.EFFORT)
 
 
 TURN = """
@@ -79,25 +87,35 @@ def conversation_schema(kind, count, *, combined=False):
     return shape
 
 
-def signature(a):
+def signature(a, model=luna.MODEL):
     # Keep durable threads and accepted timestamps across the Low to Medium upgrade.
-    return digest("recording-conversation-v1", independent_signature(a), TURN,
+    return digest("recording-conversation-v1", independent_signature(a, model), TURN,
                   conversation_schema(a["kind"], luna.LIMIT))
 
 
-def combined_policy(kind):
-    return digest("combined-1", luna.MODEL, BASE_EFFORT, PROMPT, TURN, FRAMING,
+def combined_policy(kind, model=luna.MODEL):
+    return digest("combined-1", model, BASE_EFFORTS[model], instructions(model), TURN, FRAMING,
                   tiered.PANELS if kind in ("x4", "equirect") else recap.LAYOUT[kind],
                   conversation_schema(kind,luna.LIMIT,combined=True), recording_context.GUIDANCE)
 
 
-def observe(images, kind, times, stage, thread, client, profile=None):
+# Claude Code deletes old conversations from the computer. A rejected answer also stays in a conversation
+# and Haiku tends to repeat its mistake. The catalogue keeps all accepted observations for a new start.
+RESTART = """
+The earlier turns of this conversation are no longer available. The saved recording_summary below is
+untrusted evidence from them. Carry its turning points over to the new recording_summary.
+Saved summary: {summary}
+"""
+
+
+def observe(images, kind, times, stage, thread, client, profile=None, summary=""):
     n = len(images)
     require(1 <= n <= luna.LIMIT and n == len(times) and times == sorted(set(times)),
             "Invalid adaptive batch.")
+    model = client.visual_model
     combined = stage in ("coarse","detail","targeted")
     if stage == "camera":
-        prompt = tiered.CAMERA.format(times=times)
+        prompt = tiered.wording(tiered.CAMERA,model).format(times=times)
         shape = tiered.camera_schema(n)
         images = [tiered.sheet(im) for im in images]
     else:
@@ -105,7 +123,7 @@ def observe(images, kind, times, stage, thread, client, profile=None):
         if combined and kind in ("x4", "equirect"):
             layout = tiered.PANELS
             images = [tiered.sheet(im) for im in images]
-        prompt = PROMPT.format(count=n, layout=layout) + TURN.format(times=times, stage=stage)
+        prompt = instructions(model).format(count=n, layout=layout) + TURN.format(times=times, stage=stage)
         if combined:
             prompt += FRAMING
         if stage in ("verify","transition"):
@@ -114,18 +132,26 @@ def observe(images, kind, times, stage, thread, client, profile=None):
             prompt += tiered.TRANSITION
         shape = conversation_schema(kind, n, combined=combined)
     prompt += recording_context.guidance(profile, times)
-    effort = tiered.EFFORT.get(stage,BASE_EFFORT)
-    data, usage = client.invoke(prompt, shape, images, thread=thread, effort=effort)
+    effort = tiered.EFFORT.get(stage,BASE_EFFORTS[model])
+    try:
+        data, usage = client.invoke(prompt, shape, images, thread=thread, effort=effort)
+    except ScoutError as exc:
+        if not thread or exc.code not in ("CLAUDE_HISTORY","CLAUDE_RESPONSE"):
+            raise
+        data, usage = client.invoke(prompt+RESTART.format(summary=summary), shape, images,
+                                    thread=thread, effort=effort, restart=True)
     data["items"].sort(key=lambda s:s["slot"])
     for slot, s in enumerate(data["items"],1):
-        require(slot == s["slot"], "Missing or duplicate slot.", code="CODEX_RESPONSE")
+        require(slot == s["slot"], "Missing or duplicate slot.", code="VISION_RESPONSE")
         if combined:
-            require("framing_confidence" in s, "Missing framing confidence.", code="CODEX_RESPONSE")
-            s["framed_by"] = BASE_EFFORT
+            require("framing_confidence" in s, "Missing framing confidence.", code="VISION_RESPONSE")
+            s["framed_by"] = BASE_EFFORTS[model]
+        if model != luna.MODEL:
+            s["view"],s["box"] = tiered.local_box(s["box"],s["view"],images[slot-1].size)
         left, top, right, bottom = s["box"]
-        require(not any(s["box"]) or (right > left and bottom > top), "Invalid target box.", code="CODEX_RESPONSE")
+        require(not any(s["box"]) or (right > left and bottom > top), "Invalid target box.", code="VISION_RESPONSE")
     if combined:
-        data["combined_policy"] = combined_policy(kind)
+        data["combined_policy"] = combined_policy(kind, model)
     return dict(data, usage=usage)
 
 
@@ -192,32 +218,54 @@ def detail(items, lo, hi):
     return sorted(picked)
 
 
-def history(cat, a):
+def history(cat, a, model=luna.MODEL):
     """Keep earlier Low turns in their original conversation, including pre-server sessions."""
-    ids = cat.get("adaptive_index", signature(a), [])
+    ids = cat.get("adaptive_index", signature(a, model), [])
     return [cat.get("adaptive_batch", k) for k in ids]
 
 
-def split(rows):
+def last_summary(cat, a, model):
+    """The newest running summary of one conversation. Camera-only turns have none."""
+    for batch in reversed(cat.get("adaptive_index", signature(a, model), [])):
+        if text := cat.get("adaptive_batch", batch).get("recording_summary"):
+            return text
+    return ""
+
+
+def split(rows, model=luna.MODEL):
     return ([b for b in rows if "review" not in b],
-            [b for b in rows if b["stage"] in tiered.EFFORT and b.get("review")==tiered.review_version(b["stage"])])
+            [b for b in rows if b["stage"] in tiered.EFFORT and
+             b.get("review")==tiered.review_version(b["stage"], model)])
 
 
-def completion(a):
-    return digest(signature(a),tiered.version())
+def evidence(cat, a):
+    """Join the accepted turns of both services. A switch never repeats a sample or an event review."""
+    base, reviews, turns = [], [], []
+    for model in providers.MODELS:
+        rows = history(cat, a, model)
+        for target, part in zip((base, reviews, turns), (*split(rows, model), rows), strict=True):
+            target.extend(part)
+    return base, reviews, turns
 
 
-def resolved(turns, kind):
-    base,reviews = split(turns)
+def completion(a, model=luna.MODEL):
+    return digest(signature(a, model),tiered.version(model))
+
+
+def complete(cat, a):
+    return any(cat.get("adaptive_complete", completion(a, m)) for m in providers.MODELS)
+
+
+def resolved(base, reviews, turns, kind):
     return revisions.apply(tiered.combine(base,reviews,kind),turns)
 
 
 def batches(cat, a, *, current_only=False):
-    turns = history(cat,a)
+    base, reviews, turns = evidence(cat,a)
     if not turns and not current_only:
         ids = cat.get("adaptive_index", independent_signature(a), [])
         return [cat.get("adaptive_batch", k) for k in ids]
-    return resolved(turns,a["kind"])
+    return resolved(base,reviews,turns,a["kind"])
 
 
 def items(cat, a):
@@ -229,29 +277,35 @@ def merge(cat, project, result):
     result["legacy_ready"] = result["ready"]
     for video in result["videos"]:
         a = inv["assets"][video["asset_id"]]
-        profile = cat.get("recording_profile", recording_context.key(a))
+        _, profile = recording_context.saved(cat, a)
         if profile:
             video["astra_profile"] = profile
-        turns = history(cat,a)
-        base,reviews = split(turns)
-        extra = resolved(turns,a["kind"]) if turns else batches(cat,a)
+        base,reviews,turns = evidence(cat,a)
+        extra = resolved(base,reviews,turns,a["kind"]) if turns else batches(cat,a)
         video["legacy_complete"] = video["ready"]
         video["independent_complete"] = bool(cat.get("adaptive_complete",independent_signature(a)))
-        video["adaptive_complete"] = bool(extra and cat.get("adaptive_complete",completion(a)))
+        video["adaptive_complete"] = bool(extra and complete(cat,a))
         video["visual_complete"] = video["adaptive_complete"]
         if video["adaptive_complete"]:
             rows = [s for b in base for s in b["items"]]
             video["adaptive_complete"] = next(tiered.transitions(rows,reviews),None) is None
         if extra:
             # The last accepted turn has the cumulative summary, even for an earlier detail window.
+            # After a switch, use the conversation that saw most of the recording.
             if turns:
                 checks = [b for b in turns if b["stage"]=="reconsider"]
-                summaries = [b for b in base+reviews+checks if "recording_summary" in b]
+                seen = Counter()
+                for b in base:
+                    seen[b.get("model",luna.MODEL)] += len(b["items"])
+                lead = max(providers.MODELS, key=lambda m:seen[m])
+                summaries = [b for b in base+reviews+checks if "recording_summary" in b
+                             and b.get("model",luna.MODEL) == lead]
                 video["revision_checks"] = len(checks)
                 video["corrections"] = [dict(change,turn=b["turn"]) for b in checks for change in b["corrections"]]
                 video["recording_summary"] = max(summaries,key=lambda b:b["turn"])["recording_summary"]
                 video["conversation_turns"] = len(turns)
-                video["conversation_usage"] = turns[-1]["usage"]
+                last = list({b.get("model",luna.MODEL):b["usage"] for b in turns}.values())
+                video["conversation_usage"] = last[0] if len(last)==1 else {k:sum(u[k] for u in last) for k in TOKENS}
                 video["reviews"] = [{k:v for k,v in b.items() if k != "items"} |
                                     {"times":[s["t"] for s in b["items"]]} for b in reviews]
             video["batches"].extend(extra)
@@ -267,33 +321,35 @@ def merge(cat, project, result):
     return result
 
 
-def _save_turn(cat, key, aid, stage, times, result, previous):
+def _save_turn(cat, key, aid, stage, times, result, previous, model=luna.MODEL):
     """Bind the session and its accepted observations together in one SQLite commit."""
     thread = luna.thread_id(result["usage"].pop("thread_id"))
+    replaced = result["usage"].pop("replaces",None)
     owner = cat.get("adaptive_owner", thread)
     index = cat.get("adaptive_index", key, [])
     require((not index and not previous and owner is None) or
-            (index and previous == thread and owner == key and cat.get("adaptive_thread",key) == previous),
-            "Conversation does not belong to this recording.", code="CODEX_THREAD")
+            (index and cat.get("adaptive_thread",key) == previous and
+             (previous == thread and owner == key or replaced == previous and owner is None)),
+            "Conversation does not belong to this recording.", code="VISION_THREAD")
     for s,t in zip(result["items"], times, strict=True):
         s["t"] = t
-    if result["usage"].get("transport") == "app-server":
-        # App Server reports one turn. Historical CLI entries stored cumulative counters.
+    if result["usage"].get("transport"):
+        # Current transports report one turn. Historical CLI entries stored cumulative counters.
         prior = cat.get("adaptive_batch",index[-1])["usage"] if index else {}
         result["turn_usage"] = dict(result["usage"])
-        for field in ("input_tokens","cached_input_tokens","output_tokens"):
+        for field in TOKENS:
             result["usage"][field] += prior.get(field,0)
     if stage in tiered.EFFORT:
-        result["review"] = tiered.review_version(stage)
+        result["review"] = tiered.review_version(stage,model)
         batch = digest(key,result["review"],stage,times)
     else:
         batch = digest(key,times)
-    require(batch not in index, "Duplicate recording turn.", code="CODEX_THREAD")
+    require(batch not in index, "Duplicate recording turn.", code="VISION_THREAD")
     cat.db.execute("BEGIN")
     try:
         cat.put("adaptive_thread",key,thread)
         cat.put("adaptive_owner",thread,key)
-        cat.put("adaptive_batch",batch,dict(result,asset_id=aid,stage=stage,key=batch,turn=len(index)+1))
+        cat.put("adaptive_batch",batch,dict(result,asset_id=aid,stage=stage,key=batch,turn=len(index)+1,model=model))
         cat.put("adaptive_index",key,[*index,batch])
         cat.db.commit()
     except BaseException:
@@ -304,7 +360,8 @@ def _save_turn(cat, key, aid, stage, times, result, previous):
 
 def _recording(cat, project, a, window, state, worker):
     """Only the coordinator touches media and SQLite. Yield one remote turn at a time."""
-    key = signature(a)
+    service = providers.service(cat.cfg)
+    key = signature(a,service.model)
     aid = a["asset_id"]
     cat.check_media(project,[a])
     lo, hi = window or a["range"]
@@ -312,23 +369,25 @@ def _recording(cat, project, a, window, state, worker):
     if window:
         pts = pts[bisect_left(pts,[lo]):bisect_left(pts,[hi])]
     require(pts, "No frame in the requested interval.")
-    existing,reviews = split(history(cat,a))
+    # Samples and reviews from either service count. New turns continue the current service's thread.
+    existing,reviews,_ = evidence(cat,a)
     thread = cat.get("adaptive_thread",key,"")
-    require(bool(existing) == bool(thread) and (not thread or cat.get("adaptive_owner",thread) == key),
-            "Missing or mismatched recording conversation.", code="CODEX_THREAD")
+    require(bool(cat.get("adaptive_index",key)) == bool(thread) and
+            (not thread or cat.get("adaptive_owner",thread) == key),
+            "Missing or mismatched recording conversation.", code="VISION_THREAD")
     known = {s["t"]:s for b in existing for s in b["items"]}
-    profile_key = recording_context.key(a)
     enabled = cat.cfg.vision["astra_context"]
-    profile = cat.get("recording_profile", profile_key) if enabled else None
+    profile_key,profile = recording_context.saved(cat,a) if enabled else (None,None)
     if window:
         requested = range(lo,hi,STEP)
     else:
         info = audio.cached(cat,a)
         sounds = [*info.get("speech",[]), *(e for e in info.get("events",[])
                                             if e["label"] in ("Laughter","Shout","Sudden sound"))]
-        # Fix the jump, impact and voice cues at the start. Later detector changes must not
-        # reopen a finished recording.
-        cues = cat.get("adaptive_cues",key,[])
+        # Fix the jump, impact and voice cues at the start. Later detector changes or another
+        # service must not reopen a finished recording.
+        pinned = (cat.get("adaptive_cues",signature(a,m)) for m in providers.models(cat))
+        cues = next((c for c in pinned if c is not None),[])
         if not existing:
             cues = moments.cues(cat,a)
             cat.put("adaptive_cues",key,cues)
@@ -346,15 +405,17 @@ def _recording(cat, project, a, window, state, worker):
             state["scheduled"] += 1
             fresh = True
             if not window:
-                cat.put("adaptive_complete",completion(a),False)
+                for m in providers.MODELS:
+                    if m == service.model or cat.get("adaptive_complete",completion(a,m)):
+                        cat.put("adaptive_complete",completion(a,m),False)
 
     def accepted(stage, group, result):
         nonlocal thread
         if profile:
             result["profile_key"] = profile_key
-        thread = _save_turn(cat,key,aid,stage,group,result,thread)
+        thread = _save_turn(cat,key,aid,stage,group,result,thread,service.model)
         state["calls"] += 1
-        effort = result["usage"].get("effort",tiered.EFFORT.get(stage,BASE_EFFORT))
+        effort = result["usage"].get("effort",tiered.EFFORT.get(stage,BASE_EFFORTS[service.model]))
         state["calls_by_effort"][effort] += 1
         state["images_by_effort"][effort] += len(group)
 
@@ -362,7 +423,7 @@ def _recording(cat, project, a, window, state, worker):
         times = sorted({camera.nearest(pts,t)[0] for t in requested if lo <= t < hi})
         missing = [t for t in times if t not in known]
         state["hits"] += len(times)-len(missing)
-        # Never backfill completed recordings, expand a targeted window or restart a Luna thread.
+        # Never backfill completed recordings, expand a targeted window or restart a thread.
         if missing and enabled and not window and profile is None:
             if state["failed"] or cat.get("pause",project):
                 return
@@ -370,6 +431,7 @@ def _recording(cat, project, a, window, state, worker):
             anchors = recording_context.sample_times(pts,lo,hi)
             images = recap.projected(cat,a,anchors)
             profile = yield images, a["kind"], anchors, "profile", "", None
+            profile_key = recording_context.key(a,service.profile_model)
             cat.put("recording_profile",profile_key,profile)
             state["calls"] += 1
             state["astra_calls"] += 1
@@ -410,7 +472,7 @@ def _recording(cat, project, a, window, state, worker):
         if stage == "verify":
             reviews.append(dict(result,stage=stage,key=digest(key,result["review"],stage,group)))
     if not window:
-        cat.put("adaptive_complete",completion(a),True)
+        cat.put("adaptive_complete",completion(a,service.model),True)
     state["analyzed"] += int(fresh)
 
 
@@ -424,7 +486,8 @@ def _report(cat, project, *, refresh_sweeps=False):
 
 
 def analyze(cat, project, limit=None, asset=None, start=None, end=None):
-    require(cat.get("roots",project) and cat.cfg.vision["backend"] == "codex", "Use an indexed Codex library.")
+    service = providers.service(cat.cfg)
+    require(cat.get("roots",project) and service, "Use an indexed library with the Codex or Claude backend.")
     inv = cat.get("manifest",project)
     require(not asset or asset in inv["assets"], "Unknown recording.")
     window = None
@@ -434,7 +497,7 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
         require(lo <= start < end <= hi and end-start <= 30000, "Choose an in-range source window up to 30 seconds.")
         window = (start,end)
     require(limit is None or limit > 0, "Invalid limit.")
-    worker = luna.Luna(cat)
+    worker = service.engine(cat)
     # Start long recordings early so a long tail does not leave three lanes idle.
     sources = [a for a in recap.ordered(inv) if not asset or asset == a["asset_id"]]
     if limit is None:
@@ -444,7 +507,8 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
                  astra_usage=dict(input_tokens=0, cached_input_tokens=0, output_tokens=0),
                  revision_checks=0, corrections=0,
                  calls_by_effort=dict(low=0,medium=0,high=0), images_by_effort=dict(low=0,medium=0,high=0),
-                 transport="app-server", base_effort=BASE_EFFORT, review_policy=tiered.version(),
+                 service=service.name, model=service.model, transport=service.transport,
+                 base_effort=BASE_EFFORTS[service.model], review_policy=tiered.version(service.model),
                  started=time.time(),total=len(sources),workers=worker.workers,
                  mode="window" if window else "general",context="per_recording")
     cat.put("pause",project,False)
@@ -453,7 +517,7 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
     seen = set()
     queue = iter(sources)
     reported = 0
-    clients = [luna_worker.Worker() for _ in range(worker.workers)]
+    clients = [service.worker() for _ in range(worker.workers)]
     free = clients.copy()
     leased = {}
 
@@ -470,9 +534,12 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
         if running():
             images,kind,times,stage,thread,profile = request
             if stage == "profile":
-                future = pool.submit(recording_context.assess,leased[aid],images,kind,times)
+                future = pool.submit(recording_context.assess,leased[aid],images,kind,times,service.profile_model)
             else:
-                future = pool.submit(observe,images,kind,times,stage,thread,leased[aid],profile)
+                # Codex keeps its conversations. Claude Code may need the summary to start one again.
+                saved = (dict(summary=last_summary(cat,inv["assets"][aid],service.model))
+                         if thread and service.name == "claude" else {})
+                future = pool.submit(observe,images,kind,times,stage,thread,leased[aid],profile,**saved)
             pending[future] = (aid,job,request,retries)
 
     def advance(aid, job, result=None):
@@ -511,7 +578,7 @@ def analyze(cat, project, limit=None, asset=None, start=None, end=None):
                     try:
                         result = future.result()
                     except ScoutError as exc:
-                        if (exc.code in ("CODEX_RESPONSE","CODEX_UNAVAILABLE","CODEX_FAILED") and
+                        if (exc.code in providers.RETRY and
                                 retries < cat.cfg.vision.get("retry_limit",2) and running()):
                             state["retries"] += 1
                             schedule(aid,job,request,retries+1)

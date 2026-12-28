@@ -84,6 +84,7 @@ Use the general pass for new projects. Run audio first if speech and reactions s
 ```
 
 - The local pass measures motion, contrast loss and sound every 200 ms. General sampling spreads observations roughly four seconds apart, adds local peaks and uses cached audio cues. A second pass checks neighbours at 250 ms increments around high-value, uncertain or partially hidden events within a budget. A targeted window takes samples every 250 ms for up to 30 seconds. All selections snap to actual frames inside the recording or window.
+- The visual model is Luna in Codex or Haiku in Claude Code. The text below names Luna and Astra. [Haiku through Claude Code](#haiku-through-claude-code) lists the differences.
 - Luna receives up to 12 ordered reduced views of one recording per request. It returns activity, surroundings, mount, subject, evidence, tags, visibility, confidence and a target box where supported. The lower view on spherical sheets helps identify placement. A scene without a distinct subject can have an empty box.
 - New adaptive projects default to general sampling. Projects with an earlier ski pass keep legacy sampling. A scoped --asset run preserves the project default. An explicit unscoped --sampling general or --sampling legacy selects the default for subsequent adaptive runs. Repeating the same general request reuses matching sample times from other general passes. Changes to the media, proxy, range, prompt, schema or model can require new work.
 - Use --limit for the number of recordings needing fresh calls. Pause general sampling with the pause command, then repeat the same analysis to resume. Completed batches remain in SQLite. Avoid starting the separate dense library queue to resume a recap.
@@ -102,6 +103,19 @@ Before the first missing base samples of a full general analysis, GPT-6.3 Astra 
 Astra estimates mount, main activity and setting independently at each instant. The coordinator compares labels at 70% confidence or higher, skips unknowns and records possible changes indicated by Astra or inferred from conflicting estimates. This threshold is a working heuristic. For each Luna slot, only matching confident labels from the surrounding samples are supplied. Outside the sampled span, the closest endpoint supplies context. A possible change suppresses the affected hint between its bounding samples. Other fields can still be useful. For example, a switch from skiing to dining can leave the camera mount unchanged. Sparse sampling can miss brief changes. Luna must prefer current visual evidence. Its prompt receives category labels, confidence values and change intervals. Free-text explanations stay in the local report.
 
 The profile is saved before Luna starts. SQLite keys include recording and proxy hashes, source bounds, media kind, sample policy, prompt, schema and model. A pause after profiling can resume with no repeat Astra call. A targeted window may reuse a saved profile and never requests a full-recording profile. Completed recordings keep their observations without automatic backfill. Set `astra_context = false` under `[vision]` in the local settings to disable new profiles and their injection into upcoming turns. Previously saved observations and thread history remain in place.
+
+### Haiku through Claude Code
+
+When [the project uses Claude](USAGE.md#choose-the-image-service), Claude Haiku 5.5 does the work of both Astra and Luna. Sampling, the basic prompts, stored results and event checks stay the same, with these differences:
+
+- Each turn runs `claude -p` once. It has no tools, plugins, MCP servers or project files and ignores API keys in the environment. The claude.ai sign-in and its usage limits apply.
+- New samples use Low effort instead of Medium. Haiku reasons much more than Luna at the same level, and Low gave equally good labels and boxes in a comparison on real footage. Event checks and context samples use High.
+- The prompt defines activities, camera placements and the value scale. Without the definitions Haiku gave lower values than Luna and confused a selfie pole with other mounts. Going uphill on skis should count as `hiking`, but Haiku still labelled a tested climb as `skiing`. Check the direction of travel in the frames.
+- Text that is longer than the stored limit is cut after a full sentence. Claude Code would otherwise reject the whole answer and Haiku would write it again.
+- Every image has a slot number beside it. Without one, Haiku mixed up neighbouring samples in long batches.
+- Haiku gives positions in pixels of the attached image. The CLI converts them to the view and coordinates that Codex results use. If the position lies in another view than the one named, the position decides. A position outside the horizon views is stored as no target.
+- The `astra_` fields in status and reports count recording context from either service. Each new turn stores its `model`, and `recap.images_by_model` shows how many samples each model saw.
+- Claude Code keeps its conversations on this computer, including the reduced images, and deletes old ones after its `cleanupPeriodDays` setting. If a conversation is gone or contains a rejected answer, the next turn starts a new one with the saved recording summary. Observations stay in SQLite.
 
 ### Single visual pass and event review
 

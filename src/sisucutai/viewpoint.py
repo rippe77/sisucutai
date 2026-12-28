@@ -1,9 +1,10 @@
 """Sample placement, action and target independently of the original event labels."""
+from functools import partial
 import math
 
 from PIL import Image
 
-from . import camera, luna, story
+from . import camera, luna, providers, story
 from .core import ROOT, digest, require
 
 MOUNTS = ("helmet", "chest", "ski", "selfie", "backpack", "handlebar", "vehicle",
@@ -25,33 +26,62 @@ UNIT = dict(type="number", minimum=0, maximum=1)
 TAG = dict(type="string", pattern="^[a-z][a-z0-9_]{0,47}$")
 
 
-def schema(kind, count):
+# Claude sometimes measures fractions from the whole sheet. Ask it for pixels and convert them here.
+FRACTIONS = """as x and y fractions inside that view only, excluding labels, from top left (0,0) to bottom
+right (1,1)."""
+PIXELS = """as x and y in absolute pixels of the whole attached JPEG, measured from its top left corner. Keep the
+point inside the rectangle of the selected view."""
+
+
+def wording(model):
+    return PROMPT if model == luna.MODEL else PROMPT.replace(FRACTIONS, PIXELS).replace(
+        "null view, x and y of 0.5 and", "null view, x and y of 0 and")
+
+
+def local_point(item, size):
+    """Convert sheet pixels to a view and fractions of it. The position decides if the named view differs."""
+    if item["view"] == "flat":
+        tiles = {"flat": (0, 0, *size)}
+    else:
+        tiles = {f"v{i+1}": (i%2*384, i//2*240+24, 384, 216) for i in range(4)}
+    for name, (left, top, width, height) in tiles.items():
+        x, y = (item["x"]-left)/width, (item["y"]-top)/height
+        if item["view"] and 0 <= x <= 1 and 0 <= y <= 1:
+            return dict(item, view=name, x=round(x, 4), y=round(y, 4))
+    return dict(item, view=None, x=.5, y=.5, target_confidence=0)
+
+
+def schema(kind, count, model=luna.MODEL):
+    place = UNIT if model == luna.MODEL else dict(type="integer", minimum=0, maximum=768)
     item = story.structure(
         slot=dict(type="integer", minimum=1, maximum=count),
         mount=dict(type="string", enum=list(MOUNTS)), placement=story.TEXT, mount_confidence=UNIT,
         situation=dict(type="string", enum=list(SITUATIONS)), activity=TAG, setting=TAG,
         intent=dict(type="string", enum=list(INTENTS)), target=story.TEXT,
         view=dict(type=["string", "null"], enum=[*camera.view_map({"kind": kind}), None]),
-        x=UNIT, y=UNIT, target_confidence=UNIT, evidence=story.TEXT)
+        x=place, y=place, target_confidence=UNIT, evidence=story.TEXT)
     return story.structure(items=dict(type="array", minItems=count, maxItems=count, items=item))
 
 
-def key(a):
+def key(a, model=luna.MODEL):
     kind = a["kind"]
     return digest("perspective-2s-v1", kind, a["sha256"], a.get("proxy", {}).get("sha256"),
-                  a["range"], luna.MODEL, luna.EFFORT, PROMPT, LAYOUT[kind], ANGLES,
-                  schema(kind, luna.LIMIT))
+                  a["range"], model, luna.EFFORT, wording(model), LAYOUT[kind], ANGLES,
+                  schema(kind, luna.LIMIT, model))
 
 
-def request(images, kind, views):
+def request(images, kind, views, *, send=None, model=luna.MODEL):
     n = len(images)
     require(1 <= n <= luna.LIMIT, "Invalid viewpoint batch.")
-    data, stats = luna.invoke(PROMPT.format(count=n, layout=LAYOUT[kind]), schema(kind, n), images)
+    data, stats = (send or luna.invoke)(wording(model).format(count=n, layout=LAYOUT[kind]),
+                                        schema(kind, n, model), images)
     items = sorted(data["items"], key=lambda item: item["slot"])
     for slot, item in enumerate(items, 1):
         require(item.pop("slot") == slot and all(math.isfinite(item[k]) for k in (
             "x", "y", "mount_confidence", "target_confidence")), "Invalid viewpoint sample.",
-            "Resume camera analysis.", "CODEX_RESPONSE")
+            "Resume camera analysis.", "VISION_RESPONSE")
+    if model != luna.MODEL:
+        items = [local_point(item, image.size) for item, image in zip(items, images, strict=True)]
     return items, stats
 
 
@@ -145,14 +175,15 @@ def batches(samples):
 def infer(cat, a, usage, check):
     """Reuse complete batches on retry, including when another edit overrides the mount."""
     from .scout import midpoints
-    source = key(a)
+    service = providers.service(cat.cfg)
+    source = key(a, service.model)
     result_key = digest(source, "tail-context-v2")
     ready = cat.get("viewpoints", result_key)
     if ready:
         return ready
     frames = camera.presentation(cat, a)
     samples = sorted({tuple(camera.nearest(frames, t)) for t in midpoints(*a["range"])})
-    engine = luna.Luna(cat)
+    engine = service.engine(cat)
     engine.progress = usage
     observations = {}
 
@@ -176,7 +207,8 @@ def infer(cat, a, usage, check):
             require(len(images) == len(rows), "Incomplete viewpoint projection.")
             yield rows, images
 
-    engine.process(groups(), save, request_fn=request)
+    look = request if service.model == luna.MODEL else partial(request, model=service.model)
+    engine.process(groups(), save, request_fn=look)
     check()
     result = [dict(t=t, **observations[t]) for t, _ in samples]
     cat.put("viewpoints", result_key, result)

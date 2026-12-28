@@ -1,4 +1,5 @@
 """Event-aware library analysis for trip edits. Keep the denser pilot cache independent."""
+from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from functools import lru_cache
 from html import escape
@@ -12,7 +13,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import camera, inventory, luna, story, viewpoint
+from . import camera, inventory, luna, providers, story, viewpoint
 from .core import ROOT, ScoutError, digest, publish, require
 
 PROMPT = (ROOT / "templates/recap-prompt.txt").read_text(encoding="utf-8-sig")
@@ -48,7 +49,7 @@ def signal_key(a):
 
 
 def signals(cat, a):
-    """Measure sudden local contrast loss, motion and sound every 200 ms, including between Luna samples."""
+    """Measure sudden local contrast loss, motion and sound every 200 ms, including between visual samples."""
     key = signal_key(a)
     cached = cat.get("recap_signal", key)
     if cached:
@@ -167,19 +168,23 @@ def projected(cat, a, times):
     return [panels(np.asarray(tile)) for tile in tiles(path, len(times), 1, 1)]
 
 
-def observe(images, kind):
+def observe(images, kind, *, send=None):
     n = len(images)
     require(1 <= n <= luna.LIMIT, "Unsupported sample count.")
-    result, usage = luna.invoke(PROMPT.format(count=n, layout=LAYOUT[kind]), shape(kind, n), images)
+    result, usage = (send or luna.invoke)(PROMPT.format(count=n, layout=LAYOUT[kind]), shape(kind, n), images)
     result["items"].sort(key=lambda row: row["slot"])
     require([r["slot"] for r in result["items"]] == list(range(1, n+1)), "Invalid recap slots.",
-            "Retry the missing batch.", "CODEX_RESPONSE")
+            "Retry the missing batch.", "VISION_RESPONSE")
     return dict(result, usage=usage)
 
 
-def batch_key(a, times):
+def batch_key(a, times, model=luna.MODEL):
     kind = a["kind"]
-    return digest(signal_key(a), times, FOV, PROMPT, LAYOUT[kind], shape(kind, len(times)), luna.MODEL, luna.EFFORT)
+    return digest(signal_key(a), times, FOV, PROMPT, LAYOUT[kind], shape(kind, len(times)), model, luna.EFFORT)
+
+
+def saved_batch(cat, a, times):
+    return next((b for m in providers.MODELS if (b := cat.get("recap_batch", batch_key(a, times, m)))), None)
 
 
 def ordered(inv):
@@ -188,10 +193,12 @@ def ordered(inv):
 
 def recap(cat, project, limit=None):
     """Run one local decoder with up to four remote, independently checkpointed batches."""
-    require(cat.get("roots", project) and cat.cfg.vision["backend"] == "codex", "Use an indexed Codex library.")
+    service = providers.service(cat.cfg)
+    require(cat.get("roots", project) and service, "Use an indexed library with the Codex or Claude backend.")
     require(limit is None or limit > 0, "Invalid limit.")
     inv = cat.inventory(project)
-    worker = luna.Luna(cat)
+    worker = service.engine(cat)
+    look = worker.bind(observe)
     pending = {}
     progress = dict(calls=0, hits=0, analyzed=0, failed=[], started=time.time(), total=len(inv["assets"]))
     def drain():
@@ -202,7 +209,7 @@ def recap(cat, project, limit=None):
                 result = task.result()
                 for r, t in zip(result["items"], times, strict=True):
                     r["t"] = t
-                cat.put("recap_batch", key, dict(result, asset_id=aid))
+                cat.put("recap_batch", key, dict(result, asset_id=aid, key=key, model=service.model))
                 progress["calls"] += 1
             except ScoutError as exc:
                 progress["failed"].append([aid, exc.code])
@@ -220,15 +227,15 @@ def recap(cat, project, limit=None):
                 rows = signals(cat, a)
                 fresh = False
                 for times in sample_groups(rows, a["range"][1]):
-                    key = batch_key(a, times)
-                    if cat.get("recap_batch", key):
+                    key = batch_key(a, times, service.model)
+                    if saved_batch(cat, a, times):
                         progress["hits"] += 1
                         continue
                     if not checked:
                         worker.check()
                         checked = True
                     images = projected(cat, a, times)
-                    pending[pool.submit(observe, images, a["kind"])] = (key, aid, times)
+                    pending[pool.submit(look, images, a["kind"])] = (key, aid, times)
                     fresh = True
                     if len(pending) >= worker.workers or any(f.done() for f in pending):
                         drain()
@@ -240,7 +247,7 @@ def recap(cat, project, limit=None):
                 drain()
             progress.update(active=None, updated=time.time())
             cat.put("recap_progress", project, progress)
-    require(not progress["failed"], "Some Luna batches failed.", "Resume to retry missing batches.", "CODEX_FAILED")
+    require(not progress["failed"], "Some image batches failed.", "Resume to retry missing batches.", "VISION_FAILED")
     result = report(cat, project, combined=False)
     publish(cat.cfg.analysis_dir(project)/"recap.json", result)
     gallery = review(cat, result)
@@ -254,7 +261,7 @@ def report(cat, project, combined=True):
     for index, a in enumerate(ordered(inv), 1):
         rows = cat.get("recap_signal", signal_key(a))
         groups = sample_groups(rows, a["range"][1]) if rows else []
-        batches = [cat.get("recap_batch", batch_key(a, times)) for times in groups]
+        batches = [saved_batch(cat, a, times) for times in groups]
         videos.append(dict(number=index, asset_id=a["asset_id"], seconds=a["duration_ms"]/1000,
                            ready=bool(batches and all(batches)), measurements=len(rows or []),
                            batches=[b for b in batches if b]))
@@ -285,7 +292,13 @@ def overview(result):
         return {k:sum(b["usage"][k] for b in rows)
                 for k in ("input_tokens", "cached_input_tokens", "output_tokens")}
 
+    # Batches saved before the Claude option have no model field. They came from Luna.
+    by_model = Counter()
+    for b in batches:
+        by_model[b.get("model", luna.MODEL)] += len(b.get("items", ()))
+
     return dict(ready=result["ready"], total=len(result["videos"]), images=result["images"],
+                images_by_model=dict(by_model),
                 visual_ready=result.get("visual_ready",0),
                 revision_checks=sum(v.get("revision_checks",0) for v in result["videos"]),
                 corrections=sum(len(v.get("corrections",[])) for v in result["videos"]),
@@ -367,7 +380,7 @@ def review(cat, result, name="recap"):
     dest = folder/"recap-frames"
     dest.mkdir(parents=True, exist_ok=True)
     # Identical batches can have been analysed in another project on the same machine.
-    # Recover the reduced evidence without opening unrelated originals or calling Luna.
+    # Recover the reduced evidence without opening unrelated originals or calling a model.
     projects = cat.cfg.root / "projects"
     pattern = "*/analysis/recap-frames" if cat.cfg.split else "*/recap-frames"
     caches = [p for p in projects.glob(pattern) if p != dest]
@@ -392,7 +405,7 @@ Camera placement, subject and visibility are model estimates.</p>"""]
         coverage = metrics["reviewed_images"]
         pages.append(f"<p>Completed conversations: {result['general_ready']} of {len(result['videos'])}. "
                      f"Samples in conversations: {result['conversation_images']}. "
-                     f"Astra profiles: {metrics['astra_profiles']} ({metrics['astra_images']} samples). "
+                     f"Context profiles: {metrics['astra_profiles']} ({metrics['astra_images']} samples). "
                      f"Possible context changes: {metrics['astra_changes']}. "
                      f"Combined Medium samples: {metrics['combined_images']}. "
                      f"Separate camera checks: {coverage['camera']}. High event checks: {coverage['verify']}. "
@@ -408,7 +421,7 @@ Camera placement, subject and visibility are model estimates.</p>"""]
                          f"{move['end_ms']/1000:.2f} s</b> · Check the lower panel. "
                          "This local estimate does not identify the camera support.</p>")
         if profile := v.get("astra_profile"):
-            pages.append("<details><summary>Astra · tentative recording context</summary>")
+            pages.append(f"<details><summary>Tentative recording context · {escape(profile['model'])}</summary>")
             for sample in profile["samples"]:
                 labels = " · ".join(f"{escape(sample[field])} ({sample[field+'_confidence']:.0%})"
                                     for field in ("mount","activity","setting"))
@@ -438,7 +451,7 @@ Camera placement, subject and visibility are model estimates.</p>"""]
                 mode = "Combined Medium" if batch.get("combined_policy") else "Initial Low"
                 label = (f'Turn {batch["turn"]} · {escape(batch["stage"])} · {mode} summary' if "turn" in batch
                          else "Earlier observations")
-                pages.append(f"<b>{label}</b>")
+                pages.append(f"<b>{label} · {escape(batch.get('model', luna.MODEL))}</b>")
             pages.append(f"<p>{escape(batch['summary'])}</p><section>")
             times = [r["t"] for r in batch["items"]]
             key = batch.get("key") or batch_key(a, times)
@@ -458,7 +471,7 @@ Camera placement, subject and visibility are model estimates.</p>"""]
                 detail = escape(" · ".join([r.get("setting",""), r.get("subject",""), *r.get("tags",[])]).strip(" ·"))
                 metrics = [f"Pick {r['value']}/10"]
                 if r.get("framed_by"):
-                    metrics += [f"Medium framing {r['framing_confidence']:.0%}"]
+                    metrics += [f"{r['framed_by'].title()} framing {r['framing_confidence']:.0%}"]
                     if r["box"] == [0,0,1000,1000]:
                         metrics.append("Whole tile · no tracking seed")
                 if r.get("verified_by"):

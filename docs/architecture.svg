@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="880" viewBox="0 0 1200 880" role="img" aria-labelledby="title description">
   <title id="title">SisuCutAI architecture for adaptive analysis and editing</title>
-  <desc id="description">An editor and directing agent use the CLI. Local tools index videos, sample frames and analyse sound. With permission, Codex workers send reduced images and context to Astra and Luna. Structured observations return to a local SQLite catalogue. A film script guides local framing, rendering and review.</desc>
+  <desc id="description">An editor and directing agent use the CLI. Local tools index videos, sample frames and analyse sound. With permission, workers send reduced images and context to Astra and Luna in Codex or to Haiku in Claude Code. Structured observations return to a local SQLite catalogue. A film script guides local framing, rendering and review.</desc>
   <defs>
     <style>
       text { font-family: "Segoe UI", Arial, sans-serif; fill: #10273d }
@@ -36,7 +36,7 @@
   <text x="870" y="101" class="mono">sisucutai --json</text>
 
   <text x="34" y="179" class="label teal">01  /  LOCAL MEDIA PROCESSING</text>
-  <text x="852" y="179" class="label violet">CODEX CLOUD  /  OPT-IN</text>
+  <text x="852" y="179" class="label violet">CLOUD IMAGES  /  OPT-IN</text>
 
   <rect x="30" y="202" width="346" height="154" rx="14" class="card"/>
   <g class="icon" color="#00786c" transform="translate(54 228)">
@@ -64,9 +64,9 @@
   <g class="icon" color="#00786c" transform="translate(455 432)">
     <rect width="29" height="24" rx="3"/><path d="m6 7 5 5 -5 5m10 0h6"/>
   </g>
-  <text x="498" y="453" class="head">Codex app-server</text>
-  <text x="454" y="490" class="body">1–4 local workers over stdio</text>
-  <text x="454" y="518" class="body">One Luna thread per recording</text>
+  <text x="498" y="453" class="head">Codex or Claude Code</text>
+  <text x="454" y="490" class="body">1–4 local workers</text>
+  <text x="454" y="518" class="body">One conversation per recording</text>
   <text x="454" y="546" class="body">Up to 12 images per request</text>
   <path class="arrow" d="M430 488H382"/>
 
@@ -80,10 +80,10 @@
   <text x="54" y="546" class="body">Reuse results across edits</text>
 
   <rect x="846" y="202" width="324" height="368" rx="14" fill="#f0ebff" stroke="#b09bdf" stroke-width="1.7"/>
-  <text x="869" y="246" class="head violet">Astra · context</text>
+  <text x="869" y="246" class="head violet">Context</text>
   <text x="869" y="279" class="body">Up to 5 sampled moments</text>
   <text x="869" y="306" class="body">Mount, activity and setting</text>
-  <text x="869" y="355" class="head violet">Luna · visual analysis</text>
+  <text x="869" y="355" class="head violet">Visual analysis</text>
   <text x="869" y="388" class="body">Subjects and framing</text>
   <text x="869" y="415" class="body">Selective event checks</text>
   <path d="M869 438H1146" stroke="#bca9eb" stroke-width="1.6"/>

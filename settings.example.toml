@@ -15,10 +15,13 @@ backend = 'software'
 reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
 
 [vision]
-backend = 'codex'
+# auto uses the signed-in service. With both, the agent asks once per project when Claude Code directs.
+# Set codex or claude to fix the service. mock and ollama are local.
+backend = 'auto'
 endpoint = 'http://127.0.0.1:11434'
+# Used by codex and ollama. Claude Code uses claude-haiku-5-5.
 model = 'gpt-6-luna'
-# Estimate the recording context once before new general sampling.
+# Estimate the recording context once before new general sampling. Astra in Codex, Haiku in Claude Code.
 astra_context = true
 num_ctx = 4096
 num_predict = 320
@@ -50,8 +53,9 @@ exclusive_heavy_jobs = true
 [privacy]
 include_media_in_json = false
 redact_source_paths = true
-# Enable only in an editor-authorised installation for reduced sample images.
+# Enable only in an editor-authorised installation for reduced sample images. Each service needs its own permission.
 allow_codex_images = false
+allow_claude_images = false
 
 [pilot]
 brief = 'briefs/powder-pilot-25.json'

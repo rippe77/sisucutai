@@ -24,9 +24,9 @@ The video is linked externally. The source recordings, sample frames and analysi
 
 ## Architecture
 
-[![SisuCutAI architecture. The agent calls the Windows CLI. Local media processing and optional Codex visual analysis feed a searchable SQLite catalogue. The editor reuses it to plan, render and review films.](docs/architecture.svg)](docs/architecture.svg)
+[![SisuCutAI architecture. The agent calls the Windows CLI. Local media processing and optional visual analysis with Codex or Claude Code feed a searchable SQLite catalogue. The editor reuses it to plan, render and review films.](docs/architecture.svg)](docs/architecture.svg)
 
-The CLI coordinates one local media job at a time. Up to four Codex workers can analyse different recordings in parallel. Each recording keeps its own conversation. Accepted results are saved locally so a later search or edit can reuse them.
+The CLI coordinates one local media job at a time. Up to four workers can analyse different recordings in parallel. Each recording keeps its own conversation. Accepted results are saved locally so a later search or edit can reuse them.
 
 - **Search across recordings.** Look for a subject by visible details, an action or a change in the scene. The agent turns your request into searches over stored descriptions and tags, then checks the strongest matches. Treat clothing as a visual clue. The tool does not verify identities.
 - **Find jumps, falls and shouts on import.** The tool reads the motion sensor of Insta360 X4 originals and the sound of every recording locally. It estimates air time, strong forces and sudden speed changes. [See what it detects](EDITING-TOOLS.md#moments-found-on-import).
@@ -55,6 +55,7 @@ profiles_dir = '../sisucutai/profiles'
 
 [privacy]
 allow_codex_images = false
+allow_claude_images = false
 '@
 New-Item -ItemType File -Path ..\sisucutai-data\settings.local.toml -Value $settings -ErrorAction Stop
 $pointer = "config_file = '../sisucutai-data/settings.local.toml'"
@@ -74,7 +75,7 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
 | 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. Export native GoPro `.360` files to MP4 first. |
-| Adaptive visual analysis | Codex CLI, ChatGPT sign-in, access to the configured vision models and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
+| Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
 
@@ -100,7 +101,7 @@ $sourceDir = Read-Host 'Folder containing your recordings'
 & $cut --json catalog --project weekend
 ```
 
-For cloud analysis, read [what gets sent](USAGE.md#cloud-analysis), sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in your local settings. Start with one recording. Remove `--limit 1` to continue through the remaining library when ready.
+For cloud analysis, read [what gets sent](USAGE.md#cloud-analysis) and sign in to Codex or Claude Code. Then set `allow_codex_images = true` or `allow_claude_images = true` under `[privacy]` in your local settings. Start with one recording. Remove `--limit 1` to continue through the remaining library when ready.
 
 ```powershell
 & $cut --json doctor
@@ -113,17 +114,27 @@ Open `..\sisucutai-data\projects\weekend\analysis\conversation.html` for visual 
 
 ## Working with Codex or Claude Code
 
-Visual analysis runs through Codex. The general pass uses a small set of frames for an initial camera and activity estimate, then keeps one Luna conversation per recording. It checks difficult events at higher reasoning effort. See [the model and sampling details](EDITING-TOOLS.md#recording-conversations).
+Visual analysis runs through Codex with GPT-6 Luna or through Claude Code with Claude Haiku 5.5. The general pass uses a small set of frames for an initial camera and activity estimate, then keeps one conversation per recording. It checks difficult events at higher reasoning effort. See [the model and sampling details](EDITING-TOOLS.md#recording-conversations).
 
-**Codex or Claude Code can direct the edit.** Claude Code has been used on Windows to search an existing catalogue, choose shots, set camera moves, render landscape and portrait 4K films and revise them from an editor's comments. It worked from [AGENTS.md](AGENTS.md) and the same `sisucutai --json` commands, without changes to the application. It reused the saved observations, so directing needed no new Codex analysis.
+**Codex or Claude Code can direct the edit.** Claude Code has been used on Windows to search an existing catalogue, choose shots, set camera moves, render landscape and portrait 4K films and revise them from an editor's comments. It worked from [AGENTS.md](AGENTS.md) and the same `sisucutai --json` commands, without changes to the application. It reused the saved observations, so directing needed no new image analysis.
 
-Start Claude Code in the private workspace and add the checkout with `--add-dir ..\sisucutai`. Ask it to read `AGENTS.md` and the role files under `.agents/skills`, which it may not discover by itself. New footage still needs Codex for visual analysis. Using Claude for that part would require an adapter for image requests, structured results, conversation state and usage reporting.
+Start Claude Code in the private workspace and add the checkout with `--add-dir ..\sisucutai`. Ask it to read `AGENTS.md` and the role files under `.agents/skills`, which it may not discover by itself.
+
+The signed-in services decide who looks at new footage:
+
+| Signed in | Work directed from Claude Code | Work directed from elsewhere |
+|---|---|---|
+| Claude Code only | Haiku | Haiku |
+| Codex only | Luna | Luna |
+| Both | The agent asks you once per project and saves the answer | Luna, unless you choose Haiku |
+
+See [how to choose or change the service](USAGE.md#choose-the-image-service). Finished analysis stays in use after a change. The two models describe the same frames differently, so expect small differences in labels and scores. In a first comparison on a few 360° ski recordings, Haiku located the rider more reliably but labelled a climb on skis as a descent, which Luna recognised. Try one of your own recordings before a large library.
 
 ## Privacy and storage
 
-Cloud image analysis is off by default. When enabled, the application sends reduced images and analysis context to Codex. Images may still reveal people, text and locations. Keep original media, proxies, audio, local settings, reports and catalogue backups private. An agent you run separately has its own access to the files and commands you give it.
+Cloud image analysis is off by default. When enabled, the application sends reduced images and analysis context to the service you allowed. Images may still reveal people, text and locations. Keep original media, proxies, audio, local settings, reports and catalogue backups private. An agent you run separately has its own access to the files and commands you give it.
 
-Back up the private workspace and camera originals. Running setup without a settings file still creates the classic configuration with `.vs-data` inside the checkout. Codex conversation history is stored separately. See [catalogue backup and recovery](USAGE.md#reuse-an-analysis).
+Back up the private workspace and camera originals. Running setup without a settings file still creates the classic configuration with `.vs-data` inside the checkout. Codex and Claude Code store their conversation history separately, including the reduced images. See [catalogue backup and recovery](USAGE.md#reuse-an-analysis).
 
 ## Guides
 

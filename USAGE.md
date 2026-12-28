@@ -8,11 +8,26 @@ The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's
 
 ### Cloud analysis
 
-The default configuration blocks image uploads. To analyse authorised footage with Codex, sign in with `codex login` and set `allow_codex_images = true` under `[privacy]` in the settings file shown by `doctor` under `config`. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.
+The default configuration blocks image uploads. To analyse authorised footage, sign in to a service and allow it under `[privacy]` in the settings file shown by `doctor` under `config`. Codex needs `codex login` and `allow_codex_images = true`. Claude Code needs a claude.ai sign-in and `allow_claude_images = true`. A permission covers one service only. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.
 
-The pilot uses GPT-6 Luna Low. The [general adaptive pass](EDITING-TOOLS.md#recording-conversations) uses GPT-6.3 Astra High for sparse context, Luna Medium for observations and framing, and Luna High for selected event checks. The CLI supplies reduced images, relative timing, analysis instructions and context. People, signs and other identifiable details can still be visible. Keep full videos, proxies, audio and paths local. Codex stores session history separately from the catalogue.
+In Codex, the pilot uses GPT-6 Luna Low. The [general adaptive pass](EDITING-TOOLS.md#recording-conversations) uses GPT-6.3 Astra High for sparse context, Luna Medium for observations and framing, and Luna High for selected event checks. In Claude Code, Claude Haiku 5.5 does all of this work, with Low effort for observations and framing and High for the rest. The CLI supplies reduced images, relative timing, analysis instructions and context. People, signs and other identifiable details can still be visible. Keep full videos, proxies, audio and paths local. Codex and Claude Code store session history separately from the catalogue. Claude Code also adds its own context to a request, such as the account's email address and the name of an empty working folder.
 
-Check `codex login status`. The `doctor` command checks the login without making a model request. The first uncached batch confirms actual model access. The subscription's usage limits apply. Start with one worker. Up to four can run at once while local media operations remain serial. Changing the worker count preserves the observation cache.
+The `doctor` command checks both logins without making a model request. See `vision_services` in its result. The first uncached batch confirms actual model access. The subscription's usage limits apply. Start with one worker. Up to four can run at once while local media operations remain serial. Changing the worker count preserves the observation cache.
+
+#### Choose the image service
+
+With `backend = 'auto'` under `[vision]`, the CLI uses the service that is signed in. If both are signed in and Claude Code directs the work, `index` and `scan` return `vision_question`. New image work stops with `VISION_CHOICE` before sending anything. The agent asks the editor and saves the answer for the project:
+
+```powershell
+& $cut --json vision --project weekend
+& $cut --json vision --project weekend --use claude
+& $cut --json vision --project weekend --use codex
+& $cut --json vision --project weekend --use ask
+```
+
+The first command shows the current choice, sign-ins and permissions. The last one forgets the answer. Outside Claude Code, Codex is used when both are signed in and no answer is saved. Set `backend = 'codex'` or `'claude'` to fix one service for every project. A saved answer stays valid if you sign out of that service. Analysis then stops with `MODEL_OFFLINE` until you sign in or choose again.
+
+A change affects new images only. Accepted observations, event checks and recording profiles from both services are read together, and only missing samples are sent. Each service continues its own conversations. The pilot keeps separate results for each service.
 
 See [NVIDIA settings](TRIP-EDITS.md#optional-nvidia-rendering) to configure accelerated video processing.
 
@@ -59,7 +74,7 @@ Invoke-SisuCutAIPilot -Arguments (@('init') + $project + @('--source',$sample))
 Invoke-SisuCutAIPilot -Arguments (@('scan') + $project)
 ```
 
-Check the IDs, kinds, coverage and unresolved X4 pairs before spending model time. A fresh analysis requires Codex CLI with ChatGPT sign-in. The `mock` backend is only for synthetic tests. It assigns fictional labels to exercise the edit. Store a mock configuration separately from real settings.
+Check the IDs, kinds, coverage and unresolved X4 pairs before spending model time. A fresh analysis requires a [signed-in image service](#choose-the-image-service). The `mock` backend is only for synthetic tests. It assigns fictional labels to exercise the edit. Store a mock configuration separately from real settings.
 
 If `scan` returns `mp4_projection_question`, ask which untagged 2:1 MP4s contain a full 360° panorama. Repeat `scan --project ID` with `--projection ASSET_ID=equirect` for each confirmed panorama and `--projection ASSET_ID=flat` for each confirmed ordinary video. [Projection choices](GOPRO-MAX.md#confirm-an-untagged-panorama) are saved separately from pilot ranges.
 

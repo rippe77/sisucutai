@@ -99,14 +99,16 @@ def catalogue(cat, project):
                     v["coarse"]+v["refined"] for v in videos.values())) | questions
 
 
-def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
+def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, alternatives=()):
     start = time.monotonic()
     inv = inv or cat.inventory(project)
     require(inv["assets"], "No usable recordings.", "Check unresolved entries from scan.")
     vision = vision or engine(cat)
     cloud = vision.backend in providers.SERVICES
     root_key = sample_index_key(project, inv, vision)
-    lookup = cat.get("samples", root_key, {})
+    # Dense library passes rebuild their index from exact matches across services.
+    # A pilot instead accumulates separate selections under its own service.
+    lookup = {} if alternatives else cat.get("samples", root_key, {})
     failed = hits = count = 0
 
     def save(row, obs):
@@ -136,14 +138,16 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
                                 [384, 216, 2, 2] if a["kind"] in ("x4", "equirect") else camera.size(a), 768)
             pending = {}
+            inferences = [v.inference_key(views) for v in (vision, *alternatives)]
             for target in targets:
                 t, pts = camera.nearest(frames, target)
-                key = digest(vision.inference_key(views), projection, pts)
-                if cat.get("observations", key):
+                keys = [digest(inference, projection, pts) for inference in inferences]
+                key = next((k for k in keys if cat.get("observations", k)), None)
+                if key:
                     hits += 1
                     lookup[key] = lookup.get(key, False) or windows is None
                 else:
-                    pending.setdefault((t, pts), (key, target))
+                    pending.setdefault((t, pts), (keys[0], target))
             if pending and not cloud and not vision.live:
                 raise ScoutError("MODEL_OFFLINE", "Missing samples require the local model.",
                                  "Start Ollama and verify the configured model in doctor.", 1)
@@ -172,7 +176,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None):
                     thumb = image.convert("L").resize((16, 9)).tobytes().hex()
                     rows.append(dict(key=key, asset_id=aid, kind=a["kind"], t=t, pts=pts, target=target,
                                      appearance=thumb, views=views, size=image.size, model=vision.model_id,
-                                     inference=vision.inference_key(views), projection=projection,
+                                     inference=inferences[0], projection=projection,
                                      backend=vision.backend))
                 if stopped and stopped():
                     return

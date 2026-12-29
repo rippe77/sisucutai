@@ -114,6 +114,24 @@ Run the stages for each requested format. Check exit status and JSON `ok` after 
 
 New film plans use 3840 × 2160 for 16:9 or 2160 × 3840 for 9:16. Legacy plans without a size retain their original 1080p dimensions. Render from originals at 30 fps with H.264 and 48 kHz stereo AAC. Keep previews and tracking proxies small. Check decoded sheets, timing, audio peaks and skipped or repeated frames. For paired cuts compare the actual source ranges and timeline, then inspect each framing. Save versioned copies and [update the project report](EDITING.md#leave-a-handoff). The human editor retains final approval.
 
+## DaVinci Resolve export
+
+Only run this command when the editor requests a Resolve timeline. Use a film revision whose preview you have reviewed. You can export directly from the saved plan without rendering the final movie.
+
+```powershell
+& $cut --json export-timeline --project $projectId --edit $editId --revision $rev --handles 2
+```
+
+In Resolve, create a project and choose **File → Import → Timeline**. Open the returned `.otio` file, enable automatic media import, and check the reported frame size and **30 fps** before confirming. The timeline references the MP4s and music in the same export folder by absolute file URL. If you move that folder, relink the media there. No Resolve plug-in is required.
+
+- **Picture** uses one H.264 MP4 per shot. Framing, stabilisation, projection, zoom and speed changes are rendered into the picture. Colour adjustments, the creative LUT, titles, credits and final fade are left for finishing in Resolve.
+- **Camera** uses the stereo AAC audio in each MP4. Audio cuts can lead or follow picture cuts, rounded to the nearest timeline frame.
+- **Music** uses a separate 48 kHz stereo WAV when the script includes music. Cue timing, fades and volume changes are included. Check the mix and final loudness in Resolve.
+
+Handles provide extra footage for trimming or transitions. Omit `--handles` for two seconds per side or give a nonnegative number of seconds, including fractions. Zero keeps only what the selected picture and audio cuts need. Handles hold the nearest camera view and continue the edge speed. They stop at recording boundaries and rejected ranges. The visible cut stays the same length.
+
+Each export creates a new folder under `projects/<project>/exports/`. Existing timelines, original recordings, film revisions and finished movies stay untouched. Keep the export folder private.
+
 ## Portrait delivery
 
 The suggested delivery target for a finished 9:16 file is **2160 × 3840 and strictly under 2,000,000,000 bytes**, including audio and MP4 overhead. Landscape delivery has no corresponding size cap.

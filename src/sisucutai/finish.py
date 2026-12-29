@@ -121,6 +121,40 @@ def audition(cfg, asset, lo, hi, script, controls, path, *, shot=None):
     write_wave(path, pcm)
 
 
+def automate(audio, points, start=0):
+    """Apply the film's dB envelope at an absolute sample offset."""
+    envelope = np.array(points, dtype=float)
+    require(len(envelope) and np.all(np.diff(envelope[:,0])>0), "Unordered audio automation.")
+    gain = np.interp(np.arange(len(audio))+start, envelope[:,0]*RATE, envelope[:,1])
+    audio *= (10**(gain/20))[:,None]
+
+
+def music_bed(cfg, data, count):
+    """Build the stereo music track before final mix processing."""
+    script = data["script"]
+    score = cfg.root/script["music"]
+    require(score.resolve().is_relative_to(cfg.root) and score.is_file(), "Local score unavailable.")
+    track = np.frombuffer(cfg.ff("-i", score, "-ac", 2, "-ar", RATE, "-f", "f32le", "-"),
+                          np.float32).reshape(-1,2)
+    music = np.zeros((count, 2), np.float32)
+    for cue in script["cues"]:
+        at, start, seconds, fade_in, fade_out = [round(t*RATE) for t in score_timing.cue_times(cue, count/RATE)]
+        require(0 <= at and 0 <= start and fade_in+fade_out <= seconds and seconds > 0 and
+                0 <= fade_in and 0 <= fade_out and start+seconds <= len(track) and
+                at+seconds <= count, "Music cue out of bounds.")
+        piece = track[start:start+seconds].copy()
+        if fade_in:
+            piece[:fade_in] *= np.linspace(0,1,fade_in)[:,None]
+        if fade_out:
+            piece[-fade_out:] *= np.linspace(1,0,fade_out)[:,None]
+        music[at:at+seconds] += piece
+    automate(music, script["music_db"])
+    if script.get("duck_db"):
+        from .audio import duck
+        duck(music, data["speech"], script["duck_db"], RATE)
+    return music
+
+
 def mix(cat, data, folder):
     script = data["script"]
     cfg = cat.cfg
@@ -136,30 +170,8 @@ def mix(cat, data, folder):
         levels.append(level)
     bed = np.concatenate(natural)
     require(len(bed) == data["shots"][-1]["timeline_out_ms"]*48, "Audio boundaries changed the film duration.")
-    score = cfg.root/script["music"]
-    require(score.resolve().is_relative_to(cfg.root) and score.is_file(), "Local score unavailable.")
-    track = np.frombuffer(cfg.ff("-i", score, "-ac", 2, "-ar", RATE, "-f", "f32le", "-"),
-                          np.float32).reshape(-1,2)
-    music = np.zeros_like(bed)
-    for cue in script["cues"]:
-        at, start, seconds, fade_in, fade_out = [round(t*RATE) for t in score_timing.cue_times(cue, len(bed)/RATE)]
-        require(0 <= at and 0 <= start and fade_in+fade_out <= seconds and seconds > 0 and
-                0 <= fade_in and 0 <= fade_out and start+seconds <= len(track) and
-                at+seconds <= len(bed), "Music cue out of bounds.")
-        piece = track[start:start+seconds].copy()
-        if fade_in:
-            piece[:fade_in] *= np.linspace(0,1,fade_in)[:,None]
-        if fade_out:
-            piece[-fade_out:] *= np.linspace(1,0,fade_out)[:,None]
-        music[at:at+seconds] += piece
-    for name, audio in (("music_db", music), ("natural_db", bed)):
-        envelope = np.array(script[name], dtype=float)
-        require(len(envelope) and np.all(np.diff(envelope[:,0])>0), "Unordered audio automation.")
-        gain = np.interp(np.arange(len(audio)), envelope[:,0]*RATE, envelope[:,1])
-        audio *= (10**(gain/20))[:,None]
-    if script.get("duck_db"):
-        from .audio import duck
-        duck(music, data["speech"], script["duck_db"], RATE)
+    music = music_bed(cfg, data, len(bed))
+    automate(bed, script["natural_db"])
     pcm = .91*np.tanh((bed+music)*1.12)
     path = folder/"mix.wav"
     target = script.get("target_lufs")

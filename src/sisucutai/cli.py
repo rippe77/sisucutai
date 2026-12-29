@@ -45,6 +45,7 @@ def parser():
         ("published", "List or mark published edits so that later cuts can report reused footage"),
         ("transcript", "Search saved speech and sound events on the source clock"),
         ("film", "Prepare, review or render an explicitly named trip revision"),
+        ("export-timeline", "Export a reviewed film as individual MP4 clips and a DaVinci Resolve OTIO timeline"),
         ("init", "Register a read-only sample folder"),
         ("scan", "Inventory up to three recordings"),
         ("catalog", "List stored observations per recording and edits for the active backend"),
@@ -74,10 +75,14 @@ def parser():
             sub.add_argument("--source", type=Path, action="append", help="Add a library root. Repeat for more roots.")
             sub.add_argument("--replace-roots", action="store_true", help="Relink the library to the supplied roots")
             sub.add_argument("--verify", action="store_true", help="Recompute full file hashes and stream metadata")
-        if name == "film":
+        if name in ("film", "export-timeline"):
             sub.add_argument("--edit", required=True, type=identifier)
-            sub.add_argument("--script", required=True, type=Path)
             sub.add_argument("--revision", type=int, required=True)
+        if name == "export-timeline":
+            sub.add_argument("--handles", type=float, default=2.0, metavar="SECONDS",
+                             help="Extra footage on each side of a cut in seconds (default 2, use 0 for none)")
+        if name == "film":
+            sub.add_argument("--script", required=True, type=Path)
             sub.add_argument("--stage", choices=["preview", "render", "qa", "subtitles"], required=True)
         if name == "feedback":
             from .feedback import ACTIONS
@@ -279,6 +284,9 @@ def dispatch(cat, args):
         if kinds := moments.requested(args.query):
             found["moments"] = moments.search(cat, p, kinds, limit=args.limit)["items"]
         return found
+    if cmd == "export-timeline":
+        from . import timeline
+        return timeline.export(cat, p, e, args.revision, args.handles)
     if cmd == "film":
         from . import film
         if args.stage == "subtitles":

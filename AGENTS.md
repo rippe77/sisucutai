@@ -28,6 +28,8 @@ For films with music, listen for changes of section and choose where the action 
 
 Deliver portrait videos in 4K (2160 × 3840) **under 2 GB** by default. [Check the finished file size](TRIP-EDITS.md#portrait-delivery) before handing it over. This size target applies only to portrait delivery.
 
+Run [DaVinci Resolve export](TRIP-EDITS.md#davinci-resolve-export) only when the editor asks for it. Use the requested revision. Offer a choice of handle length when useful, defaulting to two seconds on each side. Report the OTIO path, frame size and any shortened handles. Leave the editor's Resolve projects untouched.
+
 ## Project boundaries
 
 - Use the existing native `reframe360.exe` for X4 shots and FFmpeg for ordinary camera video. One timeline must accept both. Write nothing to source folders.

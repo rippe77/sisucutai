@@ -23,6 +23,7 @@ settings*.toml
 *.csv
 *.ndjson
 *.zip
+*.cube
 *.7z
 *.tar*
 *.exe

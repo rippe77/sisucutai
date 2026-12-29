@@ -22,6 +22,8 @@ Choose the subject from the current activity and camera placement. Check the who
 
 On new trip films, the editor directing the cut chooses the [virtual lens and colour treatment](docs/FINISHING.md). Use the brief and the movement in the shot to choose a projection. Compare alternatives on representative shots at preview time. Recommend a film look in plain language, choose a reference shot, check continuity across cuts and preserve intentional changes of light. A creative LUT is optional. Record the chosen look and unusual lens choices in the script and report.
 
+When the editor requests an InQik look, check `looks/InQik/` under the configured data root first. If missing, [install the pack from InQik](docs/FINISHING.md#install-the-inqik-luts). Keep the ZIP and LUTs local. Never send footage or frames to the download page.
+
 For films with music, listen for changes of section and choose where the action itself should meet an accent. Use [event sync, ramps and zooms](docs/FINISHING.md#time-the-action) selectively. Read `checks.rhythm`, verify the visible instant against the estimated sensor event and keep a complete movement or reaction through a beat when that serves the story. Check the original sound after a speed change. Preserve timing across paired formats.
 
 Deliver portrait videos in 4K (2160 × 3840) **under 2 GB** by default. [Check the finished file size](TRIP-EDITS.md#portrait-delivery) before handing it over. This size target applies only to portrait delivery.

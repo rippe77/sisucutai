@@ -85,6 +85,7 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 | 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. Export native GoPro `.360` files to MP4 first. |
 | Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
+| Optional colour looks | [Install the 26 InQik LUTs](docs/FINISHING.md#install-the-inqik-luts) for Rec.709 footage from the publisher's ZIP. |
 | NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
 
 ### Try a 25-second edit offline

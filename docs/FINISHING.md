@@ -148,6 +148,28 @@ Planning saves the effective table as `film-look.cube` with the revision and rec
 
 The master applies shot corrections on the 30 fps assembly clock, then the shared `grade`, then the optional LUT, followed by artwork and fades. Shot grading uses FFmpeg's `-/filter_complex` file option to keep long curves out of the Windows command line. Check the final decoded frames for clipping. Detail already clipped in the original cannot be recovered.
 
+### Install the InQik LUTs
+
+The optional [InQik library](https://inqik.com/tools/free-luts/) has 26 creative looks for Rec.709 footage. To use one, ask your agent to install the pack or follow these steps.
+
+1. Check for the requested file in `looks/InQik/` under the configured data root. Reuse an existing installation or a previously downloaded `InQik-free-LUTs.zip`.
+2. If you need the ZIP, open the publisher's page in a browser and choose **Download all 26 as a ZIP**. The browser builds the archive. Keep the download outside the checkout. The installer works offline once you have the ZIP.
+3. From the checkout, run the following command with the actual download path. Use `--config PATH` if you use a separate settings file.
+
+```powershell
+& .\.venv\Scripts\python.exe .\scripts\install-inqik-luts.py "$HOME\Downloads\InQik-free-LUTs.zip"
+```
+
+The [installer](../scripts/install-inqik-luts.py) checks all 26 tables with SisuCutAI's LUT reader before installing them. A second run leaves identical files in place. If the folder differs, the script stops and preserves your copy.
+
+For example, try Clean Bright at 65% by adding this field to a new film script. Preview the same frames with and without the look before settling on a strength.
+
+```json
+{
+  "lut": {"file": "looks/InQik/InQik-Clean-bright.cube", "strength": 0.65}
+}
+```
+
 ## Shape the sound
 
 `audio_review` measures each selected original sound interval locally. See `audio-review.json` for the low-frequency share (20–150 Hz on 8 kHz mono samples), a quiet-window level in dBFS and possible wind. A strong impact, engine or bass note can also trigger a flag. The report never applies filtering by itself.

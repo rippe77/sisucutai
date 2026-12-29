@@ -8,6 +8,8 @@ Once the footage is analysed, you can search for subjects, actions, places in a 
 
 Filmed the same run with two cameras? [Find overlapping angles](docs/MULTICAM.md), check their shared sound locally or mark a common instant by hand. You can correct a camera clock for one day and choose exactly where a second view helps the story. Linking recordings leaves the edit unchanged.
 
+[Compare 360° framing, match colour and finish the sound](docs/FINISHING.md) on individual shots. Try four projections on the same move, balance shots against a reference shot and preview an optional 3D LUT before committing to a film look. Let a voice or a natural sound carry into the next picture.
+
 ## Why SisuCutAI?
 
 **Sisu** is a Finnish word for the grit to keep going when things get tough. It takes a little sisu to sift through hours of footage for those few seconds when a skier nails a turn. **Cut** is the edit you make from moments like that. **AI** helps you find them.
@@ -33,7 +35,8 @@ The CLI coordinates one local media job at a time. Up to four workers can analys
 - **Search across recordings.** Look for a subject by visible details, an action or a change in the scene. The agent turns your request into searches over stored descriptions and tags, then checks the strongest matches. Treat clothing as a visual clue. The tool does not verify identities.
 - **Search across projects.** Use [read-only SQL](docs/DATABASE.md) to find footage by date, camera, available GPS metadata, speech, action or previous use. [Combine recordings from several projects](TRIP-EDITS.md#use-recordings-from-multiple-projects) in one film without copying the footage.
 - **Find jumps, falls and shouts on import.** The tool reads the motion sensor of Insta360 X4 originals and the sound of every recording locally. It estimates air time, strong forces and sudden speed changes. [See what it detects](EDITING-TOOLS.md#moments-found-on-import).
-- **Cut to the beat.** Give shot lengths in bars or beats of your own music.
+- **Cut to the beat or hold the shot.** Use bars and beats, [line up the action with a musical change](docs/FINISHING.md#time-the-action) or move one cut off the beat and return on the next.
+- **Shape the movement.** Try slow motion, a speed ramp through a jump or a deliberate push towards a reaction. Preview the zoom and the sound before choosing a take.
 - **Direct a 360° camera after recording.** Follow the route from a helmet camera, keep a rider in frame on a rear pole, track a subject or set manual camera keys. Check each crop in landscape and portrait.
 - **Keep the sound.** Search locally transcribed speech, use natural audio, lower music during dialogue and export subtitle files. Supply your own music and credits.
 - **Revise without losing earlier cuts.** Save feedback, camera paths and named revisions. The film workflow supports up to three minutes at 3840 × 2160 or 2160 × 3840. Review decoded frames and audio before delivery.

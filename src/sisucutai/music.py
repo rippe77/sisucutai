@@ -207,14 +207,61 @@ def on_timeline(beats, cues, bpm):
     return out
 
 
-def fit(cat, script):
-    """Convert cut lengths such as "2 bars" or "3 beats" to frame-accurate seconds."""
-    if not any(isinstance(cut[2], str) for cut in script["cuts"]):
-        return script
+def grid_for(cat, script):
     options = script.get("grid", {})
     require(isinstance(options, dict) and set(options) <= {"bpm", "beats_per_bar", "first_downbeat"},
             "Use bpm, beats_per_bar and first_downbeat in grid.")
-    grid = analyze(cat, script["music"], **options)
+    require(script.get("music") and script.get("cues"), "Supply music and cues for rhythmic timing.")
+    return analyze(cat, script["music"], **options)
+
+
+def align_event(cat, asset, spec, grid, cues, start, duration, elapsed, timing):
+    """Slip the recording under a fixed picture interval. Only audible cue spans supply targets."""
+    from . import moments, retime
+    require(isinstance(spec,dict) and spec.keys() <= {"source_ms","moment","point","to","offset_ms"}
+            and ("source_ms" in spec) != ("moment" in spec), "Choose a source_ms or a detected moment.")
+    kind, point = spec.get("moment"), spec.get("point","start")
+    if "moment" in spec:
+        require(kind in moments.KINDS and point in ("start","middle","end"), "Invalid moment or point.")
+        events = [e for e in moments.events(cat,asset)
+                  if e["kind"] == kind and e["start_ms"] < start+duration and e["end_ms"] > start]
+        require(len(events) == 1, "Expected one matching moment in the trim. Specify source_ms instead.")
+        a,b = events[0]["start_ms"],events[0]["end_ms"]
+        event = {"start":a, "middle":(a+b)//2, "end":b}[point]
+    else:
+        require("point" not in spec, "Use point only with a moment.")
+        event = spec["source_ms"]
+    require(type(event) is int and start <= event < start+duration, "Event must be in the proposed source trim.")
+    target, offset = spec.get("to","beat"), spec.get("offset_ms",0)
+    require(target in ("beat","downbeat","section") and type(offset) is int,
+            "Choose beat, downbeat or section and use integer offset_ms.")
+    ticks = ([s["start_s"] for s in grid["sections"]] if target=="section" else grid[target+"s"])
+    intended = elapsed+retime.output_ms(timing,event-start)
+    stop = elapsed+timing["output_ms"]
+    options = []
+    for cue in cues:
+        at, inside, seconds, *_ = cue_times(cue,stop/1000)
+        for tick in ticks:
+            if not inside <= tick < inside+seconds:
+                continue
+            pulse = (at+tick-inside)*1000
+            frame = round(round((pulse+offset)*.03)*1000/30)
+            if elapsed-.5 <= pulse < stop and elapsed <= frame < stop and round(frame*.03) < round(stop*.03):
+                options.append((frame,pulse))
+    require(options, f"No {target} in this shot's music cues. Choose another anchor or trim.")
+    frame,pulse = min(options,key=lambda pair:abs(pair[0]-intended))
+    new = event-round(retime.source_ms(timing,frame-elapsed))
+    require(new <= event < new+duration, "Event is too close to the cut.")
+    return new, dict(source_ms=event, moment=kind, point=point if kind else None, target=target,
+                     music_ms=round(pulse,2), timeline_ms=frame, offset_ms=offset, slip_ms=new-start,
+                     frame_error_ms=round(round(frame*.03)*1000/30-pulse-offset,2))
+
+
+def fit(cat, script, grid=None):
+    """Convert cut lengths such as "2 bars" or "3 beats" to frame-accurate seconds."""
+    if not any(isinstance(cut[2], str) for cut in script["cuts"]):
+        return script
+    grid = grid or grid_for(cat, script)
     beats = on_timeline(grid["beats"], script["cues"], grid["bpm"])
     elapsed, cuts = 0, []
     for i, (number, start, length, *rest) in enumerate(script["cuts"], 1):

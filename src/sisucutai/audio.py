@@ -218,18 +218,21 @@ def search(cat, project, asset=None, query="", limit=20):
 
 def timeline(cat, inv, shots):
     """Clip transcript cues to cuts, map to the edit clock and omit unused words."""
+    from .soundtrack import span
+    from .retime import output_ms
     cues = []
     for shot in shots:
         a = inv["assets"][shot["asset_id"]]
         info = cached(cat, a)
         require(not a["audio"] or "speech" in info, f"Missing transcription for {shot['asset_id']}.",
                 "Run audio --mode full on the selected recordings first.")
-        lo, hi = shot["source_in_ms"], shot["source_out_ms"]
-        delta = shot["timeline_in_ms"] - lo
+        lo, hi = span(shot)
+        def clock(t):
+            return shot["timeline_in_ms"]+round(output_ms(shot,t-shot["source_in_ms"]))
         for s in info.get("speech", []):
             cue = clip_segment(s, lo, hi)
-            if cue and cue["end_ms"] > cue["start_ms"]:
-                cues.append(dict(start_ms=cue["start_ms"]+delta, end_ms=cue["end_ms"]+delta,
+            if cue and clock(cue["end_ms"]) > clock(cue["start_ms"]):
+                cues.append(dict(start_ms=clock(cue["start_ms"]), end_ms=clock(cue["end_ms"]),
                                  text=" ".join(cue["text"].split()), shot_id=shot["shot_id"]))
     return cues
 

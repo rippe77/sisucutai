@@ -70,10 +70,10 @@ def retain_review(path, report, checksum):
             report[key] = old[key]
 
 
-def run(args, timeout=300):
+def run(args, timeout=300, *, cwd=None):
     try:
         p = subprocess.run(list(map(str, args)), shell=False, stdin=subprocess.DEVNULL,
-                           capture_output=True, timeout=timeout)
+                           capture_output=True, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ScoutError("TOOL_UNAVAILABLE", f"{Path(args[0]).name} could not finish.",
                          "Check doctor, tool paths and available resources.", 1) from exc
@@ -173,8 +173,8 @@ class Config:
             raise ScoutError("TOOL_MISSING", f"{name} unavailable.", "Check settings.local.toml and doctor.", 1)
         return self.tools[name]
 
-    def ff(self, *args, timeout=300):
-        return run([self.tool("ffmpeg"), "-nostdin", "-v", "error", "-xerror", *args], timeout)
+    def ff(self, *args, timeout=300, cwd=None):
+        return run([self.tool("ffmpeg"), "-nostdin", "-v", "error", "-xerror", *args], timeout, cwd=cwd)
 
     def probe(self, path, *args):
         return json.loads(run([self.tool("ffprobe"), "-v", "error", "-of", "json",

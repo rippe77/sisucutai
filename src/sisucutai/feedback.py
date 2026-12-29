@@ -32,6 +32,7 @@ def locate(data, text):
 
     One time selects the whole shot on screen. A range selects only the parts inside it.
     """
+    from .retime import source_ms
     first, dash, last = text.partition("-")
     lo = round(seconds(first)*1000)
     hi = round(seconds(last)*1000) if dash else lo
@@ -43,7 +44,8 @@ def locate(data, text):
             continue
         cut = (max(a, lo), min(b, hi)) if dash else (a, b)
         rows.append(dict(shot=shot["shot_id"], asset_id=shot["asset_id"], reason=shot.get("reason", ""),
-                         start_ms=shot["source_in_ms"]+cut[0]-a, end_ms=shot["source_in_ms"]+cut[1]-a,
+                         start_ms=shot["source_in_ms"]+round(source_ms(shot,cut[0]-a)),
+                         end_ms=shot["source_in_ms"]+round(source_ms(shot,cut[1]-a)),
                          timeline_in_s=a/1000, timeline_out_s=b/1000))
     require(rows, "This time is outside the edit.")
     return rows

@@ -10,7 +10,7 @@ import numpy as np
 
 from PIL import Image
 
-from .camera import REC709, probe_frames
+from .camera import DEFAULT_PROJECTION, REC709, check_projection, probe_frames
 from .core import require
 
 
@@ -98,8 +98,27 @@ def sheet(cfg, asset, path, keys, times, size):
     image.save(path)
 
 
-def rays(size, fov):
+def rays(size, fov, projection=DEFAULT_PROJECTION):
+    """Unit camera directions using the same horizontal coverage as reframe360."""
+    check_projection(projection, [fov])
     width, height = size
+    if projection != DEFAULT_PROJECTION:
+        half = radians(fov/2)
+        x = ((np.arange(width, dtype=np.float32)+.5)*2/width-1)[None, :]
+        y = ((height-1-2*np.arange(height, dtype=np.float32))/width)[:, None]
+        if projection == "rectilinear":
+            x, y = x*tan(half), y*tan(half)
+            z = 1/np.sqrt(1+x*x+y*y)
+            return np.stack((x*z, y*z, z), axis=-1)
+        if projection == "panini":
+            angle = 2*np.arctan(x*tan(half/2))
+            elevation = np.arctan(y*tan(half/2)*(1+np.cos(angle)))
+            c = np.cos(elevation)
+            return np.stack((np.sin(angle)*c, np.sin(elevation), np.cos(angle)*c), axis=-1)
+        radius = np.hypot(x, y)
+        angle = np.minimum(radius*half, np.pi)
+        scale = np.sin(angle)/np.maximum(radius, 1e-9)
+        return np.stack((x*scale, y*scale, np.cos(angle)), axis=-1)
     scale = 2 * tan(radians(fov / 4)) / width
     x = (np.arange(width, dtype=np.float32) + .5 - width / 2) * scale
     y = (height / 2 - .5 - np.arange(height, dtype=np.float32)) * scale
@@ -128,7 +147,7 @@ def projection_map(directions, pose, width, height):
     return cv2.convertMaps(map_x, map_y, cv2.CV_16SC2)
 
 
-def clip(cfg, asset, path, keys, size):
+def clip(cfg, asset, path, keys, size, *, projection=DEFAULT_PROJECTION):
     start = keys[0]["t"]
     frames, first, stop = frame_window(cfg, asset, keys)
     fps = Fraction(asset["nominal_rate"])
@@ -155,7 +174,7 @@ def clip(cfg, asset, path, keys, size):
                         require(len(raw) == frame_bytes, "GoPro projection ended before the requested frame.")
                         pose = aim(keys, start + i / float(fps))
                         if previous is None or pose["fov"] != previous["fov"]:
-                            directions = rays(size, pose["fov"])
+                            directions = rays(size, pose["fov"], projection)
                         if pose != previous:
                             mapping = projection_map(directions, pose, width, height)
                         picture = np.frombuffer(raw, np.uint8).reshape(height, width, 3)

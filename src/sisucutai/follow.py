@@ -4,7 +4,7 @@ import math
 import cv2
 import numpy as np
 
-from . import adaptive, camera, recap, tracking
+from . import adaptive, camera, recap, retime, tracking
 from .core import digest, require
 
 SIDE = tracking.SIDE
@@ -16,7 +16,7 @@ def anchors(cat, asset, shot):
     lo, hi = shot["source_in_ms"], shot["source_out_ms"]
     if "box" in guide:
         view = guide.get("view", "flat" if asset["kind"] == "flat" else "down")
-        t = lo+round(1000*guide.get("offset_s", 0))
+        t = lo+round(retime.source_ms(shot,1000*guide.get("offset_s", 0)))
         left, top, right, bottom = guide["box"]
         require(lo <= t < hi and 0 <= left < right <= 1000 and 0 <= top < bottom <= 1000
                 and (view in camera.view_map(asset) or view=="down" and asset["kind"] in ("x4", "equirect")),
@@ -232,17 +232,21 @@ def smooth(samples, times, spherical):
     return np.array(points)
 
 
-def spherical(samples, times, portrait, snow):
+def spherical(samples, times, portrait, snow, natural=False):
     points = smooth(samples,times,True)
     yaw,pitch,radius = points.T
     duration = np.diff(times)/1000
     # Compare compositions using angular coverage, motion and zoom.
     factor = 9/16 if portrait else 16/9
-    half = np.minimum(145, radius+7)
+    if natural and snow:
+        # The snow detector already added extra room on both sides of the subject.
+        radius = np.maximum(1, radius-12)
+    half = np.minimum(145, radius+(3 if natural else 7))
     need = np.degrees(4*np.arctan(np.tan(np.radians(half/2))*factor))
     need = np.maximum(need,2*radius+12 if not snow else 0)
     if snow:
-        need = np.clip(need,110 if portrait else 174,142 if portrait else 238)
+        floor = (85 if portrait else 140) if natural else (110 if portrait else 174)
+        need = np.clip(need, floor, 142 if portrait else 238)
     else:
         need = np.clip(need,65 if portrait else 98,155 if portrait else 212)
     candidates = []
@@ -258,6 +262,9 @@ def spherical(samples, times, portrait, snow):
             path[i] = path[i-1]+np.clip(path[i]-path[i-1],-rates,rates)
         # Test each observation between camera keys, including yaw wrap.
         observed = np.asarray(samples,float)
+        if natural and snow:
+            observed = observed.copy()
+            observed[:,3] = np.maximum(1, observed[:,3]-12)
         projected = np.column_stack([np.interp(observed[:,0],times,ch) for ch in path.T])
         error = np.hypot((observed[:,1]-projected[:,0]+180)%360-180,observed[:,2]-projected[:,1])
         half_height = np.degrees(2*np.arctan(np.tan(np.radians(projected[:,2]/4))/factor))
@@ -309,11 +316,12 @@ def direct(cat,asset,shot,portrait,wider=False):
     samples = data["samples"]
     lo,hi = shot["source_in_ms"],shot["source_out_ms"]
     times = np.linspace(lo,hi,min(64,max(3,round((hi-lo)/200)+1))).round().astype(int)
-    gap = int(max(np.diff([lo,*[s[0] for s in samples],hi])))
+    clock = [retime.output_ms(shot,t-lo) for t in (lo,*[s[0] for s in samples],hi)]
+    gap = round(max(np.diff(clock)))
     review = dict(target=seeds[0]["subject"], anchors=len(seeds), largest_gap_ms=gap,
                   method="snow" if data["snow"] else "template", review=gap>550)
     if asset["kind"] in ("x4", "equirect"):
-        keys, facts = spherical(samples,times,portrait,data["snow"])
+        keys, facts = spherical(samples,times,portrait,data["snow"],shot.get("framing_style") == "natural")
         review.update(facts)
         review["review"] |= facts["estimated_clipping"]>.05
         shot.update(keyframes=keys,ease="linear")

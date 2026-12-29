@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from . import film, tracking, inventory, music as score_timing
+from . import film, grading, retime, soundtrack, tracking, inventory, music as score_timing
 from .core import digest, load, publish, require, retain_review
 
 RATE = 48000
@@ -15,13 +15,17 @@ CEILING = -1.  # Highest decoded AAC peak in dBFS.
 PORTRAIT_BYTES = 2_000_000_000
 
 
-def sound(cfg, a, start, n, wind_filter=False, *, report=None):
+def sound(cfg, a, start, n, wind_filter=False, *, report=None, controls=None):
     if not a["audio"]:
         return np.zeros((n, 2), np.float32)
     at = start + a["start_s"]
     require(type(wind_filter) is bool, "Use true or false for wind_filter.")
-    filters = ("highpass=f=190:p=2,highpass=f=140:p=2" if wind_filter else
-               "highpass=f=105:p=2,highpass=f=67:p=2")
+    controls = controls or {}
+    profile = controls.get("profile", "wind" if wind_filter else "natural")
+    strength = controls.get("strength", 1)
+    filters = soundtrack.filters(profile, strength, n)
+    if report is not None:
+        report.update(profile=profile, strength=strength, gain_db=controls.get("gain_db", 0))
     raw = cfg.ff("-ss", max(0,at-a["format_start"]), "-copyts", "-i", a["path"],
                  "-map", "0:a:0", "-af", f"asetpts=PTS-({at})/TB,aresample=48000:first_pts=0,"
                  f"{filters}", "-ac", 2, "-t", n/RATE,
@@ -57,20 +61,64 @@ def write_wave(path, pcm):
         w.writeframes((pcm*32767).astype("<i2").tobytes())
 
 
-def settle(cfg, path, pcm):
-    """AAC can overshoot the mix. Measure a trial encode and lower the level only when needed."""
+def settle(cfg, path, pcm, *, target=None, metered=False):
+    """Measure a trial AAC encode. An optional loudness target yields to the peak ceiling."""
     trial, trim = path.with_name("mix-trial.m4a"), 0.
     try:
-        for _ in range(4):
+        for attempt in range(4):
             write_wave(path, pcm*10**(trim/20))
             cfg.ff("-i", path, "-c:a", "aac", "-b:a", "256k", "-y", trial)
-            peak = peak_db(np.frombuffer(cfg.ff("-i", trial, "-f", "f32le", "-"), np.float32))
+            peak = sample_peak = peak_db(np.frombuffer(cfg.ff("-i", trial, "-f", "f32le", "-"), np.float32))
+            if metered or target is not None:
+                stats = soundtrack.loudness(cfg, trial)
+                if stats["true_peak_dbtp"] is not None:
+                    peak = max(peak, stats["true_peak_dbtp"])
+                if not attempt and target is not None and stats["integrated_lufs"] is not None:
+                    gain = min(target-stats["integrated_lufs"], CEILING-peak-.05, -.05-peak_db(pcm), 12.)
+                    if abs(gain) >= .05:
+                        trim = gain
+                        continue
             if peak <= CEILING:
-                return round(trim, 2), round(peak, 2)
+                return round(trim, 2), round(sample_peak, 2)
             trim -= peak-CEILING+.05
     finally:
         trial.unlink(missing_ok=True)
     require(False, "Could not bring the audio peak under the limit.", "Lower music_db and natural_db.")
+
+
+def camera_audio(cfg, asset, lo, hi, wind, controls, level, *, shot=None):
+    """Apply the same levelling, gain and cut fades to a sound proof and the final mix."""
+    n = (hi-lo)*48
+    changing = shot and "speed_curve" in shot
+    if controls.get("mute") or not asset["audio"]:
+        level["muted"] = True
+        if changing:
+            n = (shot.get("audio_end_offset_ms",shot["speed_curve"][-1][0])-shot.get("audio_start_offset_ms",0))*48
+        return np.zeros((n,2),np.float32)
+    samples = sound(cfg, asset, lo/1000, n, wind, report=level, controls=controls)
+    if changing:
+        samples = retime.audio(samples,shot)
+        n = len(samples)
+        level["playback"] = "varispeed"
+    db = level["source_dbfs"] = rms_db(samples)
+    # Limit gain on quiet shots, preserve short impacts and ease through hard cuts.
+    samples *= 10**((min(16,-23-db)+controls.get("gain_db",0))/20)
+    edge = min(n//3, round(.040*RATE))
+    ramp = np.linspace(0,1,edge)[:,None]
+    samples[:edge] *= ramp
+    samples[-edge:] *= ramp[::-1]
+    level["source_dbfs"] = round(db,2)
+    return samples
+
+
+def audition(cfg, asset, lo, hi, script, controls, path, *, shot=None):
+    """Compare natural and selected camera sound with shared headroom and no music."""
+    before = camera_audio(cfg, asset, lo, hi, False, {}, {})
+    after = camera_audio(cfg, asset, lo, hi, script.get("wind_filter", False), controls, {}, shot=shot)
+    gap = np.zeros((RATE//2, 2), np.float32)
+    pcm = np.concatenate([before, gap, after])
+    pcm *= min(1., .9/max(float(np.abs(pcm).max()), 1e-8))
+    write_wave(path, pcm)
 
 
 def mix(cat, data, folder):
@@ -80,20 +128,14 @@ def mix(cat, data, folder):
     natural = []
     levels = []
     for shot in data["shots"]:
-        n = (shot["source_out_ms"]-shot["source_in_ms"])*48
+        lo, hi = soundtrack.span(shot)
         a = assets[shot["asset_id"]]
-        level = dict(shot=shot["shot_id"])
-        samples = sound(cfg, a, shot["source_in_ms"]/1000, n, script.get("wind_filter", False), report=level)
-        db = rms_db(samples)
-        # Limit gain on quiet shots, preserve short impacts and ease through hard cuts.
-        samples *= 10**(min(16,-23-db)/20)
-        edge = min(n//3, round(.040*RATE))
-        ramp = np.linspace(0,1,edge)[:,None]
-        samples[:edge] *= ramp
-        samples[-edge:] *= ramp[::-1]
-        natural.append(samples)
-        levels.append(dict(level, source_dbfs=round(db,2)))
+        controls = script.get("shot_audio", {}).get(shot["shot_id"], {})
+        level = dict(shot=shot["shot_id"], source_range_ms=[lo,hi])
+        natural.append(camera_audio(cfg, a, lo, hi, script.get("wind_filter", False), controls, level, shot=shot))
+        levels.append(level)
     bed = np.concatenate(natural)
+    require(len(bed) == data["shots"][-1]["timeline_out_ms"]*48, "Audio boundaries changed the film duration.")
     score = cfg.root/script["music"]
     require(score.resolve().is_relative_to(cfg.root) and score.is_file(), "Local score unavailable.")
     track = np.frombuffer(cfg.ff("-i", score, "-ac", 2, "-ar", RATE, "-f", "f32le", "-"),
@@ -120,9 +162,12 @@ def mix(cat, data, folder):
         duck(music, data["speech"], script["duck_db"], RATE)
     pcm = .91*np.tanh((bed+music)*1.12)
     path = folder/"mix.wav"
-    trim, peak = settle(cfg, path, pcm)
+    target = script.get("target_lufs")
+    metered = bool(script.get("shot_audio") or script.get("audio_cuts_ms"))
+    trim, peak = settle(cfg, path, pcm, target=target, metered=metered)
     publish(folder/"sound.json", dict(sources=levels, mix_dbfs=rms_db(pcm)+trim, score=script["credit"],
-                                      peak_trim_db=trim, encoded_peak_dbfs=peak))
+                                      peak_trim_db=trim, encoded_peak_dbfs=peak, target_lufs=target,
+                                      wav=soundtrack.loudness(cfg, path)))
     return path
 
 
@@ -259,6 +304,7 @@ def render(cat, data, folder):
     final = folder/(data["edit"]+".mp4")
     if final.exists():
         return dict(video=str(final), reused=True)
+    look = grading.film_filter(data, folder)
     size = film.output_size(data)
     seconds = data["shots"][-1]["timeline_out_ms"]/1000
     intro, outro = folder/"title.png", folder/"credit.png"
@@ -288,7 +334,7 @@ def render(cat, data, folder):
     # The concat demuxer resets each segment to its exact edit duration.
     rows = ["ffconcat version 1.0"]
     for shot,path in zip(data["shots"],clips,strict=True):
-        rows += [f"file '{path.name}'", f"duration {(shot['source_out_ms']-shot['source_in_ms'])/1000:.6f}"]
+        rows += [f"file '{path.name}'", f"duration {retime.duration_ms(shot)/1000:.6f}"]
     listing = film.cache(cfg)/"film.ffconcat"
     publish(listing, "\n".join(rows)+"\n")
     title_at, title_end = script["title_time"]
@@ -296,8 +342,7 @@ def render(cat, data, folder):
     require(0 <= title_at < title_end <= seconds and 0 <= credit_at < credit_end <= seconds,
             "Title and credit times must fit the film.")
     fade = script.get("end_fade", .55)
-    contrast, saturation = script.get("grade", [1.025, 1.075])
-    require(0 < fade < seconds and .5 <= contrast <= 1.5 and 0 <= saturation <= 2, "Invalid end_fade or grade.")
+    require(0 < fade < seconds, "Invalid end_fade.")
     def overlay(i, start, end):
         if art[i-2][1]:
             # Animated artwork carries its own fades. Only move it to the requested frame.
@@ -305,7 +350,8 @@ def render(cat, data, folder):
         return (f"[{i}:v]format=rgba,fade=t=in:st={start}:d=0.27:alpha=1,"
                 f"fade=t=out:st={end-.38}:d=0.38:alpha=1[card{i}]")
     ops = [f"[0:v]setpts=PTS-STARTPTS,fps=30:start_time=0,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={round(seconds*30)},"
-           f"scale={size[0]}:{size[1]}:out_range=tv,eq=contrast={contrast}:saturation={saturation}[base]",
+           f"scale={size[0]}:{size[1]}:out_range=tv,{grading.timeline(data)}"
+           f"{look}[base]",
            overlay(2, title_at, title_end), overlay(3, credit_at, credit_end),
            f"[base][card2]overlay={'eof_action=pass' if art[0][1] else 'shortest=1'}[main]",
            f"[main][card3]overlay={'eof_action=pass' if art[1][1] else 'shortest=1'},"
@@ -313,12 +359,19 @@ def render(cat, data, folder):
     inputs = [part for path, moving in art for part in
               (("-framerate", 30, "-i", path/"%04d.png") if moving else ("-loop", 1, "-framerate", 30, "-i", path))]
     tmp = folder/"master.partial.mp4"
+    graph = ["-filter_complex", ";".join(ops)]
+    # Keep lengthy shot curves out of the Windows command line.
+    if script.get("shot_grades"):
+        graph_path = folder/"assembly.ffgraph"
+        publish(graph_path, graph[1])
+        graph = ["-/filter_complex", graph_path]
     cfg.ff(*cfg.decode_args(), "-f", "concat", "-safe", 1, "-i", listing, "-i", audio, *inputs,
-           "-filter_complex_threads", 4, "-filter_complex", ";".join(ops), "-map", "[v]", "-map", "1:a:0",
+           "-filter_complex_threads", 4, *graph, "-map", "[v]", "-map", "1:a:0",
            "-map_metadata", -1, "-metadata", f"title={script['name']}", "-metadata", f"comment={script['license']}",
            "-t", seconds, *cfg.encode_args(), *cap, "-pix_fmt", "yuv420p",
            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-c:a", "aac",
-           "-b:a", "256k", "-movflags", "+faststart", "-y", tmp, timeout=3600)
+           "-b:a", "256k", "-movflags", "+faststart", "-y", tmp, timeout=3600,
+           cwd=folder if data.get("lut") else None)
     streams = cfg.probe(tmp)["streams"]
     video = next(s for s in streams if s["codec_type"] == "video")
     sound_stream = next(s for s in streams if s["codec_type"] == "audio")
@@ -376,10 +429,29 @@ def qa(cat, data, folder):
                   rms_dbfs=rms_db(audio), black_frames=black, repeated_frames=freezes,
                   reviewed_samples=len(images), decoded_sheets=sheets, visual_review="pending", human_approval="pending")
     report["video_sha256"] = inventory.file_hash(output)
+    report["loudness"] = soundtrack.loudness(cfg, output)
     retain_review(folder/"qa.json", report, report["video_sha256"])
     publish(folder/"qa.json", report)
-    require(not any(b == a+1 for a,b in zip(freezes,freezes[1:])),
+    require(not unexpected_freezes(data["shots"],freezes),
             "Consecutive repeated frames. Inspect the shot clock and decoded evidence.")
     require(report["audio_peak_dbfs"] < 0, f"Audio peaks at {report['audio_peak_dbfs']:+.2f} dBFS and can distort.",
             "Lower the mix and render a new revision.")
     return report
+
+
+def unexpected_freezes(shots, repeats):
+    """Keep the freeze check active, with a bounded allowance for intentional held frames."""
+    run, prev = 0, -2
+    for frame in repeats:
+        run = run+1 if frame == prev+1 else 1
+        prev = frame
+        if run < 2:
+            continue
+        shot = next((s for s in shots if round(s["timeline_in_ms"]*.03) <= frame < round(s["timeline_out_ms"]*.03)), {})
+        if "speed_curve" not in shot or shot["frame_sampling"] != "frames":
+            return True
+        end = frame*1000/30-shot["timeline_in_ms"]
+        span = retime.source_ms(shot,end)-retime.source_ms(shot,end-run*1000/30)
+        if span*shot["source_fps"] >= 999.999:
+            return True
+    return False

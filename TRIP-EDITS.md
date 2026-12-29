@@ -80,12 +80,23 @@ Music cues contain timeline start, track start, duration, fade in and fade out i
 
 These optional settings replace most custom assembly code.
 
+See [shot finishing](docs/FINISHING.md) for a script fragment, parameter ranges, preview sheets and sound checks. Keep every accepted setting in the versioned film script. Apply changes to a new revision.
+
 | Script field | Effect |
 |---|---|
 | `title_art`, `credit_art` | A transparent PNG in the output size, or a folder with frames `0000.png`, `0001.png` and so on at 30 fps, inside the data root. A folder plays once from the start time and carries its own fades. |
 | `credit_time` | Start and end of the closing credit in seconds. |
 | `end_fade` | Length of the closing fade in seconds. The default is 0.55. |
 | `grade` | Contrast and saturation. The default is `[1.025, 1.075]`. |
+| `shot_speed`, `frame_sampling` | Set a constant speed or a ramp and choose how to fill missing frames. Durations and camera guide times use the output clock. |
+| `flat_zooms` | Animate a zoom and its centre on an ordinary `flat` shot. Vary horizontal FOV in `keys` for spherical footage. |
+| `sync_events`, `cut_offsets_ms` | Align a source event with a musical accent or deliberately advance or delay one cut. See [timing examples](docs/FINISHING.md#time-the-action). |
+| `framing_style`, `compare_fov` | Choose `natural` for more selective spherical framing or keep the `classic` default. Compare fixed angles by shot ID in preview. |
+| `shot_projections`, `compare_projections` | Choose a projection per spherical shot and compare selected lens and width combinations in the preview. |
+| `colour_review`, `shot_grades` | Inspect the chosen crops and neighbouring shots. Apply explicit per-shot SDR corrections before the overall grade. |
+| `colour_intent`, `colour_reference`, `lut` | Describe the desired palette, compare against one shot anywhere in the film and optionally apply a local 3D .cube look before artwork. |
+| `audio_review`, `shot_audio` | Measure low-frequency energy and select local wind, speech, noise or natural sound treatment by shot ID. |
+| `audio_cuts_ms`, `target_lufs` | Move a sound cut relative to its picture cut. Set an optional loudness target subject to peak headroom. |
 | `max_bytes` | File size limit. Portrait films default to 2,000,000,000 bytes. |
 
 Read `checks` in the preview result before rendering. It gives the length, screen time per camera placement, the longest run with one placement and any overlap with [published films](EDITING-TOOLS.md#published-films). Its warnings cover pans faster than 90° per second, tracking gaps of at least 0.8 seconds and music that runs past the end. Inspect these shots first. Use manual keys through a long tracking gap.
@@ -123,7 +134,7 @@ backend = 'nvidia'
 reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
 ```
 
-Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360 0.6.4 and writes a temporary shot specification with world stabilisation, stereographic projection, separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. Still sheets use the existing 0.5.0 adapter to preserve their layout. Existing observations and tracking measurements remain reusable.
+Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360 0.6.4 and writes a temporary shot specification with world stabilisation, the selected projection (stereographic by default), separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. Still sheets use the existing 0.5.0 adapter to preserve their layout. Existing observations and tracking measurements remain reusable.
 
 For the final film, the FFmpeg under `[tools]` uses CUDA hardware decoding, CPU filters for the overlays and colour adjustments and H.264 NVENC with preset P6, high quality tuning and target quality 16. The same backend also applies to ordinary video segments and pilot drafts. The CLI reports configured tools and codecs in `doctor`. The real render checks the native response and records per-shot results in the revision's `render.json`. Inspect the encoded file separately with `--stage qa`.
 

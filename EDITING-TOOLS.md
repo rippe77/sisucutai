@@ -187,6 +187,8 @@ A cut length in the script can be seconds or music, such as `"2 bars"`, `"1 bar"
 "cuts": [[1, 12.4, "2 bars", "keys", [[0, 170, -20, 115], [1.5, 190, -18, 115], ["end", 215, -18, 110]], "Follow the turn."]]
 ```
 
+Use [event timing and playback controls](docs/FINISHING.md#time-the-action) to land an action inside a shot on a beat, downbeat or section change. Look for an existing `moments` result or choose a source timestamp from the frames. Check `checks.rhythm` and the marked preview frame. You can offset one cut to protect a movement without shifting later cuts.
+
 ## Published films
 
 ```powershell

@@ -41,13 +41,27 @@ When several rows apply, prioritise the action the shot is meant to explain. A h
 
 ## Direct the camera through time
 
+For new spherical films, start with [natural framing](docs/FINISHING.md) unless the brief or an earlier approved composition calls for a particular look. Adjust aim and pitch before adding width. Compare narrower alternatives for `wide_angle` warnings. Check the nearest pass, widest pose and first and last frames. Keep an extreme angle where the action needs the space or the editor wants the effect.
+
+Choose the projection once the rough cut identifies the subject and direction. Compare two or more lenses on representative moves before spending time on precise camera keys. Start with the same width, then try the best framing for each lens. Consider how the edges move across a pan, whether a face or a tree bends, and how the cut feels alongside the preceding shot. A dramatic lens can emphasise a jump or a reveal. Let it serve that moment. Write the choice in `shot_projections` and the reason in the cut. Review each format independently.
+
 1. For 360° footage, compare at least two directions at the same instant, then follow each through the action. Use an overhead reference to understand placement. Choose the final angle for the viewer. For ordinary footage, apply orientation once and work inside the recorded frame. Use a reviewed crop where supported or fit with deliberate padding. Never stretch.
 2. Start with a steady horizon and a held frame. Add the smallest smooth move that keeps the subject, lead room and action readable. Check yaw across ±180°, the projection seam, edge distortion, supports and obstructions. If a pan feels forced, try a different angle or a cut.
-3. Inspect the start, every key, the frames between keys, the fastest movement and the last usable frame. Widen first if the subject leaves the frame. If that makes the subject too small, adjust aim or timing, then consider another take.
+3. Inspect the start, every key, the frames between keys, the fastest movement and the last usable frame. Re-centre a drifting subject, then widen as needed. If that makes the subject too small, adjust timing or consider another take.
 4. A brief whiteout, splash or passing obstruction can be the peak. Check the frames before and after it. Hold the last reliable direction through the obstruction and show the reveal, or cut on the impact to a clear consequence. Trim persistent lens blockage, fog, seam artefacts or tracking jumps that obscure the story.
 5. Frame landscape and portrait independently. Reuse source timing and motion evidence. Choose yaw, pitch, field of view and title placement for each format. Check side clearance in portrait and headroom and foreground in landscape. A centre crop can lose the action.
 
 ## Cut, mix and check
+
+Plan a few [musical accents](docs/FINISHING.md#time-the-action) after the story works at normal speed. Listen to the score and compare its section changes with the best moments. Decide what should land on the beat. It could be the arrival of a new shot, contact with the ground, the onset of a shout or the first clear view after a cloud of spray. Check the frames and original sound around sensor estimates. Adjust the source time by hand when the visible contact is later. Save the choice in the shot reason.
+
+Give an approach time to build. Slow the part of a movement that would otherwise pass too quickly. Return to real time to feel the landing. Leave a breath after a surprise, carry a laugh across a beat or delay a cut to see the rider emerge. Resume the pulse on a later accent. Avoid repeating a ramp or zoom on every jump. Check a normal-speed version if the effect changes how impressive the action seems.
+
+Use a gradual push to draw attention to a face or a detail. Pull back to make room for a jump or reveal the terrain. A short change of scale can accent a hit. Review the edges, ski tips, faces and poles at the tightest point in both formats. Compare the sound and picture at normal viewing speed, especially if a zoom and a speed change coincide.
+
+Use the [colour and sound reports](docs/FINISHING.md) when finishing a requested film. Compare neighbouring shots before accepting a correction. Preserve the light of the scene and detail in the snow. Listen to the approach, impact and aftermath before choosing wind or noise reduction. Check shifted audio cuts against source permissions and the editor's decisions. Copy the same approved sound choices into both shapes.
+
+Recommend a palette based on the story, light and people in the actual footage. Put a short English description in `colour_intent`. Pick one representative shot for `colour_reference` and set its balance first. Compare other shots against that reference and against their neighbours. A snow film might keep bright textured snow, cool wooded shade, warm sun and recognisable jacket colours. A night sequence or sunset may call for a deliberate departure. Check the shared look with and without a LUT before choosing a strength. Keep the editor's preferred colour treatment across versions.
 
 - Preserve the editor's favourite shots and lines across revisions. Leave enough time for a spoken ending and the reaction after it. Keep useful camera sound such as movement, breathing, conversation and laughter. Lower music around these moments. Use suitable music with its source and credit recorded in the project.
 - For paired full cuts, keep story, duration, cut points and audio aligned unless the brief asks for a shorter or different version. Default to 4K in both formats. Keep pilots and previews separate.

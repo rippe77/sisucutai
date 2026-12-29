@@ -1,7 +1,7 @@
 """Describe a planned cut: camera variety, fast camera moves and earlier published use."""
 from collections import Counter
 
-from . import published
+from . import published, retime
 
 FAST = 90  # Degrees per second. Faster pans are hard to follow in a finished film.
 LOST = 800  # Milliseconds without a measurement, usually behind a snow cloud or a tree.
@@ -47,10 +47,12 @@ def pans(shot):
     keys = shot.get("keyframes", [])
     best = (0, 0)
     for a, b in zip(keys, keys[1:]):
-        speed = abs((b["yaw"]-a["yaw"]+180) % 360-180)/(b["offset_ms"]-a["offset_ms"])*1000
+        start = retime.output_ms(shot,a["offset_ms"])
+        end = retime.output_ms(shot,b["offset_ms"])
+        speed = abs((b["yaw"]-a["yaw"]+180) % 360-180)/(end-start)*1000
         # A smoothly eased segment peaks at 1.5 times its average speed.
         speed *= 1 if shot.get("ease") == "linear" else 1.5
-        best = max(best, (speed, a["offset_ms"]))
+        best = max(best, (speed, start))
     return best
 
 
@@ -58,6 +60,7 @@ def unmeasured(shot, points):
     """Find the longest time without a tracking measurement. The camera holds or drifts through it."""
     lo, hi = shot["source_in_ms"], shot["source_out_ms"]
     times = [lo, *(p[0] for p in points if lo <= p[0] <= hi), hi]
+    times = [lo+retime.output_ms(shot,t-lo) for t in times]
     return max(((b-a, a) for a, b in zip(times, times[1:])), key=lambda gap: gap[0])
 
 
@@ -67,7 +70,26 @@ def summary(cat, data):
     names = mounts(cat, data["project"], inv, shots)
     share, run = cameras(names, shots)
     warnings = []
+    rhythm = {}
+    angles, projections = {}, {}
+    wide = 135 if data["script"].get("aspect") == "9:16" else 200
     for shot in shots:
+        sid = shot["shot_id"]
+        details = {k:shot[k] for k in ("speed_curve","frame_sampling","sync_event","cut_offset_ms","zoom_keys")
+                   if k in shot}
+        if details:
+            rhythm[sid] = details
+        if "speed_curve" in shot:
+            fps = min(v for _,v,_ in shot["speed_curve"])*shot["source_fps"]
+            if fps < 29.95:
+                warnings.append(dict(shot_id=sid, issue="slow_motion_cadence", effective_fps=round(fps,2),
+                                     sampling=shot["frame_sampling"]))
+        widths = [k["fov"] for k in shot.get("keyframes", []) if "fov" in k]
+        if widths:
+            projections[shot["shot_id"]] = shot.get("projection", "stereographic")
+            angles[shot["shot_id"]] = dict(min_deg=min(widths), max_deg=max(widths))
+            if max(widths) >= wide:
+                warnings.append(dict(shot_id=shot["shot_id"], issue="wide_angle", horizontal_deg=max(widths)))
         speed, offset = pans(shot)
         if speed > FAST:
             warnings.append(dict(shot_id=shot["shot_id"], issue="fast_pan", degrees_per_s=round(speed),
@@ -82,5 +104,6 @@ def summary(cat, data):
     for i, cue in enumerate(data["script"].get("cues", []), 1):
         if cue[2] != "end" and cue[0]+cue[2] > total+.001:
             warnings.append(dict(cue=i, issue="music_cue_too_long", seconds=round(cue[0]+cue[2]-total, 2)))
-    return dict(seconds=total, cameras=share, longest_same_camera=run, warnings=warnings,
+    return dict(seconds=total, cameras=share, longest_same_camera=run, warnings=warnings, horizontal_fov=angles,
+                projections=projections, rhythm=rhythm,
                 published=published.reuse(cat, inv["assets"], shots, data["edit"], data["project"]))

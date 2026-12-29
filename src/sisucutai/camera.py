@@ -16,6 +16,17 @@ VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
 FIT = {"mode": "fit", "rotation_applied": True}
 REC709 = "format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709"
 EQUIRECT_PROJECTION = "equirect-projection-4"
+DEFAULT_PROJECTION = "stereographic"
+FOV_LIMITS = {"rectilinear": 145, "panini": 175, "fisheye": 220, "stereographic": 340}
+
+
+def check_projection(name, widths):
+    """Keep film optics within the native renderer's horizontal field of view limits."""
+    require(isinstance(name, str) and name in FOV_LIMITS,
+            "Choose rectilinear, panini, fisheye or stereographic.")
+    require(all(type(f) in (float, int) and 5 <= f <= FOV_LIMITS[name] for f in widths),
+            f"{name} requires horizontal angles from 5 to {FOV_LIMITS[name]} degrees.",
+            "Adjust the shot guide or choose another projection.")
 
 
 def view_map(a):
@@ -118,9 +129,10 @@ def yaw_steps(shot):
 LENS_PROFILES = ("auto", "bare", "guard", "nd")
 
 
-def shot_spec(media, keys, size, original, *, lens_profile="auto"):
+def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
     """Translate world-space keys into 0.6 output-frame curves at recording speed."""
     require(lens_profile in LENS_PROFILES, "Unknown X4 lens profile.")
+    check_projection(projection, (k["fov"] for k in keys))
     rate = Fraction(media["nominal_rate"])
     start = keys[0]["t"]
     fps = float(rate)
@@ -132,10 +144,9 @@ def shot_spec(media, keys, size, original, *, lens_profile="auto"):
         return [dict(frame=(k["t"]-start)*fps, value=k.get(name, 0), ease=k.get("ease", "smooth"))
                 for k in keys]
 
-    # Keep the existing stereographic optics, including wide views above 180 degrees.
     # Source time stays linear even when the camera rotation has smooth easing.
     return dict(version=1, recording=str(media["path"]), reference_frame="world",
-                width=size[0], height=size[1], projection="stereographic", lens_profile=lens_profile,
+                width=size[0], height=size[1], projection=projection, lens_profile=lens_profile,
                 frame_rate=dict(frames=rate.numerator, seconds=rate.denominator), duration_frames=count,
                 source_time_s=[dict(frame=i, value=start+i/fps, ease="linear") for i in (0, count)],
                 yaw_deg=channel("yaw"), pitch_deg=channel("pitch"), roll_deg=channel("roll"),
@@ -143,8 +154,8 @@ def shot_spec(media, keys, size, original, *, lens_profile="auto"):
                 sound="none" if original else "clip")
 
 
-def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto"):
-    spec = shot_spec(media, keys, size, original, lens_profile=lens_profile)
+def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
+    spec = shot_spec(media, keys, size, original, lens_profile=lens_profile, projection=projection)
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         shot = Path(tmp)/"shot.json"
         publish(shot, spec)
@@ -165,11 +176,15 @@ def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto"):
         require(facts.get("is_preview") and facts.get("source_quality") == "proxy",
                 "Expected a proxy preview.")
     return {k:facts[k] for k in ("decoder","encoder","verification","is_preview") if k in facts} | {
-        "lens_profile": lens_profile}
+        "lens_profile": lens_profile, "projection": projection}
 
 
-def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto"):
+def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto",
+           projection=DEFAULT_PROJECTION):
     require(a["kind"] in ("x4", "equirect") and a["mapping"]["verified"], "Unverified spherical input.")
+    if projection != DEFAULT_PROJECTION:
+        require(command == "reframe-clip", "Choose alternative projections in a film preview or render.")
+        check_projection(projection, (k["fov"] for k in keys))
     if a["kind"] == "equirect":
         require(lens_profile == "auto", "Explicit lens profiles apply only to X4 recordings.")
         from . import equirect
@@ -180,13 +195,15 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
             mosaic(images, labels, 4).save(path, quality=92)
             return {"projection": "four-directions"}
         if command == "reframe-clip":
-            equirect.clip(cfg, a, path, keys, size)
-            return {"projection": "equirectangular-stereographic", "decoder": "software"}
+            equirect.clip(cfg, a, path, keys, size, projection=projection)
+            return {"projection": "equirectangular-"+projection, "decoder": "software"}
         require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
         equirect.sheet(cfg, a, path, keys, times, size)
         return {"projection": "ffmpeg-v360"}
     if command == "reframe-clip" and cfg.nvidia:
-        return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original, lens_profile=lens_profile)
+        return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original,
+                           lens_profile=lens_profile, projection=projection)
+    require(projection == DEFAULT_PROJECTION, "Alternative X4 projections require the native video adapter.")
     require(lens_profile == "auto", "Explicit lens profiles require the native video adapter.")
     # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.
     source = a["path"] if original else a["proxy"]["path"]

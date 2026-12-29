@@ -20,6 +20,10 @@ Before selecting, framing, cutting or reviewing footage, read [EDITING.md](EDITI
 
 Choose the subject from the current activity and camera placement. Check the whole movement in each requested aspect ratio. Preserve previous cuts and their source observations. For an explicitly requested trip film use [TRIP-EDITS.md](TRIP-EDITS.md) for the production stages and optional NVDEC/NVENC settings. The 25-second draft instructions in the role files apply to the pilot.
 
+On new trip films, the editor directing the cut chooses the [virtual lens and colour treatment](docs/FINISHING.md). Use the brief and the movement in the shot to choose a projection. Compare alternatives on representative shots at preview time. Recommend a film look in plain language, choose a reference shot, check continuity across cuts and preserve intentional changes of light. A creative LUT is optional. Record the chosen look and unusual lens choices in the script and report.
+
+For films with music, listen for changes of section and choose where the action itself should meet an accent. Use [event sync, ramps and zooms](docs/FINISHING.md#time-the-action) selectively. Read `checks.rhythm`, verify the visible instant against the estimated sensor event and keep a complete movement or reaction through a beat when that serves the story. Check the original sound after a speed change. Preserve timing across paired formats.
+
 Deliver portrait videos in 4K (2160 × 3840) **under 2 GB** by default. [Check the finished file size](TRIP-EDITS.md#portrait-delivery) before handing it over. This size target applies only to portrait delivery.
 
 ## Project boundaries

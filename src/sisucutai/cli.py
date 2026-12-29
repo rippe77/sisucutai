@@ -199,9 +199,15 @@ def doctor(cfg):
         try:
             flag = "--version" if name.startswith("reframe360") else "-version"
             versions[name] = run([cfg.tool(name), flag], 10).decode(errors="replace").splitlines()[0]
-            if name == "reframe360":
+            if name == "reframe360" and not cfg.shared_video:
                 for cmd in ("list-clips", "inspect-sphere", "preview-reframe", "reframe-clip"):
                     run([cfg.tool(name), cmd, "--help"], 10)
+            if name == "reframe360_max" or (name == "reframe360" and cfg.shared_video):
+                for action in (("recording", "inspect"), ("shot", "preview"), ("clip", "export")):
+                    run([cfg.tool(name), *action, "--help"], 10)
+            if name == "reframe360_max":
+                require(b"GoPro MAX" in run([cfg.tool(name), "shot", "init", "--help"], 10),
+                        "Select a reframe360 build with GoPro MAX support.")
             if name == "reframe360_video":
                 help_text = run([cfg.tool(name), "clip", "export", "--help"], 10)
                 require(b"nvenc" in help_text and b"nvdec" in help_text, "Missing NVIDIA video options.")
@@ -221,6 +227,7 @@ def doctor(cfg):
         name, model_id = cfg.vision["model"], model(cfg)
     return dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
                 tools=cfg.tools, versions=versions, audio=audio_status(cfg),
+                gopro_max_available=flat and bool(versions.get("reframe360_max")),
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and
                 (not cfg.nvidia or bool(versions["reframe360_video"])),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],

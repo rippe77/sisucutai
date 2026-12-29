@@ -107,7 +107,7 @@ After the rough cut, the editor chooses a virtual lens for each spherical shot. 
 
 `compare_projections` takes two to four names and fixed angles per spherical shot. Each column in `projections-s01.jpg` follows the same camera move at five matching times. See `checks.projection_sheets` for the files. A comparison never changes the chosen view.
 
-Record the choice in `shot_projections` and the reason in the cut. Set the actual angles in the guide or camera keys. Every angle after tracking and widening must fit the selected lens. For example, when switching a 154° route view to a rectilinear lens, tighten the framing to 145° or less and review the ski tips. Alternative projections work on stitched spherical MP4 and the native NVIDIA X4 video path. Flat clips keep their existing framing.
+Record the choice in `shot_projections` and the reason in the cut. Set the actual angles in the guide or camera keys. Every angle after tracking and widening must fit the selected lens. For example, when switching a 154° route view to a rectilinear lens, tighten the framing to 145° or less and review the ski tips. Alternative projections work on native GoPro MAX, stitched spherical MP4 and the native NVIDIA X4 video path. Flat clips keep their existing framing.
 
 `compare_fov` accepts two to five distinct angles from 5° to 300° within the chosen lens limits. The preview renders the same move at each fixed width and places five moments side by side in `angles-s01.jpg`. Columns are widths. Rows follow time. First check whether changing the aim would keep the subject comfortably in the smaller view. Check movement before accepting a crop. Comparison clips are cached and do not enter the master.
 

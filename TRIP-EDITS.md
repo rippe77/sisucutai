@@ -72,7 +72,7 @@ The JSON script binds a numbered source list to its manifest digest. Each cut gi
 | `flat` | Use FFmpeg with upright fit and deliberate padding. |
 | `track` | Follow the focal subject on spherical or ordinary footage. Supply a [target or manual box](EDITING-TOOLS.md#following-a-subject). Inspect the preview for gaps, identity changes and clipping. |
 
-X4 yaw uses the world reference. A stitched MP4 uses the orientation of its exported panorama.
+X4 and [native GoPro MAX](GOPRO-MAX.md#native-gopro-max-56k) yaw use the world reference. A stitched MP4 uses the orientation of its exported panorama.
 
 For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]` with an optional fourth value for maximum yaw deviation from the guide. Tracking still needs usable measurements. Inspect each preview before accepting the camera path. Both formats can share physical measurements for the same source interval and tracking method.
 
@@ -177,7 +177,7 @@ backend = 'nvidia'
 reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
 ```
 
-Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360 0.6.4 and writes a temporary shot specification with world stabilisation, the selected projection (stereographic by default), separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. Still sheets use the existing 0.5.0 adapter to preserve their layout. Existing observations and tracking measurements remain reusable.
+Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360's 0.6 shot interface and writes a temporary shot specification with world stabilisation, the selected projection (stereographic by default), separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. For a [shared X4/MAX build](GOPRO-MAX.md#one-windows-build-for-x4-and-max), point `tools.reframe360` at the same executable. This also enables the modern still commands for X4 and hardware video rendering for MAX. Separate X4 still and video paths keep the legacy 0.5.0 still interface. Existing observations and tracking measurements remain reusable.
 
 For the final film, the FFmpeg under `[tools]` uses CUDA hardware decoding, CPU filters for the overlays and colour adjustments and H.264 NVENC with preset P6, high quality tuning and target quality 16. The same backend also applies to ordinary video segments and pilot drafts. The CLI reports configured tools and codecs in `doctor`. The real render checks the native response and records per-shot results in the revision's `render.json`. Inspect the encoded file separately with `--stage qa`.
 

@@ -1,6 +1,6 @@
 # SisuCutAI
 
-**Find the few seconds you need in hours of footage.** SisuCutAI is a Windows command-line tool for searching large video collections, choosing camera angles and cutting films from ordinary video, native Insta360 X4 recordings and stitched **360° MP4** panoramas. Describe what you are looking for to an agent, then review the source timestamps and frames it finds.
+**Find the few seconds you need in hours of footage.** SisuCutAI is a Windows command-line tool for searching large video collections, choosing camera angles and cutting films from ordinary video, native Insta360 X4 and [GoPro MAX 5.6K](GOPRO-MAX.md#native-gopro-max-56k) recordings and stitched **360° MP4** panoramas. Describe what you are looking for to an agent, then review the source timestamps and frames it finds.
 
 > Find the rider in a blue jacket just before the trail splits. Show me the approach, the turn and the exit. Check the forward and rear views. Keep the original sound.
 
@@ -94,7 +94,8 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
 | X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
-| 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. Export native GoPro `.360` files to MP4 first. |
+| GoPro MAX 5.6K originals | Requires the native MAX support in [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). [Configure a shared X4/MAX build or a separate MAX renderer](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
+| 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. |
 | Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | Optional colour looks | [Install the 26 InQik LUTs](docs/FINISHING.md#install-the-inqik-luts) for Rec.709 footage from the publisher's ZIP. |
@@ -165,7 +166,7 @@ Back up the private workspace and camera originals. Running setup without a sett
 | Try a small pilot with up to three recordings and 600 seconds | [Pilot guide](USAGE.md) |
 | Search, sample and track a subject | [Analysis and editing tools](EDITING-TOOLS.md) |
 | Use the separate dense analysis workflow | [Library guide](LIBRARY.md) |
-| Import 360° MP4 footage and confirm missing projection metadata | [360° MP4 guide](GOPRO-MAX.md) |
+| Import GoPro MAX originals or confirm 360° MP4 projection metadata | [360° MP4 guide](GOPRO-MAX.md) |
 | Choose shots, angles and timing | [Editing and framing](EDITING.md) |
 | Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
 | Finish a cut in DaVinci Resolve | [Export an OTIO timeline, individual MP4 clips and optional title and credit overlays](TRIP-EDITS.md#davinci-resolve-export) |

@@ -13,6 +13,7 @@ import uuid
 from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parents[2]
+SPHERICAL_KINDS = ("x4", "equirect", "gopro_max")
 
 
 class ScoutError(Exception):
@@ -123,7 +124,8 @@ class Config:
         configured = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if v}
         self.tools = {}
         for name in ("ffmpeg", "ffprobe", "reframe360"):
-            paths = [configured.get(name), *(p.with_name(name + ".exe") for p in configured.values())]
+            paths = [configured.get(name), *(p.with_name(name + ".exe") for k, p in configured.items()
+                                             if k != "reframe360_max" or name != "reframe360")]
             found = next((p for p in paths if p and p.is_file()), None) or shutil.which(name)
             self.tools[name] = str(found) if found else None
         render = self.settings["render"]
@@ -132,6 +134,22 @@ class Config:
         if self.nvidia:
             video = (base / render["reframe360_video"]).resolve()
             self.tools["reframe360_video"] = str(video) if video.is_file() else None
+        # A combined build provides the modern still, video and MAX commands.
+        maximum = configured.get("reframe360_max")
+        if maximum is None:
+            self.tools["reframe360_max"] = self.tools["reframe360"] if self.shared_video else None
+        else:
+            self.tools["reframe360_max"] = str(maximum) if maximum.is_file() else None
+
+    @property
+    def shared_video(self):
+        return self.nvidia and bool(self.tools["reframe360"]) and (
+            self.tools["reframe360"] == self.tools.get("reframe360_video"))
+
+    @property
+    def max_nvidia(self):
+        return self.nvidia and bool(self.tools["reframe360_max"]) and (
+            self.tools["reframe360_max"] == self.tools.get("reframe360_video"))
 
     @property
     def database_dir(self):
@@ -159,6 +177,8 @@ class Config:
 
     def render_id(self, kind):
         """Invalidate only video renders when the GPU pipeline changes."""
+        if kind == "gopro_max":
+            return digest("max-world-v2", fingerprint(Path(self.tool("reframe360_max"))), self.max_nvidia)
         if not self.nvidia:
             return "software"
         ff = Path(self.tool("ffmpeg"))

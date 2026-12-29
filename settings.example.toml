@@ -5,12 +5,14 @@ data_root = '.vs-data'
 profiles_dir = 'profiles'
 
 [tools]
+# Optional separate MAX renderer. Leave empty for a combined X4/MAX NVIDIA build.
+reframe360_max = ''
 reframe360 = '..\reframe360\dist\reframe360.exe'
 ffmpeg = '..\reframe360\dist\ffmpeg.exe'
 ffprobe = '..\reframe360\dist\ffprobe.exe'
 
 [render]
-# Choose nvidia on a supported Windows machine with the 0.6.4 video build.
+# With a combined 0.6 build, choose nvidia and set tools.reframe360 to the same path as reframe360_video.
 backend = 'software'
 reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
 

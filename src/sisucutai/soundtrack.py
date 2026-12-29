@@ -48,6 +48,12 @@ def plan(script, shots, assets, decisions, foreign):
         shot.update(audio_in_ms=lo, audio_out_ms=hi)
 
 
+def audible(script, shots):
+    """Shots whose camera sound is heard. Muted dialogue must not duck music or appear in subtitles."""
+    settings = script.get("shot_audio", {})
+    return [s for s in shots if not settings.get(s["shot_id"], {}).get("mute")]
+
+
 def span(shot):
     return shot.get("audio_in_ms", shot["source_in_ms"]), shot.get("audio_out_ms", shot["source_out_ms"])
 

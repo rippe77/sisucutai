@@ -448,10 +448,15 @@ def unexpected_freezes(shots, repeats):
         if run < 2:
             continue
         shot = next((s for s in shots if round(s["timeline_in_ms"]*.03) <= frame < round(s["timeline_out_ms"]*.03)), {})
-        if "speed_curve" not in shot or shot["frame_sampling"] != "frames":
+        if "speed_curve" not in shot:
             return True
         end = frame*1000/30-shot["timeline_in_ms"]
-        span = retime.source_ms(shot,end)-retime.source_ms(shot,end-run*1000/30)
-        if span*shot["source_fps"] >= 999.999:
+        start, limit = end-run*1000/30, 999.999
+        if shot["frame_sampling"] != "frames":
+            # Interpolation has nothing to move towards when the recording ends at the cut.
+            # Allow only that short hold. Measure from its first repeat to the end of the shot.
+            start, end, limit = start+1000/30, retime.duration_ms(shot), 1500
+        span = retime.source_ms(shot,end)-retime.source_ms(shot,start)
+        if span*shot["source_fps"] >= limit:
             return True
     return False

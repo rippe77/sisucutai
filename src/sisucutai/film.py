@@ -352,8 +352,7 @@ def plan(cat, project, script, edit, revision):
         data["source_manifest"] = inv["id"]
     if duck_db or script.get("subtitles"):
         from . import audio
-        audible = [s for s in shots if not script.get("shot_audio",{}).get(s["shot_id"],{}).get("mute")]
-        data["speech"] = audio.timeline(cat, inv, audible)
+        data["speech"] = audio.timeline(cat, inv, soundtrack.audible(script, shots))
         if script.get("subtitles"):
             audio.subtitles(folder, data["speech"])
     publish(folder/"plan.json", data)
@@ -402,7 +401,7 @@ def clips(cat, data, original=False):
         if cfg.nvidia:
             key = digest(key, engines[a["kind"]])
         if change or zoom:
-            key = digest(key, "playback-v1", shot.get("speed_curve"), shot.get("frame_sampling"),
+            key = digest(key, "playback-v2", shot.get("speed_curve"), shot.get("frame_sampling"),
                          shot.get("zoom_keys"), length)
         path = cache(cfg)/(key+".mp4")
         cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
@@ -410,15 +409,19 @@ def clips(cat, data, original=False):
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
+            spare = retime.lookahead_ms(shot, a["range"][1]) if change else 0
             if a["kind"] in ("x4", "equirect"):
                 # Project the real source frames first, including native high frame rates.
                 native = tmp.with_suffix(".source.mp4") if change else tmp
+                keys = camera.recording_times(shot)
+                if spare:
+                    keys.append(dict(keys[-1], t=(shot["source_out_ms"]+spare)/1000))
                 try:
-                    facts = camera.native(cfg, a, "reframe-clip", native, camera.recording_times(shot),
+                    facts = camera.native(cfg, a, "reframe-clip", native, keys,
                                           size=size, original=original, lens_profile=profile, projection=projection)
                     if change:
                         stream = next(s for s in cfg.probe(native)["streams"] if s["codec_type"] == "video")
-                        require(abs(float(stream["duration"])-source_length) < .09, "Wrong projection duration.")
+                        require(abs(float(stream["duration"])-source_length-spare/1000) < .09, "Wrong projection duration.")
                         cfg.ff(*cfg.decode_args(), "-i", native, "-vf", retime.playback_filter(shot),
                                "-an", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", tmp, timeout=1800)
                 finally:
@@ -432,20 +435,20 @@ def clips(cat, data, original=False):
                 if change:
                     filters += retime.playback_filter(shot)+","
                 if zoom:
-                    filters += ("" if change else "fps=30,")+retime.zoom_filter(shot,width,height)
+                    filters += ("" if change else retime.output_clock(shot)+",")+retime.zoom_filter(shot,width,height)
                     if matrix:
                         filters += f",scale=iw:ih{matrix}"
                 else:
                     filters += (f"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2{matrix},"
                                 f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30")
-                source_limit = ["-t",source_length] if change else []
+                source_limit = ["-t",source_length+spare/1000] if change else []
                 cfg.ff(*cfg.decode_args(), "-ss", shot["source_in_ms"]/1000, *source_limit,
                        "-i", a["path"], "-t", length, "-vf", filters+tags,
                        "-an", *cfg.encode_args(), "-pix_fmt", "yuv420p", "-y", tmp, timeout=1800)
             stream = next(s for s in cfg.probe(tmp)["streams"] if s["codec_type"] == "video")
             require(abs(float(stream["duration"])-length) < .09, "Wrong native duration.")
             if change or zoom:
-                require(int(stream["nb_frames"]) == round(length*30), "Playback frame count mismatch.")
+                require(int(stream["nb_frames"]) == retime.frames(retime.duration_ms(shot)), "Playback frame count mismatch.")
                 facts.update(playback_frames=int(stream["nb_frames"]), sampling=shot.get("frame_sampling","frames"))
             require(not original or (stream["width"],stream["height"]) == size, "Original dimensions mismatch.")
             if cfg.nvidia:

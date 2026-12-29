@@ -78,7 +78,7 @@ The camera sound follows the same speed and pitch changes. Music keeps its tempo
 | `blend` | Blend adjacent frames for smoother motion. Look for double edges. |
 | `motion` | Estimate motion between frames. Inspect poles, spray, trees and crossing subjects for distorted edges. The CPU filter can take considerable time at 4K. |
 
-Interpolation is optional on speed changes and runs only when more frames are needed. Spherical footage is projected at recording speed first. Preview and master apply the chosen timing after projection. Recheck `slow_motion_cadence` warnings on the decoded output, especially with variable frame rates.
+Interpolation is optional on speed changes and runs only when more frames are needed. It reads a few recorded frames past the cut so that movement continues to the last picture. Those frames are not shown. Leave about 0.2 seconds of recording after the cut. Otherwise the last recorded frame is held briefly. Spherical footage is projected at recording speed first. Preview and master apply the chosen timing after projection. Recheck `slow_motion_cadence` warnings on the decoded output, especially with variable frame rates.
 
 ### Zoom with a purpose
 

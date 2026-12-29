@@ -1,11 +1,13 @@
 """Clock, rhythmic sync and playback proofs on generated footage."""
+import json
+from types import SimpleNamespace
 import wave
 
 import numpy as np
 from PIL import Image
 import pytest
 
-from sisucutai import audio, feedback, film, finish, inventory, moments, music, retime, soundtrack
+from sisucutai import audio, cli, feedback, film, finish, inventory, moments, music, retime, soundtrack
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, load
 
 
@@ -102,6 +104,51 @@ def test_only_allow_repeats_that_fit_slow_frame_cadence():
     assert finish.unexpected_freezes(film.compile_shots(source(),script()),[1,2])
 
 
+@pytest.mark.parametrize("mode",["blend","motion"])
+def test_interpolated_shot_may_only_hold_its_last_recorded_frame(mode):
+    two = script(shot_speed=dict(s01=.25),frame_sampling=dict(s01=mode))
+    two["cuts"] = two["cuts"]+[[1,5,1,"flat",[],"Next"]]
+    shots = film.compile_shots(source(),two)
+    assert not finish.unexpected_freezes(shots,[57,58,59])
+    assert finish.unexpected_freezes(shots,[27,28,29])
+    assert not finish.unexpected_freezes(shots,[57,58])
+    assert finish.unexpected_freezes(shots,[53,54])
+    assert finish.unexpected_freezes(shots,list(range(53,60)))
+    assert finish.unexpected_freezes(shots,[58,59,60,61])
+
+
+def test_lookahead_serves_interpolation_and_stays_in_the_recording():
+    def shot(**kw):
+        return film.compile_shots(source(),script(**kw))[0]
+    slow = shot(shot_speed=dict(s01=.5),frame_sampling=dict(s01="motion"))
+    assert slow["source_out_ms"] == 2000
+    assert [retime.lookahead_ms(slow,stop) for stop in (10000,2050,2000)] == [133,50,0]
+    assert retime.lookahead_ms(shot(shot_speed=dict(s01=.5)),10000) == 0
+    assert retime.lookahead_ms(shot(shot_speed=dict(s01=2),frame_sampling=dict(s01="blend")),10000) == 0
+    assert retime.lookahead_ms(shot(),10000) == 0
+
+
+def test_muted_dialogue_stays_out_of_subtitles_made_after_planning(tmp_path,monkeypatch):
+    config = script(shot_audio=dict(s02=dict(mute=True)))
+    config["cuts"] = [[1,t,1,"flat",[],""] for t in (0,3)]
+    inv = source()
+    shots = film.compile_shots(inv,config)
+    folder = tmp_path/"v001"
+    folder.mkdir()
+    for path in (folder/"plan.json",tmp_path/"script.json"):
+        path.write_text(json.dumps(dict(script=config,shots=shots) if path.name=="plan.json" else config))
+    monkeypatch.setattr(film,"inventory_for_plan",lambda *_:inv)
+    monkeypatch.setattr(cli.providers,"resolve",lambda *_,**kw:False)
+    monkeypatch.setattr(audio,"cached",lambda *_:dict(speech=[dict(start_ms=200,end_ms=700,text="Heard"),
+                                                             dict(start_ms=3200,end_ms=3700,text="Muted")]))
+    cat = SimpleNamespace(edit_dir=lambda *_:tmp_path)
+    args = SimpleNamespace(command="film",project="p",edit="e",stage="subtitles",revision=1,
+                           script=tmp_path/"script.json")
+    cli.dispatch(cat,args)
+    text = (folder/"subtitles.srt").read_text()
+    assert "Heard" in text and "Muted" not in text
+
+
 @pytest.fixture
 def cfg(tmp_path):
     cfg = Config(ROOT/"settings.example.toml")
@@ -130,6 +177,67 @@ def test_flat_zoom_follows_chosen_centre(cfg):
                  "-vf",retime.zoom_filter(shot,160,90),"-pix_fmt","gray","-f","rawvideo","-")
     frames = np.frombuffer(raw,np.uint8).reshape(-1,90,160)
     assert len(frames)==60 and 120 < frames[0].mean() < 135 and frames[-1].mean()>240
+
+
+@pytest.fixture
+def cut(cfg,monkeypatch):
+    """Render one flat or spherical cut and list the output frames that repeat."""
+    cat = Catalog(cfg)
+    movies = {}
+
+    def render(kind="flat",start=.5,length=2,rate="30000/1001",**controls):
+        if kind not in movies:
+            movies[kind] = cfg.root/f"{kind}.mp4"
+            size = "320x160" if kind=="equirect" else "320x180"
+            cfg.ff("-f","lavfi","-i",f"testsrc2=s={size}:r={rate}:d=4","-c:v","libx264",movies[kind])
+        a = dict(inventory.inspect(cfg,movies[kind]),kind=kind,asset_id="a",mapping=dict(verified=True),
+                 sha256=kind,creation_time=None)
+        a["range"] = [0,a["duration_ms"]]
+        # Flat previews use a third of this size. Smaller pictures hide repeats under encoder noise.
+        monkeypatch.setitem(film.HD,"16:9",(320,180) if kind=="equirect" else (960,540))
+        inv = dict(id="m",assets=dict(a=a))
+        monkeypatch.setattr(film,"inventory_for_plan",lambda *_,**kw:inv)
+        config = script(aspect="16:9",**controls)
+        mode,guide = ("keys",[[0,0,0,110],["end",40,0,110]]) if kind=="equirect" else ("flat",[])
+        config["cuts"] = [[1,start,length,mode,guide,"Action"]]
+        shots = film.compile_shots(inv,config)
+        if kind=="equirect":
+            shots[0].update(keyframes=film.steer(shots[0],False,[]),ease="smooth")
+        data = dict(script=config,shots=shots,project="p",edit="e",revision=1)
+        raw = cfg.ff("-i",film.clips(cat,data)[0],"-vf","scale=96:54","-pix_fmt","gray","-f","rawvideo","-")
+        frames = np.frombuffer(raw,np.uint8).reshape(-1,54,96).astype(int)
+        still = np.abs(np.diff(frames,axis=0)).mean((1,2)) < .1
+        return shots,len(frames),(np.flatnonzero(still)+1).tolist()
+
+    yield render
+    cat.db.close()
+
+
+@pytest.mark.parametrize("length",[1.15,1.25,1.55,2.15,2.35,2.75])
+def test_zoom_without_speed_change_renders_half_frame_lengths(cut,length):
+    _,count,_ = cut(length=length,flat_zooms=dict(s01=[[0,1,.5,.5],["end",1.4,.6,.5]]))
+    assert count == int(length*30+.5+1e-6)
+
+
+@pytest.mark.parametrize("length",[1.25,2.05])
+def test_speed_change_renders_half_frame_lengths(cut,length):
+    _,count,_ = cut(length=length,shot_speed=dict(s01=.5))
+    assert count == int(length*30+.5+1e-6)
+
+
+@pytest.mark.parametrize("kind",["flat","equirect"])
+@pytest.mark.parametrize("mode,speed",[("blend",.25),("motion",.25),("blend",[[0,1],[1,.5],["end",.5]])])
+def test_interpolated_slow_motion_moves_until_the_cut(cut,kind,mode,speed):
+    shots,count,still = cut(kind,shot_speed=dict(s01=speed),frame_sampling=dict(s01=mode))
+    assert count == 60 and not still
+    assert not finish.unexpected_freezes(shots,still)
+
+
+@pytest.mark.parametrize("mode",["blend","motion"])
+def test_slow_motion_that_uses_the_last_recorded_frame_passes_the_freeze_check(cut,mode):
+    shots,count,still = cut(start=3.5,shot_speed=dict(s01=.25),frame_sampling=dict(s01=mode))
+    assert count == 60 and still == [57,58,59]
+    assert not finish.unexpected_freezes(shots,still)
 
 
 def test_stitched_slow_motion_sync_and_zoom_in_same_plan(cfg,tmp_path,monkeypatch):

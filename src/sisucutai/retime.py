@@ -135,26 +135,48 @@ def audio(samples, shot):
     return result
 
 
+def frames(ms):
+    """Output frames in a shot at 30 fps. Round halves up, as FFmpeg does for a time limit."""
+    return (ms*3+50)//100
+
+
+def output_clock(shot):
+    """Sample exactly the shot's frames at 30 fps. Repeat the last one if a recording ends just short."""
+    return (f"fps=30,tpad=stop_mode=clone:stop_duration=0.25,trim=end_frame={frames(duration_ms(shot))},"
+            "setpts=N/(30*TB)")
+
+
+def interpolated_fps(shot):
+    """The rate needed to fill the slowest part, or None when the recorded frames suffice."""
+    if shot.get("frame_sampling", "frames") == "frames":
+        return None
+    fps = math.ceil(30/min(v for _,v,_ in shot["speed_curve"]))
+    return fps if fps > shot["source_fps"] else None
+
+
+def lookahead_ms(shot, stop):
+    """Recording to read past the cut, up to stop. The last pictures need a later frame to move towards."""
+    if not interpolated_fps(shot):
+        return 0
+    return max(0, min(round(4000/shot["source_fps"]), stop-shot["source_out_ms"]))
+
+
 def playback_filter(shot):
     """Retimestamp native frames before sampling the output clock at 30 fps."""
     curve = shot["speed_curve"]
-    mode = shot["frame_sampling"]
     filters = ["settb=AVTB", "setpts=PTS-STARTPTS"]
-    # Supply lookahead only from this shot. Never invent frames across a cut.
+    # Hold the last frame if the recording ends here. The output clock drops anything past the cut.
     filters.append("tpad=stop_mode=clone:stop_duration=0.25")
-    if mode != "frames":
-        fps = math.ceil(30/min(v for _,v,_ in curve))
-        if fps > shot["source_fps"]:
-            filters.append(f"framerate=fps={fps}" if mode == "blend" else f"minterpolate=fps={fps}:mi_mode=mci")
+    if fps := interpolated_fps(shot):
+        filters.append(f"framerate=fps={fps}" if shot["frame_sampling"] == "blend"
+                       else f"minterpolate=fps={fps}:mi_mode=mci")
     b,w,end = curve[-1]
     expr = f"({b}+(T*1000-{end:.12g})/{w:.12g})"
     for (a,v,s), (b,w,end) in reversed(list(zip(curve,curve[1:]))):
         d = f"(T*1000-{s:.12g})"
         inside = f"{v*v:.12g}+({2*(w-v)/(b-a):.12g})*{d}"
         expr = f"if(lt(T*1000,{end:.12g}),{a}+2*{d}/({v:.12g}+sqrt(max(0,{inside}))),{expr})"
-    count = round(curve[-1][0]*.03)
-    filters.extend(["settb=AVTB", f"setpts='{expr}/1000/TB'", "fps=30", "tpad=stop_mode=clone:stop_duration=0.25",
-                    f"trim=end_frame={count}", "setpts=N/(30*TB)"])
+    filters.extend(["settb=AVTB", f"setpts='{expr}/1000/TB'", output_clock(shot)])
     return ",".join(filters)
 
 

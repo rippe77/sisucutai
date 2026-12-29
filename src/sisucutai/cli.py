@@ -282,12 +282,13 @@ def dispatch(cat, args):
     if cmd == "film":
         from . import film
         if args.stage == "subtitles":
-            from . import audio
+            from . import audio, soundtrack
             folder = cat.edit_dir(p,e)/f"v{args.revision:03d}"
             data = load(folder/"plan.json")
             inv = film.inventory_for_plan(cat, data)
             require(data["script"] == load(args.script), "Choose a matching plan and script.")
-            cues = data["speech"] if "speech" in data else audio.timeline(cat, inv, data["shots"])
+            cues = (data["speech"] if "speech" in data else
+                    audio.timeline(cat, inv, soundtrack.audible(data["script"], data["shots"])))
             return audio.subtitles(folder, cues)
         folder, data = film.plan(cat, p, load(args.script), e, args.revision)
         if args.stage == "preview":

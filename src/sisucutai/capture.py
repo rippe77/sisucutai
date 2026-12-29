@@ -5,6 +5,7 @@ import re
 import struct
 import uuid
 
+from . import gpmf
 from .core import ScoutError, digest, fingerprint
 
 VERSION = 2
@@ -137,19 +138,13 @@ def gopro_header(path):
                     yield f.read(start-body)
 
     def settings(data, depth=0):
-        pos = 0
-        while pos+8 <= len(data):
-            key, typ, size, count = struct.unpack_from(">4scBH", data, pos)
-            pos += 8
-            n = size*count
-            if not n or pos+n > len(data):
+        for key, typ, _, _, value in gpmf.fields(data, partial=True):
+            if not value:
                 return
-            value = data[pos:pos+n]
-            pos += (n+3) & ~3
             if key in (b"DEVC", b"STRM") and depth < 3:
                 yield from settings(value, depth+1)
             elif typ == b"c" and key in (b"CASN", b"MINF"):
-                yield key, value.rstrip(b"\0 ")
+                yield key, bytes(value).rstrip(b"\0 ")
 
     with path.open("rb") as f:
         for data in boxes(0, f.seek(0, 2), (b"moov", b"udta", b"GPMF")):
@@ -163,15 +158,9 @@ def gopro_header(path):
 def gopro(data):
     """Find the first scaled GPS5 or GPS9 fix inside GPMF device streams."""
     def entries(chunk, depth):
-        i, scale, fix = 0, (), 0
-        while i+8 <= len(chunk):
-            key, typ, size, count = struct.unpack_from(">4scBH", chunk, i)
-            i += 8
-            n = size*count
-            if i+n > len(chunk):
-                return
-            body = chunk[i:i+n]
-            i += (n+3) & ~3
+        scale, fix = (), 0
+        for key, typ, size, count, body in gpmf.fields(chunk, partial=True):
+            n = len(body)
             if key in (b"DEVC", b"STRM") and depth < 3:
                 yield from entries(body, depth+1)
             elif key == b"GPSF" and n in (1, 2, 4):
@@ -184,7 +173,7 @@ def gopro(data):
                     if lock in (2, 3):
                         lat, lon, alt = struct.unpack_from(">iii", body, j)
                         yield point(lat/scale[0], lon/scale[1], alt/scale[2] if lock == 3 else None, "GoPro GPS")
-    return next((p for p in entries(memoryview(data), 0) if p), None)
+    return next((p for p in entries(data, 0) if p), None)
 
 
 def camera_info(path):

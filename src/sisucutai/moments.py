@@ -104,9 +104,13 @@ def update(cat, project, asset=None, tick=None):
                 problem(a, "motion", ScoutError("OFFLINE", online[a["asset_id"]]))
                 continue
             try:
-                samples = motion.read(a)
+                samples = motion.read(a, cat.cfg)
+                found = motion.detect(samples) if samples else []
+                # The impact and action windows can outlast a very short recording.
+                for event in found:
+                    event["end_ms"] = min(event["end_ms"], a["duration_ms"])
                 save(cat, a, "motion", f"{samples.source} motion sensor" if samples else "no motion sensor data",
-                     motion.detect(samples) if samples else [], span=(0, a["duration_ms"]))
+                     found, span=(0, a["duration_ms"]))
                 computed["motion"] += 1
             except Exception as exc:  # An unknown trailer must not stop the import.
                 problem(a, "motion", exc)

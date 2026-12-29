@@ -1,6 +1,6 @@
 """Local estimates of jumps, impacts, g-force, speed changes and still spans from the motion sensor.
 
-A reader returns raw samples on the video clock. The detectors know nothing about the camera.
+A reader returns 1 kHz samples on the video clock. The detectors know nothing about the camera.
 To support another camera, write a reader that returns Samples and add it to READERS.
 """
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ import struct
 
 import numpy as np
 
+from . import gpmf
 from .core import require
 
 VERSION = "1"
@@ -95,19 +96,26 @@ def insta360(path):
                    values[:, :3]*(ranges[1]/32768), values[:, 3:]*(math.radians(ranges[2])/32768))
 
 
-# Asset kind and reader. Kinds without a reader are reported as having no supported sensor data.
-READERS = {"x4": (insta360,)}
+def x4(asset, cfg):
+    samples = insta360(Path(asset["path"]))
+    return resample(samples) if samples else None
 
 
-def read(asset):
-    for reader in READERS.get(asset["kind"], ()):
-        if samples := reader(Path(asset["path"])):
-            return resample(samples)
-    return None
+def gopro_max(asset, cfg):
+    times, accel, gyro = gpmf.max_motion(cfg, asset)
+    return Samples("GoPro MAX", times, accel / G, gyro)
+
+
+READERS = {"x4": x4, "gopro_max": gopro_max}
+
+
+def read(asset, cfg=None):
+    reader = READERS.get(asset["kind"])
+    return reader(asset, cfg) if reader else None
 
 
 def resample(s):
-    """Put every camera on the same 1 kHz grid."""
+    """Interpolate sensors that share a sampling clock onto the 1 kHz grid."""
     keep = np.flatnonzero(np.diff(s.t, prepend=-np.inf) > 0)
     require(len(keep) > 1 and np.isfinite(s.accel).all() and np.isfinite(s.gyro).all(), "Invalid motion samples.")
     t = s.t[keep]

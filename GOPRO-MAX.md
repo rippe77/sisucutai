@@ -24,9 +24,26 @@ Check `max_source_quality` in the film preview result or `preview.json` for each
 
 Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. Choose the [projection and field of view](docs/FINISHING.md#choose-the-projection-at-the-first-framing-preview) for each shot. The default is stereographic. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately. SisuCutAI detects NVENC for video previews and exports and NVDEC for original exports. Missing hardware support falls back to software.
 
-For an existing test project, keep the previous revisions. Older camera-relative yaw keys include corrections for body movement. Review the subject again in the new world view and author a new script and revision. The catalogue retains the asset ID and raw scalar measurements. Projected evidence and renders have separate cache keys. The X4 jump and impact detector does not read MAX telemetry.
+For an existing test project, keep the previous revisions. Older camera-relative yaw keys include corrections for body movement. Review the subject again in the new world view and author a new script and revision. The catalogue retains the asset ID and raw scalar measurements. Projected evidence and renders have separate cache keys.
 
-Run `python -m pytest -q tests/test_max_import.py tests/test_max_camera.py tests/test_max_scout.py tests/test_max_providers.py` for offline adapter checks. For real footage inspect the rendered join, the fastest pan, both sides of each cut, any gravity warnings and the final sound. The film folder includes per-shot verification in `render.json`. A 4K output frame does not increase the detail captured in a narrow field of view.
+Run `python -m pytest -q tests/test_max_import.py tests/test_max_motion.py tests/test_max_camera.py tests/test_max_scout.py tests/test_max_providers.py` for offline adapter checks. For real footage inspect the rendered join, the fastest pan, both sides of each cut, any gravity warnings and the final sound. The film folder includes per-shot verification in `render.json`. A 4K output frame does not increase the detail captured in a narrow field of view.
+
+### Check MAX motion on a ski run
+
+Use an original 5.6K `.360` file with a known jump or impact. Note the event time in the original and where the camera was mounted. A steady section is useful for checking false alarms. Follow [the local import steps](#check-the-import-locally) with the MAX-capable build, then run these commands with the same project ID.
+
+```powershell
+& $cut --json moments --project $project --kind jump --kind impact --limit 50
+& $cut --json moments --project $project --kind g_force --kind surge --kind action --kind still
+```
+
+For an existing library, run `& $cut --json moments --project $project --update` first. Add `--asset $assetId` to restrict the update to one recording. This fills in missing detector results locally and preserves earlier visual analysis.
+
+- For a fresh import of one MAX original, expect `data.moments.computed.motion` to be 1 and `data.moments.failed` to be empty. A repeat import reuses the saved run. An empty event list can be valid.
+- Check `data.items[].source.input` for `GoPro MAX motion sensor`. Compare `start_ms` and `end_ms` with the original video. For jumps, also compare `air_s` and `landing_g`. An impact means strong shaking. A moving pole or a hard landing can produce one without a fall.
+- For feedback, report the mount, frame rate, expected event times, reported times, missed events and false alarms. Omit private paths, serial numbers, GPS data and footage.
+
+The [reader](src/sisucutai/gpmf.py) extracts the original's [GPMF](https://github.com/gopro/gpmf-parser) data track with FFmpeg. It applies the scale and axis calibration to `ACCL` and `GYRO`, aligns each stream to the first `CORI` timestamp with reframe360's 10 ms picture delay and uses only the verified video range. The [same detectors as X4](EDITING-TOOLS.md#moments-found-on-import) then estimate events. An LRV or a stitched MP4 alone cannot supply this MAX analysis. Missing or invalid sensor data appears in the motion failure list for an indexed recording.
 
 ## Choose a stitched recording
 

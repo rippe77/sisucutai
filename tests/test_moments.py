@@ -245,7 +245,7 @@ def test_shout_evidence_affects_ranking_and_distinct_cues_without_losing_hits(li
 
 def test_sensor_problem_does_not_stop_the_import(library, monkeypatch):
     cat, a = library
-    monkeypatch.setattr(motion, "READERS", {"x4": (lambda path: 1/0,)})
+    monkeypatch.setattr(motion, "READERS", {"x4": lambda asset, cfg: 1/0})
     result = moments.update(cat, "p", "x4-a")
     assert result["computed"] == dict(sound=1)
     assert result["failed"] == [dict(asset_id="x4-a", part="motion", reason="ZeroDivisionError")]

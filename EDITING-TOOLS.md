@@ -41,7 +41,7 @@ For a new film script, add "duck_db": 9 to lower the music by 9 dB during speech
 
 ## Moments found on import
 
-`index` and pilot `scan` measure new recordings locally. They read the motion sensor data from Insta360 X4 originals and the sound of every recording. No images leave the computer and no visual analysis starts. Two hours of X4 footage took about 30 seconds on the test computer.
+`index` and pilot `scan` measure new recordings locally. They read motion sensor data from Insta360 X4 `.insv` and GoPro MAX 5.6K `.360` originals and the sound of every recording. No images leave the computer and no visual analysis starts. Two hours of X4 footage took about 30 seconds on the test computer.
 
 ```powershell
 & $cut --json moments --project $projectId --kind jump --limit 10
@@ -49,7 +49,7 @@ For a new film script, add "duck_db": 9 to lower the music by 9 dB during speech
 & $cut --json moments --project $projectId --update
 ```
 
-The last command fills in results for footage imported with an earlier version. It leaves visual observations alone.
+The last command fills in results for footage imported with an earlier version. Add `--asset $assetId` to update just one recording. Existing visual observations stay intact. See [the MAX field test](GOPRO-MAX.md#check-max-motion-on-a-ski-run) for timing checks.
 
 | Kind | What it suggests | Saved measurements |
 |---|---|---|
@@ -72,7 +72,7 @@ The last command fills in results for footage imported with an earlier version. 
 
 Results belong to the content of the recording, so other projects and edits reuse them. The `detections` table stores the origin of every run: recording hash, detector and version, measured signal, sound model, thresholds, analysed range and time. The `moments` table refers to it. A changed detector adds a new run and keeps the earlier one as history. See [the catalogue tables](USAGE.md#catalogue-tables).
 
-**To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader returns acceleration in g, rotation in rad/s and times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. Only X4 files have been verified so far.
+**To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader receives the asset and configuration. It returns acceleration in g and angular velocity in rad/s on a 1 kHz grid, with times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. The X4 and MAX readers have been checked with camera originals. The MAX checks used a non-skiing recording and synthetic events.
 
 ## Adaptive visual scouting
 

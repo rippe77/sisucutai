@@ -156,7 +156,7 @@ Back up the private workspace and camera originals. Running setup without a sett
 | Import 360° MP4 footage and confirm missing projection metadata | [360° MP4 guide](GOPRO-MAX.md) |
 | Choose shots, angles and timing | [Editing and framing](EDITING.md) |
 | Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
-| Finish a cut in DaVinci Resolve | [Export an OTIO timeline and individual MP4 clips on request](TRIP-EDITS.md#davinci-resolve-export) |
+| Finish a cut in DaVinci Resolve | [Export an OTIO timeline, individual MP4 clips and optional title and credit overlays](TRIP-EDITS.md#davinci-resolve-export) |
 
 ## Development
 

@@ -2,9 +2,11 @@
 from pathlib import Path
 import wave
 
+import numpy as np
+from PIL import Image
 import pytest
 
-from sisucutai import cli, film, inventory, timeline
+from sisucutai import cli, film, finish, inventory, timeline
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, load, publish
 
 
@@ -46,6 +48,44 @@ def test_bad_handles(seconds):
         timeline.export(None, "p", "e", 1, seconds)
 
 
+def test_generated_graphics_overlap_without_moving_either_card(tmp_path, monkeypatch):
+    cfg = Config(ROOT/"settings.example.toml")
+    cfg.root = tmp_path
+    work = tmp_path/"resolve"
+    work.mkdir()
+    recorded = []
+
+    def generate(size, path, text, closing=False):
+        recorded.append((path.name, text, closing))
+        Image.new("RGBA", size, (0,0,0,128)).save(path)
+
+    def render(cfg, card, output, size, total):
+        path, start, end = card
+        assert path.is_file() and size == (180,320)
+        return round(start*30), round((end-start)*30)
+
+    monkeypatch.setattr(finish,"ridge_card",generate)
+    monkeypatch.setattr(timeline,"render_card",render)
+    script = dict(title_style="ridge", title=["A","B","C"], end_card=["D","E","F"],
+                  title_time=[0,1.5], credit_time=[1,2], aspect="9:16")
+    data = dict(script=script, shots=[dict(timeline_out_ms=2000)], size=[180,320])
+    top, credits = timeline.graphics(cfg,data,work,work,60)
+    assert recorded == [("title.png",script["title"],False), ("credit.png",script["end_card"],True)]
+    assert [t["name"] for t in (top,credits)] == ["Graphics","Credits"]
+    assert [c["source_range"]["duration"]["value"] for c in top["children"]] == [45,15]
+    assert [c["source_range"]["duration"]["value"] for c in credits["children"]] == [30,30]
+    assert credits["children"][0]["OTIO_SCHEMA"] == "Gap.1"
+
+
+def test_broken_graphics_sequence_is_rejected(tmp_path):
+    cfg = Config(ROOT/"settings.example.toml")
+    cfg.root = tmp_path
+    for i in [0,2]:
+        Image.new("RGBA", (320,180)).save(tmp_path/f"{i:04d}.png")
+    with pytest.raises(ScoutError, match="consecutive"):
+        timeline.render_card(cfg,(tmp_path,0,1),tmp_path/"title.mov",(320,180),30)
+
+
 def test_timeline(tmp_path, monkeypatch):
     cfg = Config(ROOT/"settings.example.toml")
     cfg.root = tmp_path/"local työ"
@@ -57,12 +97,20 @@ def test_timeline(tmp_path, monkeypatch):
     cfg.ff("-f","lavfi","-i","testsrc2=s=320x180:r=60:d=6","-f","lavfi","-i","sine=frequency=440:duration=6",
            "-c:v","libx264","-c:a","aac",root/"example.mp4")
     cfg.ff("-f","lavfi","-i","sine=frequency=220:duration=4",cfg.root/"track.wav")
+    (cfg.root/"animation").mkdir()
+    opacity = [0,64,128,192,255,0]
+    for i, alpha in enumerate(opacity):
+        Image.new("RGBA", (320,180), (255,0,0,alpha)).save(cfg.root/"animation"/f"{i:04d}.png")
+    credit = Image.new("RGBA", (320,180))
+    credit.paste((0,0,255,255), (100,70,200,100))
+    credit.save(cfg.root/"closing.png")
     cat = Catalog(cfg)
     try:
         cat.put("source","p",str(root))
         inv = inventory.scan(cat,"p",roots=[root])
         cat.put("manifest","p",inv)
         script = dict(manifest=inv["id"],aspect="16:9",name="A",music="track.wav",music_db=[[0,-9]],
+                      title_art="animation",title_time=[.2,.4],credit_art="closing.png",credit_time=[1,2.2],
                       natural_db=[[0,-2]],cues=[[0,0,"end",.1,.1]],shot_speed=dict(s02=.5),
                       flat_zooms=dict(s02=[[0,1,.5,.5],["end",1.3,.5,.5]]),
                       audio_cuts_ms=dict(s02=-100),cuts=[[1,.3,1.15,"flat",[],"One"],[1,5,1.15,"flat",[],"Two"]])
@@ -70,7 +118,7 @@ def test_timeline(tmp_path, monkeypatch):
         monkeypatch.setitem(film.HD,"16:9",(960,540))
         folder, data = film.plan(cat,"p",script,"movie",1)
         args = cli.parser().parse_args(["export-timeline","--project","p","--edit","movie","--revision","1"])
-        assert args.handles == 2
+        assert args.handles == 2 and not args.overlay
         with pytest.raises(ScoutError, match="preview"):
             cli.dispatch(cat,args)
         film.preview(cat,data,folder)
@@ -80,6 +128,7 @@ def test_timeline(tmp_path, monkeypatch):
             args.handles = handles
             result = cli.dispatch(cat,args)
             path = Path(result["timeline"])
+            assert not list(path.parent.glob("*.mov"))
             picture, camera, music = load(path)["tracks"]["children"]
             assert result["frames"] == 69
             assert result["adjusted_handle_frames"] == (
@@ -106,15 +155,43 @@ def test_timeline(tmp_path, monkeypatch):
                 first = path
             else:
                 assert first != path and first.exists()
+        args = cli.parser().parse_args(["export-timeline","--project","p","--edit","movie","--revision","1",
+                                        "--overlay","--handles","0"])
+        result = cli.dispatch(cat,args)
+        overlay = Path(result["timeline"])
+        assert result["tracks"] == ["Picture","Graphics","Camera","Music"]
+        tracks = load(overlay)["tracks"]["children"]
+        row = tracks[1]
+        assert row["kind"] == "Video"
+        assert [c["OTIO_SCHEMA"] for c in row["children"]] == ["Gap.1","Clip.2","Gap.1","Clip.2","Gap.1"]
+        assert [c["source_range"]["duration"]["value"] for c in row["children"]] == [6,6,18,36,3]
+        assert not list(overlay.parent.glob("*.png"))
+        for channel in ("s01.mp4", "s02.mp4", "music.wav"):
+            assert (overlay.parent/channel).read_bytes() == (path.parent/channel).read_bytes()
+
+        def alpha_frames(item):
+            movie = overlay.parent/(item["name"]+".mov")
+            ref = item["media_references"]["DEFAULT_MEDIA"]
+            assert ref["target_url"] == movie.as_uri()
+            raw = cfg.ff("-i", movie, "-vf","alphaextract,format=gray","-f","rawvideo","-")
+            return np.frombuffer(raw, np.uint8).reshape(-1,180,320)
+
+        title_alpha = alpha_frames(row["children"][1])
+        assert np.allclose(title_alpha[:,90,150], opacity, atol=2)
+        credit_alpha = alpha_frames(row["children"][3])
+        assert credit_alpha[:,0,0].max() < 3
+        assert credit_alpha[0,90,150] < 3 and credit_alpha[15,90,150] > 250
+        assert 0 < credit_alpha[-1,90,150] < 40
         assert original == (folder/"plan.json").read_bytes()
         assert not (folder/"movie.mp4").exists()
+
         def fail_mux(*args):
             raise ScoutError("TOOL_ERROR", "Test interruption")
 
         monkeypatch.setattr(timeline, "mp4", fail_mux)
         with pytest.raises(ScoutError, match="interruption"):
             cli.dispatch(cat,args)
-        assert set(path.parent.parent.iterdir()) == {first.parent,path.parent}
+        assert set(path.parent.parent.iterdir()) == {first.parent,path.parent,overlay.parent}
         publish(folder/"preview.json",dict(plan="stale"))
         with pytest.raises(ScoutError, match="preview"):
             cli.dispatch(cat,args)

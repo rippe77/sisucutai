@@ -122,9 +122,16 @@ Only run this command when the editor requests a Resolve timeline. Use a film re
 & $cut --json export-timeline --project $projectId --edit $editId --revision $rev --handles 2
 ```
 
-In Resolve, create a project and choose **File → Import → Timeline**. Open the returned `.otio` file, enable automatic media import, and check the reported frame size and **30 fps** before confirming. The timeline references the MP4s and music in the same export folder by absolute file URL. If you move that folder, relink the media there. No Resolve plug-in is required.
+Add `--overlay` when you want the title and credits on their own video track. The default export leaves them out.
 
-- **Picture** uses one H.264 MP4 per shot. Framing, stabilisation, projection, zoom and speed changes are rendered into the picture. Colour adjustments, the creative LUT, titles, credits and final fade are left for finishing in Resolve.
+```powershell
+& $cut --json export-timeline --project $projectId --edit $editId --revision $rev --handles 2 --overlay
+```
+
+In Resolve, create a project and choose **File → Import → Timeline**. Open the returned `.otio` file, enable automatic media import, and check the reported frame size and **30 fps** before confirming. The timeline references the media in the same export folder by absolute file URL. If you move that folder, relink the media there. No Resolve plug-in is required.
+
+- **Picture** uses one H.264 MP4 per shot on V1. Framing, stabilisation, projection, zoom and speed changes are rendered into the picture. Colour adjustments, the creative LUT and final fade are left for finishing in Resolve.
+- **Graphics** is optional. With `--overlay`, FFmpeg's `prores_ks` encoder writes `title.mov` and `credit.mov` as ProRes 4444 clips with straight alpha. They appear on V2 at their planned times. Overlapping credits use V3. You can move, trim, replace or hide either clip. To change the text or its styling, revise the artwork or script and export a new revision. Static cards use the film's fades. Animated PNG sequences play once with their own transparency and timing. Use the **Normal** composite mode in Resolve. If edges look wrong, check **Clip Attributes → Alpha Mode → Straight**.
 - **Camera** uses the stereo AAC audio in each MP4. Audio cuts can lead or follow picture cuts, rounded to the nearest timeline frame.
 - **Music** uses a separate 48 kHz stereo WAV when the script includes music. Cue timing, fades and volume changes are included. Check the mix and final loudness in Resolve.
 

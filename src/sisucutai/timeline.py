@@ -128,7 +128,62 @@ def mp4(cfg, asset, script, shot, source, target, head, count):
             f"Timing mismatch on {shot['shot_id']}.")
 
 
-def export(cat, project, edit, revision, handles):
+def render_card(cfg, card, output, size, total):
+    """Render a straight-alpha ProRes 4444 clip on its own zero-based clock."""
+    path, start, end = card
+    first = round(start*FPS)
+    filters = ["format=rgba"]
+    if path.is_dir():
+        # The master plays the sequence once, with its own alpha and timing.
+        images = sorted(path.glob("[0-9][0-9][0-9][0-9].png"))
+        require(images and all(p.name == f"{i:04d}.png" and p.resolve().is_relative_to(cfg.root)
+                               for i,p in enumerate(images)), "Use consecutive PNG frames starting at 0000.png.")
+        count = min(len(images), total-first)
+    else:
+        count = min(round(end*FPS), total)-first
+        # The master's static fades use absolute timestamps. Reset PTS only after applying them.
+        filters.extend([f"setpts=PTS+{first}", finish.card_fades(start,end), "setpts=PTS-STARTPTS"])
+    require(count > 0, "A graphic must occupy at least one frame.")
+    filters.extend(["scale=iw:ih:out_color_matrix=bt709:out_range=tv", "format=yuva444p10le", "setsar=1"])
+    cfg.ff(*finish.card_input(path), "-an", "-frames:v", count, "-vf", ",".join(filters),
+           "-c:v", "prores_ks", "-threads:v", 4, "-profile:v", "4444", "-alpha_bits", 16,
+           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", output, timeout=600)
+    stream = cfg.probe(output)["streams"][0]
+    require(stream["codec_tag_string"] == "ap4h" and stream["pix_fmt"].startswith("yuva")
+            and (stream["width"],stream["height"]) == size and int(stream["nb_frames"]) == count
+            and Fraction(stream["avg_frame_rate"]) == FPS and float(stream["start_time"]) == 0,
+            f"Invalid alpha or timing in {output.name}.")
+    return first, count
+
+
+def graphics(cfg, data, work, dest, total):
+    size = film.output_size(data)
+    seconds = data["shots"][-1]["timeline_out_ms"]/1000
+    cards = finish.cards(cfg, data["script"], size, work.parent, seconds)
+    layers = []
+    for name, card in zip(("title.mov", "credit.mov"), cards, strict=True):
+        first, count = render_card(cfg, card, work/name, size, total)
+        layers.append((first, count, clip(dest/name, 0, count, count)))
+
+    def row(label, items):
+        children, cursor = [], 0
+        for start, count, item in items:
+            if start > cursor:
+                children.append(dict(OTIO_SCHEMA="Gap.1", source_range=span(0, start-cursor)))
+            children.append(item)
+            cursor = start+count
+        if cursor < total:
+            children.append(dict(OTIO_SCHEMA="Gap.1", source_range=span(0, total-cursor)))
+        return track(label, "Video", children)
+
+    # Overlapping titles and credits need separate layers. Credits composite last in the master.
+    title, credit = layers
+    if title[0] < credit[0]+credit[1] and credit[0] < title[0]+title[1]:
+        return [row("Graphics", [title]), row("Credits", [credit])]
+    return [row("Graphics", sorted(layers))]
+
+
+def export(cat, project, edit, revision, handles, *, overlay=False):
     require(revision > 0 and math.isfinite(handles*FPS) and handles >= 0,
             "Choose a positive revision and a nonnegative handle length in seconds.")
     folder = cat.edit_dir(project, edit)/f"v{revision:03d}"
@@ -175,6 +230,7 @@ def export(cat, project, edit, revision, handles):
     with TemporaryDirectory(dir=parent) as tmp:
         work = Path(tmp)/"resolve"
         work.mkdir()
+        layers = graphics(cat.cfg, data, work, dest, total) if overlay else []
         sources = film.clips(cat, dict(data, shots=padded), original=True)
         video, camera = [], []
         for shot, path, trim in zip(padded, sources, trims, strict=True):
@@ -183,7 +239,7 @@ def export(cat, project, edit, revision, handles):
             mp4(cat.cfg, assets[shot["asset_id"]], script, shot, path, work/filename, head, count)
             video.append(clip(dest/filename, head, length, count))
             camera.append(clip(dest/filename, sound_start, sound_length, count))
-        tracks = [track("Picture","Video",video), track("Camera","Audio",camera)]
+        tracks = [track("Picture","Video",video), *layers, track("Camera","Audio",camera)]
         if script.get("music"):
             music = finish.music_bed(cat.cfg, data, shots[-1]["timeline_out_ms"]*48)
             write_audio(work/"music.wav", music, total)

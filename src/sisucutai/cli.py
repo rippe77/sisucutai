@@ -79,6 +79,8 @@ def parser():
             sub.add_argument("--edit", required=True, type=identifier)
             sub.add_argument("--revision", type=int, required=True)
         if name == "export-timeline":
+            sub.add_argument("--overlay", action="store_true",
+                             help="Include transparent title and credit clips on a separate graphics track")
             sub.add_argument("--handles", type=float, default=2.0, metavar="SECONDS",
                              help="Extra footage on each side of a cut in seconds (default 2, use 0 for none)")
         if name == "film":
@@ -286,7 +288,7 @@ def dispatch(cat, args):
         return found
     if cmd == "export-timeline":
         from . import timeline
-        return timeline.export(cat, p, e, args.revision, args.handles)
+        return timeline.export(cat, p, e, args.revision, args.handles, overlay=args.overlay)
     if cmd == "film":
         from . import film
         if args.stage == "subtitles":

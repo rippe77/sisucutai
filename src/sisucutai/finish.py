@@ -308,6 +308,41 @@ def budget(cfg, script, seconds, portrait):
     return limit, ["-maxrate", rate, "-bufsize", 2*rate]
 
 
+def cards(cfg, script, size, folder, seconds):
+    """Prepare the same artwork and film-clock timing for the master and Resolve."""
+    title_at, title_end = script["title_time"]
+    credit_at, credit_end = script.get("credit_time", [max(0, seconds-3.85), seconds-.14])
+    require(0 <= title_at < title_end <= seconds and 0 <= credit_at < credit_end <= seconds,
+            "Title and credit times must fit the film.")
+    paths = []
+    ridge = script.get("title_style") == "ridge"
+    for kind in ("title", "credit"):
+        name = kind+"_art"
+        path = folder/(kind+".png")
+        if name in script:
+            path, dimensions = artwork(cfg, script[name])
+            require(dimensions == size, f"{name} must match the output size {size[0]} x {size[1]}.")
+        elif kind == "title":
+            ridge_card(size, path, script["title"]) if ridge else lettering(size, path, script["title"])
+        elif ridge and "end_card" in script:
+            ridge_card(size, path, script["end_card"], True)
+        else:
+            lettering(size, path, script["credit"], True, script.get("credit_detail", ""))
+        paths.append(path)
+    return [(paths[0], title_at, title_end), (paths[1], credit_at, credit_end)]
+
+
+def card_input(path):
+    if path.is_dir():
+        return ["-framerate", 30, "-i", path/"%04d.png"]
+    return ["-loop", 1, "-framerate", 30, "-i", path]
+
+
+def card_fades(start, end):
+    return (f"fade=t=in:st={start}:d=0.27:alpha=1,"
+            f"fade=t=out:st={max(0,end-.38)}:d=0.38:alpha=1")
+
+
 def render(cat, data, folder):
     require((folder/"preview.json").exists() and load(folder/"preview.json")["plan"] == digest(data),
             "Review the matching preview first.")
@@ -321,21 +356,7 @@ def render(cat, data, folder):
     duration_ms = data["shots"][-1]["timeline_out_ms"]
     seconds = duration_ms/1000
     expected_frames = retime.frames(duration_ms)
-    intro, outro = folder/"title.png", folder/"credit.png"
-    ridge = script.get("title_style") == "ridge"
-    if "title_art" not in script:
-        ridge_card(size, intro, script["title"]) if ridge else lettering(size, intro, script["title"])
-    if "credit_art" not in script:
-        if ridge and "end_card" in script:
-            ridge_card(size, outro, script["end_card"], True)
-        else:
-            lettering(size, outro, script["credit"], True, script.get("credit_detail", ""))
-    art = [[intro, False], [outro, False]]
-    for i, name in enumerate(("title_art", "credit_art")):
-        if name in script:
-            path, dimensions = artwork(cfg, script[name])
-            require(dimensions == size, f"{name} must match the output size {size[0]} x {size[1]}.")
-            art[i] = [path, path.is_dir()]
+    art = cards(cfg, script, size, folder, seconds)
     limit, cap = budget(cfg, script, seconds, size[1] > size[0])
     audio = mix(cat, data, folder)
     sources = film.clips(cat, data, original=True)
@@ -351,27 +372,22 @@ def render(cat, data, folder):
         rows += [f"file '{path.name}'", f"duration {retime.duration_ms(shot)/1000:.6f}"]
     listing = film.cache(cfg)/"film.ffconcat"
     publish(listing, "\n".join(rows)+"\n")
-    title_at, title_end = script["title_time"]
-    credit_at, credit_end = script.get("credit_time", [max(0, seconds-3.85), seconds-.14])
-    require(0 <= title_at < title_end <= seconds and 0 <= credit_at < credit_end <= seconds,
-            "Title and credit times must fit the film.")
     fade = script.get("end_fade", .55)
     require(0 < fade < seconds, "Invalid end_fade.")
-    def overlay(i, start, end):
-        if art[i-2][1]:
+    def overlay(i):
+        path, start, end = art[i-2]
+        if path.is_dir():
             # Animated artwork carries its own fades. Only move it to the requested frame.
             return f"[{i}:v]format=rgba,setpts=PTS-STARTPTS+{round(start*30)}/30/TB[card{i}]"
-        return (f"[{i}:v]format=rgba,fade=t=in:st={start}:d=0.27:alpha=1,"
-                f"fade=t=out:st={end-.38}:d=0.38:alpha=1[card{i}]")
+        return f"[{i}:v]format=rgba,{card_fades(start, end)}[card{i}]"
     ops = [f"[0:v]setpts=PTS-STARTPTS,fps=30:start_time=0,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={expected_frames},"
            f"scale={size[0]}:{size[1]}:out_range=tv,{grading.timeline(data)}"
            f"{look}[base]",
-           overlay(2, title_at, title_end), overlay(3, credit_at, credit_end),
-           f"[base][card2]overlay={'eof_action=pass' if art[0][1] else 'shortest=1'}[main]",
-           f"[main][card3]overlay={'eof_action=pass' if art[1][1] else 'shortest=1'},"
+           overlay(2), overlay(3),
+           f"[base][card2]overlay={'eof_action=pass' if art[0][0].is_dir() else 'shortest=1'}[main]",
+           f"[main][card3]overlay={'eof_action=pass' if art[1][0].is_dir() else 'shortest=1'},"
            f"fade=t=out:st={seconds-fade-.01}:d={fade},format=yuv420p[v]"]
-    inputs = [part for path, moving in art for part in
-              (("-framerate", 30, "-i", path/"%04d.png") if moving else ("-loop", 1, "-framerate", 30, "-i", path))]
+    inputs = [part for path, _, _ in art for part in card_input(path)]
     tmp = folder/"master.partial.mp4"
     graph = ["-filter_complex", ";".join(ops)]
     # Keep lengthy shot curves out of the Windows command line.

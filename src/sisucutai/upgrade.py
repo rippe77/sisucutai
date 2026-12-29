@@ -15,7 +15,7 @@ def upgrade(cfg):
             version = 0
             if "schema_versions" in tables:
                 version = db.execute("SELECT coalesce(max(version),0) FROM schema_versions").fetchone()[0]
-            require(version <= 3, "This catalogue needs a newer installation.")
+            require(version <= capture.SCHEMA_VERSION, "This catalogue needs a newer installation.")
             backup = cat.backup()
             try:
                 cat.schema(upgrade=True)
@@ -45,7 +45,7 @@ def upgrade(cfg):
             except BaseException:
                 db.rollback()
                 raise
-            return dict(previous=version, version=3, backup_path=str(backup), recordings=len(sources),
+            return dict(previous=version, version=capture.SCHEMA_VERSION, backup_path=str(backup), recordings=len(sources),
                         updated=updated, unchanged=skipped, pending=pending)
     finally:
         cat.db.close()

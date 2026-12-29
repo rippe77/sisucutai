@@ -3,10 +3,12 @@ from datetime import datetime
 import math
 import re
 import struct
+import uuid
 
-from .core import ScoutError, fingerprint
+from .core import ScoutError, digest, fingerprint
 
-VERSION = 1
+VERSION = 2
+SCHEMA_VERSION = 4
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS recording_metadata (
     content TEXT PRIMARY KEY, version INTEGER NOT NULL,
@@ -17,6 +19,27 @@ CREATE TABLE IF NOT EXISTS recording_metadata (
     CHECK((latitude IS NULL) = (longitude IS NULL))
 );
 INSERT OR IGNORE INTO schema_versions VALUES(3, unixepoch());
+CREATE TABLE IF NOT EXISTS camera_units (
+    camera_id TEXT PRIMARY KEY, identity_hash TEXT UNIQUE, source TEXT NOT NULL, label TEXT
+);
+CREATE TABLE IF NOT EXISTS camera_assignments (
+    content TEXT PRIMARY KEY, detected_id TEXT REFERENCES camera_units,
+    manual_id TEXT REFERENCES camera_units
+);
+CREATE TABLE IF NOT EXISTS camera_clocks (
+    project TEXT NOT NULL, camera_id TEXT NOT NULL REFERENCES camera_units,
+    day TEXT NOT NULL, offset_ms INTEGER NOT NULL,
+    PRIMARY KEY(project, camera_id, day)
+);
+CREATE TABLE IF NOT EXISTS multicam_pairs (
+    project TEXT NOT NULL, content_a TEXT NOT NULL, content_b TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('proposed','confirmed','rejected')),
+    method TEXT CHECK(method IN ('audio','manual')), lag_ms INTEGER, score REAL,
+    PRIMARY KEY(project, content_a, content_b), CHECK(content_a < content_b),
+    CHECK((method IS NULL) = (lag_ms IS NULL)),
+    CHECK((method IS 'audio') = (score IS NOT NULL))
+);
+INSERT OR IGNORE INTO schema_versions VALUES(4, unixepoch());
 """
 
 
@@ -45,20 +68,29 @@ def iso6709(value):
         return point(float(lat), float(lon), float(alt) if alt else None, "ISO 6709")
 
 
+def identity(source, raw):
+    """Keep only a vendor-specific fingerprint. A stream ID or model cannot identify a unit."""
+    if isinstance(raw, bytes):
+        serial = raw.rstrip(b"\0 ").strip().upper()
+        if (re.fullmatch(rb"[A-Z0-9_-]{6,64}", serial) and len(set(serial)) > 1
+                and serial not in (b"UNKNOWN", b"UNDEFINED", b"DEFAULT", b"1234567890")):
+            return source, digest(source, serial.decode("ascii"))
+
+
 def insta(path):
     """Read only the camera info and GPS entries in the X4 trailer index."""
     from .motion import INSTA360, _fields
-    model = None
+    model = unit = None
     with path.open("rb") as f:
         end = f.seek(0, 2)
         if end < 78:
-            return None, None
+            return None, None, None
         f.seek(-78, 2)
         tail = f.read(78)
         size, = struct.unpack_from("<I", tail, 2)
         total, = struct.unpack_from("<I", tail, 38)
         if tail[46:] != INSTA360 or size % 10 or size > 2560 or not 78+size <= total <= end:
-            return None, None
+            return None, None, None
         f.seek(-78-size, 2)
         table = f.read(size)
         location = None
@@ -67,7 +99,9 @@ def insta(path):
                 continue
             f.seek(end-total+off)
             if kind == 1 and n <= 1024*1024:
-                name = _fields(f.read(n)).get(2)
+                fields = _fields(f.read(n))
+                unit = identity("insta360", fields.get(1))
+                name = fields.get(2)
                 if isinstance(name, bytes):
                     model = name.decode("utf8", "replace")[:80]
             if kind == 7 and n % 53 == 0:
@@ -78,7 +112,52 @@ def insta(path):
                                          alt, "Insta360 GPS")
                         if location:
                             break
-        return model, location
+        return model, location, unit
+
+
+def gopro_header(path):
+    """Read global settings in moov/udta/GPMF without scanning video or audio payloads."""
+    def boxes(start, end, parents):
+        for _ in range(4096):
+            if start+8 > end:
+                return
+            f.seek(start)
+            size, key = struct.unpack(">I4s", f.read(8))
+            if size == 1:
+                size, = struct.unpack(">Q", f.read(8))
+            elif size == 0:
+                size = end-start
+            body, start = f.tell(), start+size
+            if not body <= start <= end:
+                return
+            if key == parents[0]:
+                if len(parents) > 1:
+                    yield from boxes(body, start, parents[1:])
+                elif start-body <= 1024*1024:
+                    yield f.read(start-body)
+
+    def settings(data, depth=0):
+        pos = 0
+        while pos+8 <= len(data):
+            key, typ, size, count = struct.unpack_from(">4scBH", data, pos)
+            pos += 8
+            n = size*count
+            if not n or pos+n > len(data):
+                return
+            value = data[pos:pos+n]
+            pos += (n+3) & ~3
+            if key in (b"DEVC", b"STRM") and depth < 3:
+                yield from settings(value, depth+1)
+            elif typ == b"c" and key in (b"CASN", b"MINF"):
+                yield key, value.rstrip(b"\0 ")
+
+    with path.open("rb") as f:
+        for data in boxes(0, f.seek(0, 2), (b"moov", b"udta", b"GPMF")):
+            fields = list(settings(data))
+            cameras = {value for key, value in fields if key == b"CASN" and value}
+            model = next((v.decode("utf8", "replace")[:80] for k, v in fields if k == b"MINF"), None)
+            return model, identity("gopro", cameras.pop()) if len(cameras) == 1 else None
+    return None, None
 
 
 def gopro(data):
@@ -108,6 +187,18 @@ def gopro(data):
     return next((p for p in entries(memoryview(data), 0) if p), None)
 
 
+def camera_info(path):
+    try:
+        if path.suffix.lower() == ".insv":
+            return insta(path)
+        if path.suffix.lower() in (".mp4", ".mov", ".360"):
+            camera, unit = gopro_header(path)
+            return camera, None, unit
+    except (ValueError, KeyError, IndexError, struct.error, ScoutError):
+        pass
+    return None, None, None
+
+
 def read(cfg, path, info):
     tags = {}
     for stream in info.get("streams", []):
@@ -129,12 +220,12 @@ def read(cfg, path, info):
         location = iso6709(tags.get(name))
         if location:
             break
-    if path.suffix.lower() == ".insv":
-        try:
-            camera, gps = insta(path)
-            model, location = camera or model, gps or location
-        except (ValueError, KeyError, IndexError, struct.error, ScoutError, OSError):
-            pass
+    unit = None
+    try:
+        camera, gps, unit = camera_info(path)
+        model, location = camera or model, gps or location
+    except OSError:
+        pass
     if not location:
         for stream in info.get("streams", []):
             if stream.get("codec_tag_string") == "gpmd":
@@ -145,12 +236,21 @@ def read(cfg, path, info):
                 except (KeyError, ScoutError, OSError, struct.error):
                     pass
                 break
-    return (created, wall, origin, model, *(location or (None, None, None, None)))
+    return (created, wall, origin, model, *(location or (None, None, None, None)), unit)
 
 
 def store(cat, content, values):
-    cat.db.execute("INSERT OR REPLACE INTO recording_metadata VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   (content, VERSION, *values))
+    *metadata, unit = values
+    db = cat.db
+    if unit:
+        source, key = unit
+        db.execute("INSERT INTO camera_units(camera_id,identity_hash,source) VALUES(?,?,?) "
+                   "ON CONFLICT(identity_hash) DO NOTHING", ("cam-"+uuid.uuid4().hex[:16], key, source))
+        camera, = db.execute("SELECT camera_id FROM camera_units WHERE identity_hash=?", (key,)).fetchone()
+        db.execute("INSERT INTO camera_assignments(content,detected_id) VALUES(?,?) "
+                   "ON CONFLICT(content) DO UPDATE SET detected_id=excluded.detected_id", (content, camera))
+    db.execute("INSERT OR REPLACE INTO recording_metadata VALUES(?,?,?,?,?,?,?,?,?,?)",
+               (content, VERSION, *metadata))
 
 
 def known(cat, content):
@@ -162,7 +262,15 @@ def refresh(cat, content, path):
     """A missing probe must leave the metadata eligible for a later retry."""
     try:
         before = fingerprint(path)
-        values = read(cat.cfg, path, cat.cfg.probe(path))
+        # A v3 catalogue already has dates and locations. Upgrade just the camera information.
+        prior = cat.db.execute("SELECT creation_time,camera_time,time_source,camera_model,latitude,longitude,"
+                               "altitude_m,location_source FROM recording_metadata WHERE content=? AND version=1",
+                               (content,)).fetchone()
+        if prior:
+            model, _, unit = camera_info(path)
+            values = (*prior[:3], model or prior[3], *prior[4:], unit)
+        else:
+            values = read(cat.cfg, path, cat.cfg.probe(path))
         if fingerprint(path) != before:
             return False
     except (OSError, ScoutError, ValueError, KeyError):

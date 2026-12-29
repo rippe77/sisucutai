@@ -39,6 +39,7 @@ def parser():
         ("audio", "Analyse sound and speech locally. Resume missing windows only"),
         ("feedback", "List or record project preferences by viewing time, shot, source range or tag"),
         ("moments", "List jumps, impacts, strong forces, shouts and laughter found locally on import"),
+        ("multicam", "Find overlapping angles, align a pair or correct a camera clock"),
         ("music", "Find the tempo, bars and sections of a local music file"),
         ("vision", "Show or choose the service that looks at reduced images: Codex or Claude"),
         ("published", "List or mark published edits so that later cuts can report reused footage"),
@@ -90,6 +91,19 @@ def parser():
             sub.add_argument("--tag")
             sub.add_argument("--note", default="")
             sub.add_argument("--history", action="store_true")
+        if name == "multicam":
+            sub.add_argument("--action", default="list",
+                             choices=["list", "assign", "label", "clock", "sync", "confirm", "reject", "reset"],
+                             help="List overlaps by default. Only sync reads original audio")
+            sub.add_argument("--pair", nargs=2, type=identifier, metavar=("A", "B"), help="Two recording IDs")
+            sub.add_argument("--at-ms", nargs=2, type=int, metavar=("A_MS", "B_MS"),
+                             help="Shared instant on both source clocks. Exact for confirm, approximate for sync")
+            sub.add_argument("--asset", action="append", type=identifier, help="Recording to assign. Repeat for a batch")
+            sub.add_argument("--camera", type=identifier, help="Physical camera ID. Assign can create a new ID")
+            sub.add_argument("--label", help="Display name for this camera")
+            sub.add_argument("--day", help="Scope a clock correction to a camera date (YYYY-MM-DD)")
+            sub.add_argument("--offset-ms", type=int, help="Signed milliseconds to add to camera time")
+            sub.add_argument("--clear", action="store_true", help="Remove a manual assignment, label or clock correction")
         if name == "moments":
             from .moments import KINDS
             sub.add_argument("--kind", choices=KINDS, action="append", default=[], help="Repeat for several kinds")
@@ -223,6 +237,9 @@ def dispatch(cat, args):
         return inventory.register(cat, p, args.source)
     if cmd != "film":
         require(cat.get("source", p) is not None, "Unknown project.", "Use projects to list IDs.", "PROJECT_NOT_FOUND")
+    if cmd == "multicam":
+        from . import multicam
+        return multicam.command(cat, args)
     if cmd == "vision":
         return providers.command(cat, p, args.use)
     pilot_refine = cmd == "select" and args.refine and not cat.get("roots", p)
@@ -388,6 +405,7 @@ def execute(args):
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")
                 or args.command == "feedback" and not args.action
                 or args.command == "moments" and not args.update
+                or args.command == "multicam" and args.action == "list"
                 or args.command == "published" and not args.edit
                 or args.command == "vision" and not args.use):
             return dispatch(cat, args)

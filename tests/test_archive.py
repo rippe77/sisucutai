@@ -34,7 +34,9 @@ def catalog(tmp_path):
 
 def old_schema(cat):
     cat.db.execute("DROP TABLE recording_metadata")
-    cat.db.execute("DELETE FROM schema_versions WHERE version=3")
+    for table in ("camera_clocks", "multicam_pairs", "camera_assignments", "camera_units"):
+        cat.db.execute(f"DROP TABLE {table}")
+    cat.db.execute("DELETE FROM schema_versions WHERE version>=3")
 
 
 def test_upgrade_backup_retry_and_local_fields(catalog, monkeypatch):
@@ -67,7 +69,7 @@ def test_upgrade_rolls_back_schema_and_data(catalog, monkeypatch):
     old_schema(catalog)
 
     def fail(cat, content, path):
-        capture.store(cat, content, [None]*8)
+        capture.store(cat, content, [None]*9)
         raise RuntimeError("interrupted")
 
     monkeypatch.setattr(capture, "refresh", fail)
@@ -106,7 +108,8 @@ def test_x4_camera_clock_and_first_valid_gps(tmp_path):
     path.write_bytes(data+table+tail)
     values = capture.read(None, path, {})
     assert values[1:3] == ("2025-11-05T09:59:08", "X4 filename")
-    assert values[4:] == (-11., -44., 80., "Insta360 GPS")
+    assert values[4:8] == (-11., -44., 80., "Insta360 GPS")
+    assert values[8] is None
     assert capture.iso6709("+00.000+000.000/") is None
     assert capture.iso6709("+91.000-014.000/") is None
 

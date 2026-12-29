@@ -10,6 +10,8 @@ Check library `index`, pilot `scan` and `catalog` for `mp4_projection_question`.
 
 On import, check `index` or pilot `scan` for `x4_lens_question`. Ask the editor once about the [X4 lens setup](EDITING-TOOLS.md#x4-lens-alignment) for the new batch before analysis, unless they already told you. Save the answer by asset ID in the private project report. Check it again when preparing a film.
 
+For [multicamera work](docs/MULTICAM.md), check available angles with `multicam`. Keep camera identity separate from wearer, mount, direction and subject. Time overlap only suggests a shared event. Run local audio sync on requested pairs and group uncertain matches into a short question for the editor. Save confirmations, rejections and clock corrections only on their instructions. Check the mapped instant in both views before cutting. An association never requires a switch or a replay.
+
 Use [the editing tools](EDITING-TOOLS.md) for general sampling, local audio, tracking and project feedback. Read active decisions with `feedback --project ID` before choosing shots. Record the editor's explicit decisions against a known shot, source range or tag. Preserve earlier plans and update the project report for decisions that need narrative context.
 
 Search [local moments](EDITING-TOOLS.md#moments-found-on-import) for jumps, impacts, forces and voices with `moments` before asking for new visual analysis. Visual sampling can miss short events. Map comments with a viewing time through `feedback --at`. Read `checks` in every film preview. When the editor says a film is public, mark its revision with `published`. Treat reuse as information and never as a reason to refuse a shot.

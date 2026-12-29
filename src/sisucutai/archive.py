@@ -13,13 +13,18 @@ MAX_SQL = 65536
 MAX_OUTPUT = 4*1024*1024
 
 
+def install_views(db):
+    if not db.execute("SELECT 1 FROM sqlite_temp_master WHERE name='archive_sources'").fetchone():
+        db.executescript(SCHEMA.read_text(encoding="utf-8"))
+
+
 def views(cat):
     db = cat.db
     require(db.execute("SELECT 1 FROM sqlite_master WHERE name='recording_metadata'").fetchone(),
             "Run upgrade to add the recording metadata table.")
     db.create_function("sound_key", 3, lambda h, a, b: audio.index_key(dict(sha256=h, range=[a, b])))
     db.create_function("active_feedback", 1, lambda p: encode(feedback.active(cat, p)))
-    db.executescript(SCHEMA.read_text(encoding="utf-8"))
+    install_views(db)
     db.execute("BEGIN")
     # Initialise the SQLite JSON table module before installing the read-only authorizer.
     db.execute("SELECT 1 FROM json_each('[]')").close()

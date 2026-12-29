@@ -6,6 +6,8 @@
 
 Once the footage is analysed, you can search for subjects, actions, places in a scene, spoken words or sounds. The local catalogue keeps the evidence for future cuts. A new brief or a portrait version can reuse the same observations.
 
+Filmed the same run with two cameras? [Find overlapping angles](docs/MULTICAM.md), check their shared sound locally or mark a common instant by hand. You can correct a camera clock for one day and choose exactly where a second view helps the story. Linking recordings leaves the edit unchanged.
+
 ## Why SisuCutAI?
 
 **Sisu** is a Finnish word for the grit to keep going when things get tough. It takes a little sisu to sift through hours of footage for those few seconds when a skier nails a turn. **Cut** is the edit you make from moments like that. **AI** helps you find them.

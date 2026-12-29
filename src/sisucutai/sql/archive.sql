@@ -16,6 +16,63 @@ SELECT m.id project, a.key asset_id, a.value ->> 'sha256' sha256,
        (a.value ->> 'audio') IS NOT NULL has_audio, m.body ->> 'id' manifest
 FROM records m, json_each(m.body, '$.assets') a WHERE m.category='manifest';
 
+-- Prefer a zoned recording date. Never compare a naive wall clock to an instant.
+CREATE TEMP VIEW archive_camera_clips AS
+WITH sources AS (
+    SELECT s.*, c.camera_model, c.camera_time,
+           CASE WHEN c.content IS NULL THEN s.creation_time ELSE c.creation_time END created,
+           coalesce(a.manual_id,a.detected_id) camera_id, a.detected_id,
+           CASE WHEN a.manual_id IS NOT NULL THEN 'manual' ELSE u.source END camera_source,
+           u.label camera_label
+    FROM archive_sources s
+    LEFT JOIN recording_metadata c ON c.content=s.sha256
+    LEFT JOIN camera_assignments a ON a.content=s.sha256
+    LEFT JOIN camera_units u ON u.camera_id=coalesce(a.manual_id,a.detected_id)
+), clocks AS (
+    SELECT *, substr(coalesce(camera_time,created),1,10) camera_day,
+           CASE WHEN substr(camera_time,-6,1) IN ('+','-') THEN camera_time
+                WHEN substr(created,-6,1) IN ('+','-') OR substr(created,-1)='Z' THEN created
+                ELSE coalesce(camera_time,created) END clock_time
+    FROM sources
+), corrected AS (
+    SELECT s.*, coalesce(d.offset_ms,p.offset_ms,0) offset_ms
+    FROM clocks s
+    LEFT JOIN camera_clocks d ON d.project=s.project AND d.camera_id=s.camera_id AND d.day=s.camera_day
+    LEFT JOIN camera_clocks p ON p.project=s.project AND p.camera_id=s.camera_id AND p.day=''
+)
+SELECT *, CASE WHEN julianday(clock_time) IS NULL THEN NULL
+               WHEN substr(clock_time,-6,1) IN ('+','-') OR substr(clock_time,-1)='Z' THEN 'utc'
+               ELSE 'local' END clock_basis,
+       CAST(round((julianday(clock_time)-2440587.5)*86400000) AS INTEGER)+offset_ms origin_ms
+FROM corrected;
+
+-- A and B have stable content order. At the same instant, t_B = t_A + lag_ms.
+CREATE TEMP VIEW archive_multicam AS
+WITH clips AS MATERIALIZED (SELECT * FROM archive_camera_clips),
+pairs AS (
+    SELECT a.project, a.asset_id asset_a, b.asset_id asset_b, a.camera_id camera_a, b.camera_id camera_b,
+           a.start_ms a0, a.end_ms a1, b.start_ms b0, b.end_ms b1,
+           CASE WHEN a.clock_basis=b.clock_basis THEN a.origin_ms-b.origin_ms END clock_lag_ms,
+           a.offset_ms offset_a_ms, b.offset_ms offset_b_ms,
+           coalesce(p.status,'candidate') status, p.method, p.lag_ms measured_ms, p.score
+    FROM clips a JOIN clips b ON a.project=b.project AND a.sha256<b.sha256
+    LEFT JOIN multicam_pairs p ON p.project=a.project AND p.content_a=a.sha256 AND p.content_b=b.sha256
+    WHERE (a.camera_id IS NULL OR b.camera_id IS NULL OR a.camera_id<>b.camera_id)
+      AND (p.status IS NOT NULL OR (a.clock_basis=b.clock_basis
+           AND a.origin_ms+a.start_ms < b.origin_ms+b.end_ms
+           AND b.origin_ms+b.start_ms < a.origin_ms+a.end_ms))
+), aligned AS (
+    SELECT *, coalesce(measured_ms,clock_lag_ms) lag_ms FROM pairs
+), spans AS (
+    SELECT *, max(a0,b0-lag_ms) lo, min(a1,b1-lag_ms) hi FROM aligned
+)
+SELECT project, asset_a, asset_b, camera_a, camera_b, status, coalesce(method,'clock') method, score,
+       clock_lag_ms, lag_ms, offset_a_ms, offset_b_ms,
+       CASE WHEN hi>lo THEN lo END a_start_ms, CASE WHEN hi>lo THEN hi END a_end_ms,
+       CASE WHEN hi>lo THEN lo+lag_ms END b_start_ms, CASE WHEN hi>lo THEN hi+lag_ms END b_end_ms,
+       CASE WHEN hi>lo THEN hi-lo ELSE 0 END overlap_ms
+FROM spans;
+
 CREATE TEMP VIEW archive_recordings AS
 SELECT a.sha256, a.project, a.asset_id, a.kind, a.duration_ms,
        coalesce(c.creation_time,a.creation_time) creation_time, c.camera_time, c.time_source, c.camera_model,

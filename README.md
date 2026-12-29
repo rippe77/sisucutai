@@ -26,6 +26,18 @@ A later analysis of the same library examined 4,037 sampled moments across all 7
 
 The video is linked externally. The source recordings, sample frames and analysis stay with the editor.
 
+## Finish a cut in DaVinci Resolve
+
+Ask your agent to export a reviewed cut as an **OpenTimelineIO (OTIO) timeline**. You can trim individual shots in Resolve, move the titles, grade the footage and mix the camera sound separately from the music.
+
+> Export the latest landscape cut to DaVinci Resolve. Give me two seconds of extra footage on each side of every shot and put the title and credits on a separate track.
+
+[![Deep in Japan v2 in DaVinci Resolve 21. The title appears over a snowy mountain on V2, above the 34 shots on V1. Camera audio and music occupy separate tracks.](docs/davinci-resolve-timeline.jpg)](docs/davinci-resolve-timeline.jpg)
+
+*Deep in Japan v2* after import into DaVinci Resolve 21. At the first cut, the camera sound continues for five frames into the next shot. You can adjust that cut on A1 without moving the picture on V1.
+
+See [how to export and import the timeline](TRIP-EDITS.md#davinci-resolve-export) for the PowerShell command, handle length, optional graphics and Resolve project settings.
+
 ## Architecture
 
 [![SisuCutAI architecture. The agent calls the Windows CLI. Local media processing and optional visual analysis with Codex or Claude Code feed a searchable SQLite catalogue. The editor reuses it to plan, render and review films.](docs/architecture.svg)](docs/architecture.svg)

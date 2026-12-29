@@ -116,28 +116,46 @@ New film plans use 3840 × 2160 for 16:9 or 2160 × 3840 for 9:16. Legacy plans 
 
 ## DaVinci Resolve export
 
-Only run this command when the editor requests a Resolve timeline. Use a film revision whose preview you have reviewed. You can export directly from the saved plan without rendering the final movie.
+Export a reviewed film revision when the editor asks to continue cutting in Resolve. The command uses the saved plan and works before or after the final movie has been rendered. Regular film renders leave out this export.
+
+### Export a timeline
+
+From the checkout, use the project, edit and revision from the [reviewed cut](#resume-a-revision). This example includes two seconds of extra footage per side and a separate graphics track.
 
 ```powershell
-& $cut --json export-timeline --project $projectId --edit $editId --revision $rev --handles 2
-```
-
-Add `--overlay` when you want the title and credits on their own video track. The default export leaves them out.
-
-```powershell
+$cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --json export-timeline --project $projectId --edit $editId --revision $rev --handles 2 --overlay
 ```
 
-In Resolve, create a project and choose **File → Import → Timeline**. Open the returned `.otio` file, enable automatic media import, and check the reported frame size and **30 fps** before confirming. The timeline references the media in the same export folder by absolute file URL. If you move that folder, relink the media there. No Resolve plug-in is required.
+- **`--handles`** sets how many extra seconds you can reveal by extending either end of a shot in Resolve. The default is `2`. Fractions are allowed. Use `0` to keep only the footage required by the picture and sound cuts. The timeline length stays the same.
+- **`--overlay`** includes the title and credits. Omit it to create your own graphics in Resolve.
 
-- **Picture** uses one H.264 MP4 per shot on V1. Framing, stabilisation, projection, zoom and speed changes are rendered into the picture. Colour adjustments, the creative LUT and final fade are left for finishing in Resolve.
-- **Graphics** is optional. With `--overlay`, FFmpeg's `prores_ks` encoder writes `title.mov` and `credit.mov` as ProRes 4444 clips with straight alpha. They appear on V2 at their planned times. Overlapping credits use V3. You can move, trim, replace or hide either clip. To change the text or its styling, revise the artwork or script and export a new revision. Static cards use the film's fades. Animated PNG sequences play once with their own transparency and timing. Use the **Normal** composite mode in Resolve. If edges look wrong, check **Clip Attributes → Alpha Mode → Straight**.
-- **Camera** uses the stereo AAC audio in each MP4. Audio cuts can lead or follow picture cuts, rounded to the nearest timeline frame.
-- **Music** uses a separate 48 kHz stereo WAV when the script includes music. Cue timing, fades and volume changes are included. Check the mix and final loudness in Resolve.
+Handles hold the nearest camera view and continue the speed at the cut. They stop at recording boundaries and rejected ranges. A split audio cut can require more footage than the requested handles. Check `data.adjusted_handle_frames` in the JSON output for the actual frame counts on any affected shots.
 
-Handles provide extra footage for trimming or transitions. Omit `--handles` for two seconds per side or give a nonnegative number of seconds, including fractions. Zero keeps only what the selected picture and audio cuts need. Handles hold the nearest camera view and continue the edge speed. They stop at recording boundaries and rejected ranges. The visible cut stays the same length.
+Each export creates a new folder under `projects/<project>/exports/`. Keep the `.otio` file and its media together. The timeline references files by absolute URL, so moving the folder may require relinking. Keep this folder private. Earlier exports, film revisions and camera originals stay untouched.
 
-Each export creates a new folder under `projects/<project>/exports/`. Existing timelines, original recordings, film revisions and finished movies stay untouched. Keep the export folder private.
+### Import into Resolve
+
+1. Create a new Resolve project so you can set the frame rate before adding media.
+2. Choose **File → Import → Timeline** and open the `.otio` file at `data.timeline` in the command output.
+3. Enable **Automatically import source clips into media pool** and **Automatically set project settings**.
+4. Check **Timeline resolution** against `data.size`. For a new 4K cut, use **3840 × 2160** for landscape or **2160 × 3840** for portrait. Set **Timeline frame rate** to **30 fps** and leave drop-frame timecode and interlace processing off.
+5. Confirm the import. Check the first cut and the final frame, then play through a section with both music and camera audio. If clips are offline, relink them to the export folder.
+
+### What you can edit
+
+| Track | Media | In Resolve |
+|---|---|---|
+| V1 · Picture | One H.264 MP4 per shot | Trim, reorder and grade shots. Framing, stabilisation, projection, zoom and speed changes are rendered into the MP4s. |
+| V2 · Graphics | Optional `title.mov` and `credit.mov` with transparency | Move, trim, replace or hide each graphic independently. Overlapping credits use V3. |
+| A1 · Camera | Stereo AAC from each MP4 | Adjust location sound and split edits. Audio cuts can lead or follow picture cuts, rounded to the nearest frame. |
+| A2 · Music | A 48 kHz stereo WAV when the script includes music | Adjust the music separately. The WAV includes cue timing, fades and volume changes. |
+
+The export leaves shot colour corrections, the creative LUT and the final picture fade for finishing in Resolve. Check the final mix and loudness there too.
+
+With `--overlay`, FFmpeg's `prores_ks` encoder writes ProRes 4444 clips with straight alpha. Static cards use the film's fades. Animated PNG sequences play once with their own transparency and timing. For a wording change, replace the rendered graphic or update the script or artwork and export a new revision. Use the **Normal** composite mode. If edges look wrong, check **Clip Attributes → Alpha Mode → Straight**.
+
+[See a 34-shot timeline imported into Resolve 21](README.md#finish-a-cut-in-davinci-resolve).
 
 ## Portrait delivery
 

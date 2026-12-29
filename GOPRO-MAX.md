@@ -12,11 +12,11 @@ If your executable includes both MAX support and the NVIDIA encoder and decoder 
 
 ```toml
 [tools]
-reframe360 = '..\reframe360\dist\speed\reframe360.exe'
+reframe360 = '..\reframe360\dist\reframe360.exe'
 
 [render]
 backend = 'nvidia'
-reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
+reframe360_video = '..\reframe360\dist\reframe360.exe'
 ```
 
 With both paths pointing to the same executable, SisuCutAI uses it for X4 stills, video and MAX. Leave `tools.reframe360_max` empty. For a separate software MAX renderer, set `reframe360_max` under `[tools]` to its executable path. The [PR revision](https://github.com/tnakeli/reframe360/tree/928d0bfd2779ef8d24ffee5900fb68bad394d4ec) can be built for this setup. Existing X4 and stitched MP4 configurations continue to work.

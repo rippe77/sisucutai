@@ -12,9 +12,9 @@ ffmpeg = '..\reframe360\dist\ffmpeg.exe'
 ffprobe = '..\reframe360\dist\ffprobe.exe'
 
 [render]
-# With a combined 0.6 build, choose nvidia and set tools.reframe360 to the same path as reframe360_video.
+# For a combined NVIDIA build, choose nvidia and keep both reframe360 paths identical.
 backend = 'software'
-reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
+reframe360_video = '..\reframe360\dist\reframe360.exe'
 
 [vision]
 # auto uses the signed-in service. With both, the agent asks once per project when Claude Code directs.

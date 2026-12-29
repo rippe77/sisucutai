@@ -174,8 +174,10 @@ The example settings use software encoding. For compatible NVIDIA hardware and F
 ```toml
 [render]
 backend = 'nvidia'
-reframe360_video = '..\reframe360\dist\speed\reframe360.exe'
+reframe360_video = '..\reframe360\dist\reframe360.exe'
 ```
+
+If you moved a combined build out of the `speed` subfolder, update both `tools.reframe360` and `render.reframe360_video` in your private settings. An explicit `tools.reframe360_max` path takes precedence. Clear it to use the combined build. Run `sisucutai --json doctor` and check that all three paths point to the same executable and both cameras are available.
 
 Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360's 0.6 shot interface and writes a temporary shot specification with world stabilisation, the selected projection (stereographic by default), separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. For a [shared X4/MAX build](GOPRO-MAX.md#one-windows-build-for-x4-and-max), point `tools.reframe360` at the same executable. This also enables the modern still commands for X4 and hardware video rendering for MAX. Separate X4 still and video paths keep the legacy 0.5.0 still interface. Existing observations and tracking measurements remain reusable.
 

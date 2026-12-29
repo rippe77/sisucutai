@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import camera, looks
+from . import camera, looks, retime
 from .core import publish, require
 
 
@@ -64,7 +64,7 @@ def timeline(data):
     for shot in data["shots"]:
         settings = grades.get(shot["shot_id"])
         if settings:
-            start, end = [(shot[k]*30+500)//1000 for k in ("timeline_in_ms", "timeline_out_ms")]
+            start, end = [retime.frames(shot[k]) for k in ("timeline_in_ms", "timeline_out_ms")]
             ops.extend(filters(settings, f":enable='between(n,{start},{end-1})'"))
     return ",".join(["format=gbrp", *ops, "format=yuv420p", ""]) if ops else ""
 

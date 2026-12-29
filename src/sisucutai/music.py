@@ -245,8 +245,9 @@ def align_event(cat, asset, spec, grid, cues, start, duration, elapsed, timing):
             if not inside <= tick < inside+seconds:
                 continue
             pulse = (at+tick-inside)*1000
-            frame = round(round((pulse+offset)*.03)*1000/30)
-            if elapsed-.5 <= pulse < stop and elapsed <= frame < stop and round(frame*.03) < round(stop*.03):
+            index = round((pulse+offset)*.03)
+            frame = round(index*1000/30)
+            if elapsed-.5 <= pulse < stop and elapsed <= frame < stop and index < retime.frames(stop):
                 options.append((frame,pulse))
     require(options, f"No {target} in this shot's music cues. Choose another anchor or trim.")
     frame,pulse = min(options,key=lambda pair:abs(pair[0]-intended))

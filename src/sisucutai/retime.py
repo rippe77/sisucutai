@@ -136,7 +136,7 @@ def audio(samples, shot):
 
 
 def frames(ms):
-    """Output frames in a shot at 30 fps. Round halves up, as FFmpeg does for a time limit."""
+    """Convert integer milliseconds to a 30 fps frame count or boundary, rounding halves up."""
     return (ms*3+50)//100
 
 

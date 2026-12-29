@@ -306,7 +306,9 @@ def render(cat, data, folder):
         return dict(video=str(final), reused=True)
     look = grading.film_filter(data, folder)
     size = film.output_size(data)
-    seconds = data["shots"][-1]["timeline_out_ms"]/1000
+    duration_ms = data["shots"][-1]["timeline_out_ms"]
+    seconds = duration_ms/1000
+    expected_frames = retime.frames(duration_ms)
     intro, outro = folder/"title.png", folder/"credit.png"
     ridge = script.get("title_style") == "ridge"
     if "title_art" not in script:
@@ -349,7 +351,7 @@ def render(cat, data, folder):
             return f"[{i}:v]format=rgba,setpts=PTS-STARTPTS+{round(start*30)}/30/TB[card{i}]"
         return (f"[{i}:v]format=rgba,fade=t=in:st={start}:d=0.27:alpha=1,"
                 f"fade=t=out:st={end-.38}:d=0.38:alpha=1[card{i}]")
-    ops = [f"[0:v]setpts=PTS-STARTPTS,fps=30:start_time=0,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={round(seconds*30)},"
+    ops = [f"[0:v]setpts=PTS-STARTPTS,fps=30:start_time=0,setsar=1,tpad=stop_mode=clone:stop_duration=0.1,trim=end_frame={expected_frames},"
            f"scale={size[0]}:{size[1]}:out_range=tv,{grading.timeline(data)}"
            f"{look}[base]",
            overlay(2, title_at, title_end), overlay(3, credit_at, credit_end),
@@ -375,7 +377,7 @@ def render(cat, data, folder):
     streams = cfg.probe(tmp)["streams"]
     video = next(s for s in streams if s["codec_type"] == "video")
     sound_stream = next(s for s in streams if s["codec_type"] == "audio")
-    require(int(video["nb_frames"]) == round(seconds*30) and
+    require(int(video["nb_frames"]) == expected_frames and
             all(abs(float(s["start_time"])) < .001 for s in (video, sound_stream)),
             "Assembly timing mismatch. Check the first and last presentation timestamps.")
     size_bytes = tmp.stat().st_size
@@ -391,7 +393,9 @@ def qa(cat, data, folder):
     streams = cfg.probe(output)["streams"]
     v = next(s for s in streams if s["codec_type"] == "video")
     a = next(s for s in streams if s["codec_type"] == "audio")
-    seconds = data["shots"][-1]["timeline_out_ms"]/1000
+    duration_ms = data["shots"][-1]["timeline_out_ms"]
+    seconds = duration_ms/1000
+    expected_frames = retime.frames(duration_ms)
     width,height = film.output_size(data)
     require((v["width"],v["height"]) == (width,height) and v["avg_frame_rate"]=="30/1"
             and v["codec_name"]=="h264" and a["codec_name"]=="aac" and int(a["sample_rate"])==RATE
@@ -400,7 +404,7 @@ def qa(cat, data, folder):
     audio = np.frombuffer(cfg.ff("-i",output,"-map","0:a:0","-f","f32le","-"),np.float32)
     wanted = {}
     for s in data["shots"]:
-        lo,hi = [round(s[k]*.03) for k in ("timeline_in_ms","timeline_out_ms")]
+        lo,hi = [retime.frames(s[k]) for k in ("timeline_in_ms","timeline_out_ms")]
         for n in np.linspace(lo,hi-1,6 if height>width else 5).round().astype(int):
             wanted[n] = s["shot_id"]
     images,labels,black,freezes = [],[],[],[]
@@ -421,8 +425,8 @@ def qa(cat, data, folder):
                 images.append(Image.fromarray(cv2.resize(frame,(360,640) if height>width else (640,360))[:,:,::-1]))
                 labels.append(f"{wanted[count]}  {count/30:.2f}s")
             count += 1
-    require(count==round(seconds*30) and len(images)==len(wanted),
-            f"Decoded {count} of {round(seconds*30)} frames, {len(images)} of {len(wanted)} samples.")
+    require(count==expected_frames and len(images)==len(wanted),
+            f"Decoded {count} of {expected_frames} frames, {len(images)} of {len(wanted)} samples.")
     sheets = film.sheet(images, labels, height>width, folder, "output")
     report = dict(file=str(output), frames=count, size=[width,height], seconds=seconds, fps=30,
                   audio_duration=float(a["duration"]), audio_peak_dbfs=peak_db(audio),
@@ -447,7 +451,7 @@ def unexpected_freezes(shots, repeats):
         prev = frame
         if run < 2:
             continue
-        shot = next((s for s in shots if round(s["timeline_in_ms"]*.03) <= frame < round(s["timeline_out_ms"]*.03)), {})
+        shot = next((s for s in shots if retime.frames(s["timeline_in_ms"]) <= frame < retime.frames(s["timeline_out_ms"])), {})
         if "speed_curve" not in shot:
             return True
         end = frame*1000/30-shot["timeline_in_ms"]

@@ -225,6 +225,51 @@ def test_speed_change_renders_half_frame_lengths(cut,length):
     assert count == int(length*30+.5+1e-6)
 
 
+@pytest.mark.parametrize("length,expected", [(1.15, 35), (2.05, 62)])
+def test_half_frame_zoom_matches_preview_master_and_qa(cfg, tmp_path, monkeypatch, length, expected):
+    root = tmp_path/"sources"
+    root.mkdir()
+    cfg.ff("-f","lavfi","-i","testsrc2=s=320x180:r=30:d=3","-c:v","libx264",root/"shot.mp4")
+    cfg.ff("-f","lavfi","-i","sine=frequency=220:duration=3",cfg.root/"score.wav")
+    monkeypatch.setitem(film.HD,"16:9",(960,540))
+    monkeypatch.setitem(film.SIZES,"16:9",(320,180))
+    monkeypatch.setattr(finish,"lettering",lambda size,path,*_:Image.new("RGBA",size).save(path))
+    cat = Catalog(cfg)
+    try:
+        cat.put("source","p",str(root))
+        inv = inventory.scan(cat,"p",roots=[root])
+        cat.put("manifest","p",inv)
+        config = dict(manifest=inv["id"],aspect="16:9",name="A",title="B",title_time=[0,.5],
+                      credit="Song",license="Test",music="score.wav",music_db=[[0,-9]],natural_db=[[0,0]],
+                      cues=[[0,0,"end",.1,.1]],flat_zooms=dict(s01=[[0,1,.5,.5],["end",1.4,.6,.5]]),
+                      cuts=[[1,0,length,"flat",[],"Push in"]])
+        folder,data = film.plan(cat,"p",config,"zoom",1)
+        film.preview(cat,data,folder)
+        preview = film.clips(cat,data)[0]
+        assert int(cfg.probe(preview)["streams"][0]["nb_frames"]) == expected
+        finish.render(cat,data,folder)
+        report = finish.qa(cat,data,folder)
+        assert report["frames"] == expected
+        assert report["reviewed_samples"] == 5
+    finally:
+        cat.db.close()
+
+
+def test_half_frame_boundary_keeps_the_last_slow_frame_in_its_shot():
+    config = script(shot_speed=dict(s01=.25))
+    config["cuts"] = [[1,0,1.15,"flat",[],"Slow"],[1,2,1,"flat",[],"Normal"]]
+    shots = film.compile_shots(source(),config)
+    assert not finish.unexpected_freezes(shots,[33,34])
+    assert finish.unexpected_freezes(shots,[34,35])
+
+
+def test_half_frame_event_can_use_the_last_visible_frame():
+    config = script(sync_events=dict(s01=dict(source_ms=2133)),cues=[[0,0,"end",0,0]])
+    config["cuts"][0][2] = 1.15
+    shot, = film.compile_shots(source(),config,grid=dict(beats=[34/30]))
+    assert shot["sync_event"]["timeline_ms"] == 1133
+
+
 @pytest.mark.parametrize("kind",["flat","equirect"])
 @pytest.mark.parametrize("mode,speed",[("blend",.25),("motion",.25),("blend",[[0,1],[1,.5],["end",.5]])])
 def test_interpolated_slow_motion_moves_until_the_cut(cut,kind,mode,speed):

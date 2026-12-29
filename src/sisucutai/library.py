@@ -43,12 +43,21 @@ def saved_key(cat, asset, vision):
     return next((k for k in keys if cat.get("analysis", k)), keys[0])
 
 
-def index(cat, project, sources=None, replace=False, verify=False, tick=None, *, projections=()):
-    roots = roots_for(cat, project, sources, replace)
+def index(cat, project, sources=None, replace=False, verify=False, tick=None, *, projections=(), gpx_offset=None):
+    gpx_files = [] if replace else [Path(p) for p in cat.get("gpx_sources", project, [])]
+    folders = []
+    for path in sources or []:
+        if path.is_file() and path.suffix.lower() == ".gpx":
+            if path.resolve() not in gpx_files:
+                gpx_files.append(path.resolve())
+        else:
+            folders.append(path)
+    roots = roots_for(cat, project, folders, replace)
     prior = cat.get("manifest", project, {}).get("assets", {})
     vision = scout.engine(cat)
     require(vision.backend in (*providers.SERVICES, "mock"), "Use the Codex or Claude backend for a library.")
-    inv = inventory.scan(cat, project, {}, roots=roots, verify=verify, tick=tick, projections=projections)
+    inv = inventory.scan(cat, project, {}, roots=roots, verify=verify, tick=tick,
+                         projections=projections, gpx_offset=gpx_offset, gpx_files=gpx_files)
     assets = inv["assets"]
     old_paths = {a["path"]: aid for aid, a in prior.items()}
     changed = [aid for aid, a in assets.items() if old_paths.get(a["path"], aid) != aid or
@@ -65,6 +74,7 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None, *,
     try:
         cat.put("source", project, str(roots[0]))
         cat.put("roots", project, list(map(str, roots)))
+        cat.put("gpx_sources", project, list(map(str, gpx_files)))
         cat.put("manifest", project, inv)
         cat.db.execute("DELETE FROM library_items WHERE project=?", (project,))
         ready = 0
@@ -81,6 +91,9 @@ def index(cat, project, sources=None, replace=False, verify=False, tick=None, *,
     except BaseException:
         cat.db.rollback()
         raise
+    if "gps" in summary:
+        from . import gps
+        summary["gps"]["recordings"] = gps.coverage(cat, project)
     publish(cat.cfg.analysis_dir(project)/"manifest.json", summary)
     found = moments.update(cat, project, tick=tick)
     return {k: v for k, v in summary.items() if k not in ("coverage", "kinds")} | dict(

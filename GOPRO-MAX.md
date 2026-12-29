@@ -14,6 +14,10 @@ Run `sisucutai --json doctor` and check `gopro_max_available` and `x4_available`
 
 The usable range ends at the last frame with both video strips and verified orientation data. Some renderers explicitly report `max_unoriented_tail_frames = 1` for older recordings missing the last pose. SisuCutAI excludes that frame only with this diagnostic. Other timing mismatches fail import. Check the original and the renderer's GPMF support if a recording is rejected.
 
+### GPS on the original video clock
+
+If the original contains valid GPS fixes, import stores a [local GPS track](docs/DATABASE.md#gps-tracks) for its usable frames. A GPX export is unnecessary. The sensor timestamps place the points relative to the first picture, even when the camera clock and GPS UTC disagree. A missing GPS lock leaves the recording available for editing and motion analysis.
+
 ### Optional MAX preview file
 
 Keep the camera's `.LRV` or `.lrv` file beside the original, for example `GS010001.LRV` and `GS010001.360`. Run the usual `index` for a library or `scan` for a pilot after adding or replacing a companion. The pair counts as one recording. The original determines its asset ID. The companion fingerprint stays in the private catalogue.

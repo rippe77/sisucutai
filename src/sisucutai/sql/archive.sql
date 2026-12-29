@@ -46,6 +46,54 @@ SELECT *, CASE WHEN julianday(clock_time) IS NULL THEN NULL
        CAST(round((julianday(clock_time)-2440587.5)*86400000) AS INTEGER)+offset_ms origin_ms
 FROM corrected;
 
+-- A native fix in the requested interval takes priority. GPX time is absolute.
+-- Re-evaluate matches after a clock correction or a change to the recording range.
+CREATE TEMP VIEW archive_gps_clocks AS
+WITH clocks AS (
+    SELECT c.*, m.body -> 'gpx' gpx, m.body ->> 'gpx_utc_offset_ms' gpx_offset_ms,
+           CASE WHEN c.clock_basis IS NULL THEN 'missing_time'
+             -- Prefer a zoned QuickTime date. An MP4 integer clock may be local even when probed as Z.
+             WHEN substr(c.camera_time,-6,1) IN ('+','-') THEN 'zoned'
+             WHEN c.camera_time IS NULL AND substr(c.created,-6,1) IN ('+','-')
+                  AND substr(c.created,-6) NOT IN ('+00:00','-00:00') THEN 'zoned'
+             WHEN (m.body ->> 'gpx_utc_offset_ms') IS NOT NULL THEN 'project_offset'
+             WHEN c.clock_basis='utc' THEN 'assumed_utc'
+             ELSE 'needs_utc_offset' END gpx_clock
+    FROM archive_camera_clips c JOIN records m ON m.category='manifest' AND m.id=c.project
+    WHERE c.kind='gopro_max' OR json_array_length(m.body,'$.gpx')>0
+)
+SELECT *, CASE WHEN gpx_clock='project_offset' THEN
+           CAST(round((julianday(coalesce(camera_time,created))-2440587.5)*86400000) AS INTEGER)
+             +offset_ms-gpx_offset_ms
+           WHEN clock_basis='utc' THEN origin_ms END utc_origin
+FROM clocks;
+
+CREATE TEMP VIEW archive_gps_matches AS
+WITH sources AS (
+    SELECT project,asset_id,sha256,start_ms,end_ms,'gopro_max' source,sha256 content,0 shift_ms
+    FROM archive_gps_clocks WHERE kind='gopro_max'
+    UNION ALL
+    SELECT c.project,c.asset_id,c.sha256,c.start_ms,c.end_ms,'gpx',g.value,c.utc_origin
+    FROM archive_gps_clocks c,json_each(c.gpx) g WHERE c.utc_origin IS NOT NULL
+), matched AS (
+    SELECT s.*,p.track,count(*) points,min(p.at_ms)-s.shift_ms first_ms,max(p.at_ms)-s.shift_ms last_ms
+    FROM sources s JOIN gps_points p ON p.content=s.content
+      AND p.at_ms>=s.start_ms+s.shift_ms AND p.at_ms<s.end_ms+s.shift_ms
+    GROUP BY s.project,s.asset_id,s.source,s.content,p.track
+), preferred AS (
+    SELECT * FROM matched m WHERE source='gopro_max' OR NOT EXISTS (
+        SELECT 1 FROM matched n WHERE n.project=m.project AND n.asset_id=m.asset_id AND n.source='gopro_max')
+)
+SELECT *,count(*) OVER (PARTITION BY project,asset_id) candidates FROM preferred;
+
+CREATE TEMP VIEW archive_gps AS
+SELECT m.project,m.asset_id,m.sha256,m.source,m.content track_hash,p.track,p.segment,
+       p.at_ms-m.shift_ms t_ms,p.utc_ms,p.latitude,p.longitude,p.altitude_m,
+       p.speed_m_s,p.speed_m_s*3.6 speed_kmh,p.speed_3d_m_s,p.fix,p.dop
+FROM archive_gps_matches m JOIN gps_points p ON p.content=m.content AND p.track=m.track
+ AND p.at_ms>=m.start_ms+m.shift_ms AND p.at_ms<m.end_ms+m.shift_ms
+WHERE m.candidates=1;
+
 -- A and B have stable content order. At the same instant, t_B = t_A + lag_ms.
 CREATE TEMP VIEW archive_multicam AS
 WITH clips AS MATERIALIZED (SELECT * FROM archive_camera_clips),

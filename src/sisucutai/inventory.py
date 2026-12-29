@@ -40,7 +40,7 @@ def files(root):
                          and not (Path(folder, n) / "database" / "scout.sqlite").exists())
         for name in sorted(names):
             p = Path(folder, name)
-            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts", ".360"):
+            if safe(name) and p.is_file() and p.suffix.lower() in (".insv", ".lrv", ".mov", ".mp4", ".mkv", ".avi", ".mts", ".360", ".gpx"):
                 if name.lower() == "draft.mp4" and (p.parent / "plan.json").exists():
                     continue
                 yield p
@@ -356,7 +356,9 @@ def projection_choices(previous, answers):
     return choices, requested
 
 
-def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, projections=()):
+def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, projections=(),
+         gpx_offset=None, gpx_files=()):
+    from . import gps
     library = roots is not None
     require(library or not cat.get("roots", project), "Use index to rescan a library.")
     roots = roots if library else [cat.source(project)]
@@ -366,8 +368,18 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
     options = options if options is not None else cat.get("scan_options", project, {})
     require(isinstance(options, dict), "Expected an object keyed by relative filenames.")
     previous = cat.get("manifest", project, {})
+    offset = gps.utc_offset(gpx_offset) if gpx_offset is not None else previous.get("gpx_utc_offset_ms")
     choices, requested = projection_choices(previous, projections)
     paths = {path: root for root in roots for path in files(root)}
+    gpx = [p for p in paths if p.suffix.lower() == ".gpx"]
+    for path in gpx:
+        del paths[path]
+    for path in gpx_files:
+        require(path.is_file() and path.resolve() == path and path.suffix.lower() == ".gpx"
+                and cfg.allows_source(path), "Explicit GPX source unavailable or redirected.",
+                "Restore the GPX file or use --replace-roots with the current sources.")
+        if path not in gpx:
+            gpx.append(path)
     proxies = {p for p in paths if p.suffix.lower() == ".lrv"}
     # Keep optional MAX companions out of mandatory X4 pairing and clock alignment.
     max_originals = {(p.parent, p.stem.casefold()) for p in paths if p.suffix.lower() == ".360"}
@@ -526,11 +538,16 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
                    unresolved=problems, duplicates=duplicates)
     identity = digest(sorted((k, a["range"], a.get("proxy", {}).get("sha256")) for k, a in assets.items()))
     manifest = dict(assets=assets, id=identity, summary=summary, mp4_projections=choices)
+    if offset is not None:
+        manifest["gpx_utc_offset_ms"] = offset
+    gps.collect(cat, manifest, gpx, identify, verify, tick)
     if library:
         summary.update(reused_files=reused, hashed_files=hashed)
         return manifest
     cat.put("manifest", project, manifest)
     cat.put("scan_options", project, options)
+    if "gps" in summary:
+        summary["gps"]["recordings"] = gps.coverage(cat, project)
     publish(cfg.analysis_dir(project) / "manifest.json", summary)
     from . import moments
     return summary | dict(moments=moments.update(cat, project, tick=tick)) | import_questions(

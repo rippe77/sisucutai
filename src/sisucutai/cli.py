@@ -68,11 +68,15 @@ def parser():
         if name in ("select", "candidates", "review", "plan", "preview", "draft", "qa"):
             sub.add_argument("--edit", required=True, type=identifier)
         if name in ("index", "scan"):
+            sub.add_argument("--gpx-utc-offset", metavar="OFFSET",
+                             help="Interpret camera wall time for GPX matching, e.g. +09:00 or -07:00. "
+                                  "Use auto to clear the saved project offset.")
             sub.add_argument("--projection", action="append", default=[], metavar="ASSET_ID=MODE",
                              help="Set an untagged 2:1 MP4 to equirect (360°) or flat. Use auto to reset. "
                                   "Repeat for multiple recordings.")
         if name == "index":
-            sub.add_argument("--source", type=Path, action="append", help="Add a library root. Repeat for more roots.")
+            sub.add_argument("--source", type=Path, action="append",
+                             help="Add a recursive source folder or an individual GPX file. Repeat for more sources.")
             sub.add_argument("--replace-roots", action="store_true", help="Relink the library to the supplied roots")
             sub.add_argument("--verify", action="store_true", help="Recompute full file hashes and stream metadata")
         if name in ("film", "export-timeline"):
@@ -232,7 +236,8 @@ def dispatch(cat, args):
         return library.projects(cat)
     if cmd == "index":
         auto = providers.resolve(cat, p)
-        result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection)
+        result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection,
+                               gpx_offset=args.gpx_utc_offset)
         return result | (providers.import_note(cat, p) if auto else {})
     if cmd == "init":
         require(not cat.get("roots", p), "Choose a separate ID for the pilot.")
@@ -319,10 +324,14 @@ def dispatch(cat, args):
     if cmd == "summary":
         return library.summaries(cat, p, args.asset, args.query, args.limit)
     if cmd == "scan":
-        result = inventory.scan(cat, p, load(args.options) if args.options else None, projections=args.projection)
+        result = inventory.scan(cat, p, load(args.options) if args.options else None,
+                                projections=args.projection, gpx_offset=args.gpx_utc_offset)
         return result | (providers.import_note(cat, p) if auto else {})
     if cmd == "catalog":
         data = scout.catalogue(cat, p)
+        if "gps" in cat.get("manifest", p, {}).get("summary", {}):
+            from . import gps
+            data["gps"] = gps.coverage(cat, p)
         if cat.get("recap_progress", p):
             from .recap import report, overview
             data["recap"] = overview(report(cat, p))
@@ -404,8 +413,9 @@ def execute(args):
         sources = args.source or []
     for path in sources:
         source = path.resolve()
-        require(source.is_dir() and cfg.allows_source(source),
-                "Missing sample directory or overlap with the data directory.", "Use separate source and data roots.")
+        track = args.command == "index" and source.suffix.lower() == ".gpx" and source.is_file()
+        require((source.is_dir() or track) and cfg.allows_source(source),
+                "Missing source or overlap with the data directory.", "Use separate source and data roots.")
     cat = Catalog(cfg)
     try:
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")

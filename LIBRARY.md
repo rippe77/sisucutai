@@ -33,7 +33,11 @@ $cut = '.\.venv\Scripts\sisucutai.exe'
 & $cut --json analyze --project powder-library --library
 ```
 
-Indexing recursively reads MP4 and MOV video and supported X4 INSV/LRV pairs. It also reports recognised unsupported inputs and missing or ambiguous proxies. The original and proxy count as one recording. Independent cameras retain their own clocks. The `index` command performs no model inference. Repeat `--source DIR` to add separate roots. Use `--replace-roots` with the complete new set to relink moved folders. Never overlap sources with the data directory. An unavailable root aborts discovery before replacing the previous manifest.
+Indexing recursively reads mixed MP4 and MOV video, native GoPro MAX `.360` files and supported X4 INSV/LRV pairs. Keep each X4 pair together in one directory. MAX can use a matching LRV in the same folder and also works without it. Symbolic links, Windows directory junctions and generated workspaces are skipped.
+
+Indexing also finds [GPS tracks](docs/DATABASE.md#gps-tracks) in MAX originals and `.gpx` files throughout the source tree. Add an individual GPX with another `--source` if it lives elsewhere. Check `gps.failed` and `gps.recordings` in the import result. For a GPX match with `assumed_utc`, verify the camera clock before using speed or altitude in a cut. Ask for the camera's UTC offset at recording time if it is unclear. Never infer the time zone from the computer's current settings.
+
+The scanner also reports recognised unsupported inputs and missing or ambiguous proxies. The original and proxy count as one recording. Independent cameras retain their own clocks. The `index` command performs no model inference. Repeat `--source DIR` to add separate roots. Use `--replace-roots` with the complete new set of folders and individual GPX files to relink moved sources. Never overlap sources with the data directory. An unavailable root aborts discovery before replacing the previous manifest.
 
 For [multicamera footage](docs/MULTICAM.md), index all participating roots in the same project. Import records a stable local camera ID when a supported device serial is available. Use `multicam --project ID` to inspect camera coverage and overlapping intervals. Audio matching runs only on an explicit pair. Existing libraries can use [upgrade](docs/DATABASE.md#update-an-existing-installation) to recover camera IDs without repeating analysis.
 

@@ -90,8 +90,60 @@ The original container or stream creation timestamp can reflect an export. `came
 
 When available, the catalogue stores one representative location per original. It reads ISO 6709 decimal-degree location tags, the first valid [Insta360 GPS fix](https://github.com/AdrianEddy/telemetry-parser/blob/master/src/insta360/record.rs) in an indexed INSV trailer, or a scaled [GoPro GPS5/GPS9 fix](https://github.com/gopro/gpmf-parser) in the first 16 MiB of a gpmd track. A single point does not describe the route or locate individual frames. Missing, unsupported or invalid coordinates and the common 0,0 placeholder remain NULL. Altitude is in metres when available. `has_gps=0` means no supported fix was stored.
 
+## GPS tracks
+
+Run the [upgrade](#update-an-existing-installation) for an older installation. Repeat `index --project ID` or the pilot's `scan --project ID` to discover tracks. Existing visual analysis is reused. Track discovery does not modify the source media or change the edit's recording IDs.
+
+- A native GoPro MAX 5.6K `.360` file can provide [GPMF GPS5 or GPS9](https://github.com/gopro/gpmf-parser). The reader uses sensor packet timestamps relative to the first `CORI` frame and interpolates sample times within packets. The GPS UTC value is stored separately. Only valid 2D and 3D fixes inside the verified video interval contribute. A 2D fix has no usable altitude or 3D speed.
+- Place [GPX](https://www.topografix.com/GPX/1/1/) files anywhere under a source folder. Both import modes scan subfolders. A library also accepts individual GPX files or additional folders. It remembers those sources on subsequent imports. GPX files do not consume pilot recording slots. A GPX track can cover portions of several recordings.
+- Use recorded `trk/trkseg/trkpt` points with timestamps containing `Z` or an explicit UTC offset. Untimed points, missing fixes marked `none` and invalid coordinates are skipped. The reader accepts files up to 32 MiB. If a GPX point lacks speed, the reader estimates horizontal speed from successive points within the same segment. It skips estimates across invalid fixes or gaps longer than 30 seconds.
+
+```powershell
+$cut = '.\.venv\Scripts\sisucutai.exe'
+& $cut --json index --project trip --source 'D:\x'
+# Optional watch track outside the indexed folder
+& $cut --json index --project trip --source 'D:\watch\ski.gpx'
+& $cut --json catalog --project trip
+```
+
+### Match camera time to GPX
+
+The GPX reader converts each timestamp to UTC. The video clock starts at zero. A 14:00 recording on a camera set to Japan local time (UTC+09:00) starts at 05:00 UTC on the same day. Set the offset of the **camera clock at capture**, including daylight saving if applicable. An already correct UTC clock needs no conversion.
+
+```powershell
+& $cut --json index --project trip --gpx-utc-offset +09:00
+& $cut --json index --project trip --gpx-utc-offset=-07:00
+& $cut --json index --project trip --gpx-utc-offset auto
+```
+
+These are alternative settings. The project keeps the selected offset until `auto` clears it. The option also works with `scan`. It affects GPX matching only. It leaves camera metadata, multicamera relations and embedded video-relative GPS timing unchanged.
+
+- `zoned` uses an explicit QuickTime date with its zone or a zoned nonzero creation offset. It takes precedence over the fallback.
+- `project_offset` applies your offset to the camera's wall clock, preferring the X4 filename time when available. `assumed_utc` uses the reported UTC creation time without an override. The [movie header](https://developer.apple.com/documentation/quicktime-file-format/movie_header_atom/creation_time) stores a numeric timestamp. Some [cameras write local time](https://exiftool.org/TagNames/QuickTime.html) even when a probe displays `Z`. Check the alignment against a known event. Use separate projects for different local offsets or account for individual clock errors via [camera clock corrections](MULTICAM.md).
+- `needs_utc_offset` means the only time is unzoned. `missing_time` means no usable date. `no_overlap` means no GPX samples fell inside the clip's allowed interval. `no_usable_fix` means the MAX recording has no usable native points and no external track is available.
+- Native points take priority for the entire allowed clip range. Otherwise exactly one overlapping GPX track is used. Identical files are recognised by content. Multiple candidates produce `ambiguous` and no automatic match. Time overlap alone cannot establish who carried a GPS device. Keep only the relevant track in the project when multiple people recorded the same trip.
+
+The import result includes `gps.failed`, `gps.skipped` and per-recording coverage under `gps.recordings`. The latter reports the source, point count and first and last video-relative milliseconds, or an issue. `catalog` reports current coverage in `gps`. These summaries omit coordinates. Source changes are picked up on re-index. Cached routes remain private in the catalogue.
+
+### Query a track
+
+`archive_gps` returns the current matched points in each project. Columns include `project`, `asset_id`, `sha256`, `source`, `track_hash`, `track`, `segment`, recording-relative `t_ms`, Unix `utc_ms` when available, `latitude`, `longitude`, `altitude_m`, `speed_m_s`, `speed_kmh`, `speed_3d_m_s`, `fix` and `dop`. Respect segment boundaries. The single representative fix in `archive_recordings.has_gps` remains independent of route coverage.
+
+```sql
+SELECT asset_id, source, count(*) AS samples,
+       min(t_ms) AS first_ms, max(t_ms) AS last_ms,
+       round(max(speed_kmh), 1) AS peak_kmh,
+       round(max(altitude_m) - min(altitude_m), 1) AS elevation_range_m
+FROM archive_gps WHERE project = 'trip'
+GROUP BY asset_id, source ORDER BY peak_kmh DESC;
+```
+
+Use `archive_gps_matches` to check candidate counts and `archive_gps_clocks` for the GPX clock basis. A single GPS speed spike can be measurement noise. Inspect neighbouring samples before using it.
+
 ## Storage
 
 The [base schema](../src/sisucutai/core.py) contains `records(category, id, body)` for JSON documents, `detections` and `moments` for versioned detector output and the job tables. [Schema versions 3 and 4](../src/sisucutai/capture.py) add `recording_metadata` keyed by content, `camera_units` for local IDs, `camera_assignments` for detected and manual links, `camera_clocks` for project and day offsets and `multicam_pairs` for decisions keyed by project and two ordered content hashes. Upgrading from version 3 keeps existing timestamps and locations. New connections discover clock overlaps directly from the current source ranges. Only saved decisions and measurements occupy pair rows.
+
+Schema version 5 adds `gps_files` and `gps_points` keyed by content. Project manifests store active GPX hashes. The read-only views apply camera clock corrections and permitted ranges when queried.
 
 The raw tables include history. Prefer the views above for current project searches. To inspect the installed schema use `SELECT name, sql FROM sqlite_master WHERE type='table'` or query `sqlite_temp_master` for the connection's views.

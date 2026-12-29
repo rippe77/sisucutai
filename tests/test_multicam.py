@@ -171,13 +171,13 @@ def test_read_only_views_offline(cat):
 def test_upgrade_v3_reuses_projects_and_retries(cat, monkeypatch):
     for table in ("camera_clocks", "multicam_pairs", "camera_assignments", "camera_units"):
         cat.db.execute(f"DROP TABLE {table}")
-    cat.db.execute("DELETE FROM schema_versions WHERE version=4")
+    cat.db.execute("DELETE FROM schema_versions WHERE version>=4")
     cat.db.execute("UPDATE recording_metadata SET version=1")
     assert len(archive.query(cat.cfg, "SELECT * FROM archive_sources")["items"]) == 2
     monkeypatch.setattr(cat.cfg, "probe", lambda path: pytest.fail("No full re-probe needed"))
     original = cat.get("manifest", "trip")
     upgraded = upgrade.upgrade(cat.cfg)
-    assert upgraded["previous"] == 3 and upgraded["version"] == 4 and upgraded["updated"] == 2
+    assert upgraded["previous"] == 3 and upgraded["version"] == 5 and upgraded["updated"] == 2
     backup = sqlite3.connect(upgraded["backup_path"])
     assert backup.execute("SELECT max(version) FROM schema_versions").fetchone() == (3,)
     backup.close()

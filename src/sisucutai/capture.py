@@ -9,7 +9,7 @@ from . import gpmf
 from .core import ScoutError, digest, fingerprint
 
 VERSION = 2
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS recording_metadata (
     content TEXT PRIMARY KEY, version INTEGER NOT NULL,
@@ -41,6 +41,20 @@ CREATE TABLE IF NOT EXISTS multicam_pairs (
     CHECK((method IS 'audio') = (score IS NOT NULL))
 );
 INSERT OR IGNORE INTO schema_versions VALUES(4, unixepoch());
+CREATE TABLE IF NOT EXISTS gps_files (
+    content TEXT PRIMARY KEY, source TEXT NOT NULL CHECK(source IN ('gopro_max','gpx')),
+    version INTEGER NOT NULL, points INTEGER NOT NULL, skipped INTEGER NOT NULL
+);
+-- MAX at_ms is relative to the first video frame. GPX at_ms is UTC Unix time.
+CREATE TABLE IF NOT EXISTS gps_points (
+    content TEXT NOT NULL REFERENCES gps_files, at_ms INTEGER NOT NULL,
+    track INTEGER NOT NULL, segment INTEGER NOT NULL, utc_ms INTEGER,
+    latitude REAL NOT NULL CHECK(latitude BETWEEN -90 AND 90),
+    longitude REAL NOT NULL CHECK(longitude BETWEEN -180 AND 180),
+    altitude_m REAL, speed_m_s REAL, speed_3d_m_s REAL, fix INTEGER, dop REAL,
+    PRIMARY KEY(content,at_ms,track,segment)
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO schema_versions VALUES(5, unixepoch());
 """
 
 

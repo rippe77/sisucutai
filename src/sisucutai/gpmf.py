@@ -23,24 +23,28 @@ def fields(data, *, partial=False):
     require(partial or pos == len(data), "Truncated GoPro GPMF record.")
 
 
-def _packets(data):
-    """Keep only the video clock and the two raw inertial channels."""
-    channels = {b"CORI": [], b"ACCL": [], b"GYRO": []}
+def streams(data):
     for key, kind, _, _, device in fields(data):
         if key != b"DEVC" or kind != b"\0":
             continue
         for key, kind, _, _, stream in fields(device):
-            if key != b"STRM" or kind != b"\0":
-                continue
-            packet, sensor = {}, None
-            for tag, typ, size, count, value in fields(stream):
-                if tag in channels:
-                    require(sensor is None, "Ambiguous GoPro motion stream.")
-                    sensor = tag
-                if tag in channels or tag in (b"STMP", b"TSMP", b"SCAL", b"MTRX", b"SIUN"):
-                    packet[tag] = (typ, size, count, value)
-            if sensor:
-                channels[sensor].append(packet)
+            if key == b"STRM" and kind == b"\0":
+                yield fields(stream)
+
+
+def _packets(data):
+    """Keep only the video clock and the two raw inertial channels."""
+    channels = {b"CORI": [], b"ACCL": [], b"GYRO": []}
+    for stream in streams(data):
+        packet, sensor = {}, None
+        for tag, typ, size, count, value in stream:
+            if tag in channels:
+                require(sensor is None, "Ambiguous GoPro motion stream.")
+                sensor = tag
+            if tag in channels or tag in (b"STMP", b"TSMP", b"SCAL", b"MTRX", b"SIUN"):
+                packet[tag] = (typ, size, count, value)
+        if sensor:
+            channels[sensor].append(packet)
     require(all(channels.values()), "GoPro MAX requires CORI, ACCL and GYRO in the original .360 file.")
     return channels
 
@@ -94,16 +98,21 @@ def _channel(packets, tag, origin, period, last_frame):
     return np.concatenate(times), np.concatenate(values)
 
 
-def max_motion(cfg, asset):
-    """Return one sample per millisecond in m/s² and rad/s on the usable video clock."""
-    require(cfg is not None, "MAX motion analysis needs the configured FFmpeg tool.")
+def max_data(cfg, asset):
+    """Extract the GPMF stream from the original, independent of the preview companion."""
+    require(cfg is not None, "MAX telemetry needs the configured FFmpeg tool.")
     track = asset.get("gravity_track")
     require(type(track) is int and track >= 0, "Missing MAX GPMF track. Re-index the original .360 file.")
     limit = 64 * 1024 * 1024
     raw = cfg.ff("-i", asset["path"], "-map", f"0:{track}", "-c", "copy", "-fs", limit + 1,
                  "-f", "data", "-")
-    require(0 < len(raw) <= limit, "Empty or oversized MAX motion track.")
-    packets = _packets(raw)
+    require(0 < len(raw) <= limit, "Empty or oversized MAX telemetry track.")
+    return raw
+
+
+def max_motion(cfg, asset):
+    """Return one sample per millisecond in m/s² and rad/s on the usable video clock."""
+    packets = _packets(max_data(cfg, asset))
     origin = _number(packets[b"CORI"][0], b"STMP", b"J", 8)
     period = 1000 / float(Fraction(asset["nominal_rate"]))
     last_frame = (asset["paired_frames"] - 1) * period

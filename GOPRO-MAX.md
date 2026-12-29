@@ -8,18 +8,7 @@ Use a build that includes [reframe360 PR #15](https://github.com/joshp123/refram
 
 ### One Windows build for X4 and MAX
 
-If your executable includes both MAX support and the NVIDIA encoder and decoder options, set these values in the existing sections of your private settings file. Paths are relative to that file. Keep the FFmpeg and FFprobe paths and place the NVIDIA-capable FFmpeg build beside the executable.
-
-```toml
-[tools]
-reframe360 = '..\reframe360\dist\reframe360.exe'
-
-[render]
-backend = 'nvidia'
-reframe360_video = '..\reframe360\dist\reframe360.exe'
-```
-
-With both paths pointing to the same executable, SisuCutAI uses it for X4 stills, video and MAX. Leave `tools.reframe360_max` empty. For a separate software MAX renderer, set `reframe360_max` under `[tools]` to its executable path. The [PR revision](https://github.com/tnakeli/reframe360/tree/928d0bfd2779ef8d24ffee5900fb68bad394d4ec) can be built for this setup. Existing X4 and stitched MP4 configurations continue to work.
+Set [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) to one compatible build for all X4 and MAX stills, previews and exports. A build without native MAX support leaves `.360` files in `unresolved` with a diagnostic. X4 pairs, ordinary video and stitched MP4 panoramas remain usable.
 
 Run `sisucutai --json doctor` and check `gopro_max_available` and `x4_available`. Then use the import commands below. Look for one `gopro_max` asset per original. Import checks a real frame, the recording identity and the exact frame rate on both strips. Missing tools and incompatible recordings appear in `unresolved`. Camera identity stays linked to the original when you update the renderer.
 
@@ -33,7 +22,7 @@ With an LRV-capable renderer, SisuCutAI can use a verified companion for analysi
 
 Check `max_source_quality` in the film preview result or `preview.json` for each MAX shot. A value of `proxy` indicates LRV pixels and `original` indicates full-resolution input. Older cached previews can report `unknown`. Preview caches distinguish different companions while completed observations, shot scripts and original export keys remain tied to the recording. Compare fine detail and seams against the original before delivery.
 
-Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. Choose the [projection and field of view](docs/FINISHING.md#choose-the-projection-at-the-first-framing-preview) for each shot. The default is stereographic. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately. With a shared NVIDIA build, video previews use NVENC and full exports use NVDEC and NVENC. A separate software MAX build uses its default codecs.
+Use the [film stages](TRIP-EDITS.md#direct-assemble-and-review) with manual keys or tracked angles. MAX yaw is relative to the levelled initial direction of the whole recording. The native renderer uses per-frame orientation and gravity to hold the view through body motion. Choose the [projection and field of view](docs/FINISHING.md#choose-the-projection-at-the-first-framing-preview) for each shot. The default is stereographic. Leave the lens profile on auto. Preview and export share the same shot curves and paired frame clock. SisuCutAI mixes the original stereo audio separately. SisuCutAI detects NVENC for video previews and exports and NVDEC for original exports. Missing hardware support falls back to software.
 
 For an existing test project, keep the previous revisions. Older camera-relative yaw keys include corrections for body movement. Review the subject again in the new world view and author a new script and revision. The catalogue retains the asset ID and raw scalar measurements. Projected evidence and renders have separate cache keys. The X4 jump and impact detector does not read MAX telemetry.
 

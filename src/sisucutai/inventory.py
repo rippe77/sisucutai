@@ -116,7 +116,7 @@ def inspect_max(cfg, path, media, streams, videos):
             "GoPro MAX requires the same constant frame rate on both video tracks.")
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         sheet = Path(tmp) / "inspect.jpg"
-        result = json.loads(run([cfg.tool("reframe360_max"), "recording", "inspect", path,
+        result = json.loads(run([cfg.native_tool("gopro_max"), "recording", "inspect", path,
                                  "--original", "--frames", 0, "-o", sheet]))
         require(sheet.is_file() and sheet.stat().st_size and isinstance(result, dict)
                 and result.get("camera") == "GoPro MAX" and result.get("looked_at") == str(path)
@@ -399,7 +399,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         # MAX stream validation depends on the renderer. Camera identity stays with the original.
         probe_key = content
         if path.suffix.lower() == ".360":
-            probe_key = digest("max-inspect-v2", content, cfg.render_id("gopro_max"))
+            probe_key = digest("max-inspect-v2", content, cfg.renderer_id("gopro_max"))
         saved = cat.get("stream_v3", probe_key) if library and not verify else None
         if not saved and library and not verify and probe_key == content:
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
@@ -514,7 +514,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
                 cat.put("sync", sync_key, mapping)
                 require(mapping["verified"], "Unverified proxy clock. Check sound or motion at three anchors.")
                 a["mapping"] = mapping
-                require(cfg.tools["reframe360"], "Missing reframe360.")
+                cfg.native_tool("x4")
             except ScoutError as exc:
                 issue(k, str(exc))
                 problems[-1]["mapping"] = cat.get("sync", sync_key)

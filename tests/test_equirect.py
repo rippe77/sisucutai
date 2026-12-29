@@ -127,7 +127,8 @@ def test_mixed_film_keeps_all_frames_across_colour_changes(tmp_path, monkeypatch
     monkeypatch.setattr(finish, "mix", lambda *_: audio)
     base = inventory.inspect(cfg, src)
     assets = {k: dict(base, kind=k, sha256=k, mapping={"verified": True}) for k in ("flat", "equirect")}
-    cat = SimpleNamespace(cfg=cfg, inventory=lambda _: dict(id="id", assets=assets), put=lambda *args: None)
+    cat = SimpleNamespace(cfg=cfg, inventory=lambda _: dict(id="id", assets=assets),
+                          put=lambda *args: None, get=lambda table, key, default: default)
     shots = []
     elapsed = 0
     for kind, start, end in [("flat", 0, 3000), ("equirect", 0, 200), ("flat", 3000, 6000)]:

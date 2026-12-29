@@ -108,7 +108,7 @@ def test_wind_filter_is_optional_and_bounded():
 
 def test_lens_choice_survives_planning_preview_and_export(tmp_path, monkeypatch):
     cfg = Config(ROOT/"settings.example.toml")
-    cfg.root, cfg.nvidia = tmp_path, True
+    cfg.root = tmp_path
     cat = Catalog(cfg)
     try:
         x4 = dict(asset_id="x4-a", kind="x4", creation_time=None, range=[0,8000],
@@ -136,9 +136,7 @@ def test_lens_choice_survives_planning_preview_and_export(tmp_path, monkeypatch)
         for bad in [{"x4-b":"bare"},{"x4-a":"wrong"},["auto"]]:
             with pytest.raises(ScoutError,match="lens_profiles"):
                 film.plan(cat,"p",dict(script,lens_profiles=bad),"movie",7)
-        cfg.nvidia=False
-        with pytest.raises(ScoutError,match="adapter"):
-            film.plan(cat,"p",script,"movie",8)
+        assert film.plan(cat,"p",script,"movie",8)[1]["shots"][0]["lens_profile"] == "bare"
     finally:
         cat.db.close()
 

@@ -8,7 +8,7 @@ import pytest
 from PIL import Image
 
 from sisucutai import camera, claude, inventory, library, luna, scout, story, viewpoint, vision
-from sisucutai.core import Catalog, Config, ROOT, ScoutError, load
+from sisucutai.core import Catalog, Config, Renderer, ROOT, ScoutError, load
 
 
 @pytest.fixture
@@ -54,6 +54,7 @@ def archive(tmp_path, monkeypatch):
 def test_lens_question_groups_new_verified_x4_originals(archive, monkeypatch, tmp_path):
     cat, _, folder = archive
     cat.cfg.tools["reframe360"] = "mock"
+    cat.cfg.renderer = Renderer(shots=True)
     monkeypatch.setattr(inventory, "align", lambda cfg, a: {"verified": True})
     assert "x4_lens_question" not in library.index(cat, "p", [folder])
 

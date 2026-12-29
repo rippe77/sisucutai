@@ -1,4 +1,6 @@
 """Local configuration, subprocess boundary and persistent catalogue."""
+from functools import cached_property, lru_cache
+from typing import NamedTuple
 import hashlib
 import json
 import os
@@ -71,9 +73,10 @@ def retain_review(path, report, checksum):
             report[key] = old[key]
 
 
-def run(args, timeout=300, *, cwd=None):
+def run(args, timeout=300, *, cwd=None, data=None):
     try:
-        p = subprocess.run(list(map(str, args)), shell=False, stdin=subprocess.DEVNULL,
+        p = subprocess.run(list(map(str, args)), shell=False, input=data,
+                           stdin=subprocess.DEVNULL if data is None else None,
                            capture_output=True, timeout=timeout, cwd=cwd)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ScoutError("TOOL_UNAVAILABLE", f"{Path(args[0]).name} could not finish.",
@@ -83,6 +86,60 @@ def run(args, timeout=300, *, cwd=None):
         raise ScoutError("TOOL_ERROR", f"{Path(args[0]).name} exited with {p.returncode}.",
                          "Verify stream layout, input readability and the installed build.", 1)
     return p.stdout
+
+
+class Codecs(NamedTuple):
+    nvenc: bool = False
+    nvdec: bool = False
+
+
+class Renderer(NamedTuple):
+    shots: bool = False
+    gopro_max: bool = False
+    nvenc: bool = False
+    nvdec: bool = False
+    original_preview: bool = False
+
+
+def renderer_support(exe):
+    """Probe the actual command interface. Builds with the same version can differ."""
+    if not exe:
+        return Renderer()
+    try:
+        run([exe, "recording", "inspect", "--help"], 10)
+        init = run([exe, "shot", "init", "--help"], 10)
+        preview = run([exe, "shot", "preview", "--help"], 10)
+        export = run([exe, "clip", "export", "--help"], 10)
+    except ScoutError:
+        return Renderer()
+    return Renderer(shots=True, gopro_max=b"GoPro MAX" in init,
+                    nvenc=all(b"--encoder" in h and b"nvenc" in h for h in (preview, export)),
+                    nvdec=b"--decoder" in export and b"nvdec" in export,
+                    original_preview=b"--original" in preview)
+
+
+@lru_cache(maxsize=8)
+def ffmpeg_codecs(exe):
+    """Test one in-memory frame. A compiled encoder can lack a usable GPU or driver."""
+    if not exe:
+        return Codecs()
+    args = [exe, "-hide_banner", "-loglevel", "error", "-xerror"]
+    pixels = bytes(320 * 180 * 3 // 2)
+    try:
+        packet = run([*args, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-s", "320x180",
+                      "-i", "pipe:0", "-frames:v", 1, "-c:v", "h264_nvenc", "-preset", "p6",
+                      "-tune", "hq", "-f", "h264", "pipe:1"], 10, data=pixels)
+    except ScoutError:
+        return Codecs()
+    if not packet:
+        return Codecs()
+    try:
+        frame = run([*args, "-hwaccel", "cuda", "-hwaccel_output_format", "cuda",
+                     "-f", "h264", "-i", "pipe:0", "-frames:v", 1, "-vf", "hwdownload,format=nv12",
+                     "-f", "rawvideo", "pipe:1"], 10, data=packet)
+    except ScoutError:
+        return Codecs(nvenc=True)
+    return Codecs(nvenc=True, nvdec=len(frame) == len(pixels))
 
 
 class Config:
@@ -121,35 +178,53 @@ class Config:
             require(type(self.vision["astra_context"]) is bool, "Use true or false for vision.astra_context.")
             require(type(self.vision["workers"]) is int and 1 <= self.vision["workers"] <= 4,
                     "Choose between one and four analysis workers.")
-        configured = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if v}
+        names = ("ffmpeg", "ffprobe", "reframe360")
+        configured = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if k in names and v}
         self.tools = {}
-        for name in ("ffmpeg", "ffprobe", "reframe360"):
-            paths = [configured.get(name), *(p.with_name(name + ".exe") for k, p in configured.items()
-                                             if k != "reframe360_max" or name != "reframe360")]
-            found = next((p for p in paths if p and p.is_file()), None) or shutil.which(name)
+        for name in names:
+            if name == "reframe360" and local.get("tools", {}).get(name):
+                # Never substitute a different build for an explicitly selected renderer.
+                found = configured[name] if configured[name].is_file() else None
+            else:
+                paths = [configured.get(name), *(p.with_name(name + ".exe") for p in configured.values())]
+                found = next((p for p in paths if p and p.is_file()), None) or shutil.which(name)
             self.tools[name] = str(found) if found else None
-        render = self.settings["render"]
-        require(render["backend"] in ("software", "nvidia"), "Unknown render backend.")
-        self.nvidia = render["backend"] == "nvidia"
-        if self.nvidia:
-            video = (base / render["reframe360_video"]).resolve()
-            self.tools["reframe360_video"] = str(video) if video.is_file() else None
-        # A combined build provides the modern still, video and MAX commands.
-        maximum = configured.get("reframe360_max")
-        if maximum is None:
-            self.tools["reframe360_max"] = self.tools["reframe360"] if self.shared_video else None
-        else:
-            self.tools["reframe360_max"] = str(maximum) if maximum.is_file() else None
 
-    @property
-    def shared_video(self):
-        return self.nvidia and bool(self.tools["reframe360"]) and (
-            self.tools["reframe360"] == self.tools.get("reframe360_video"))
+    @cached_property
+    def renderer(self):
+        return renderer_support(self.tools["reframe360"])
 
-    @property
-    def max_nvidia(self):
-        return self.nvidia and bool(self.tools["reframe360_max"]) and (
-            self.tools["reframe360_max"] == self.tools.get("reframe360_video"))
+    def native_tool(self, kind):
+        exe = self.tool("reframe360")
+        require(self.renderer.shots, "Incompatible reframe360. Install a build with recording, shot and clip commands.")
+        if kind == "gopro_max":
+            require(self.renderer.gopro_max, "This reframe360 build lacks native GoPro MAX .360 support.",
+                    "Install a MAX-capable build and run doctor.", "MAX_UNSUPPORTED")
+        return exe
+
+    @cached_property
+    def codecs(self):
+        return ffmpeg_codecs(self.tools["ffmpeg"])
+
+    @cached_property
+    def native_ffmpeg(self):
+        # Mirror reframe360's lookup, which can differ from SisuCutAI's FFmpeg.
+        override = os.getenv("FFMPEG")
+        if override:
+            return shutil.which(override)
+        if os.name == "nt" and self.tools["reframe360"]:
+            sibling = Path(self.tools["reframe360"]).with_name("ffmpeg.exe")
+            if sibling.is_file():
+                return str(sibling)
+        return shutil.which("ffmpeg")
+
+    @cached_property
+    def native_codecs(self):
+        support = self.renderer
+        if not (support.nvenc or support.nvdec):
+            return Codecs()
+        codecs = ffmpeg_codecs(self.native_ffmpeg)
+        return Codecs(support.nvenc and codecs.nvenc, support.nvdec and codecs.nvdec)
 
     @property
     def database_dir(self):
@@ -167,26 +242,26 @@ class Config:
         return not self.root.is_relative_to(source)
 
     def decode_args(self):
-        return ["-hwaccel", "cuda"] if self.nvidia else []
+        return ["-hwaccel", "cuda"] if self.codecs.nvdec else []
 
     def encode_args(self, quality=16):
-        if self.nvidia:
+        if self.codecs.nvenc:
             return ["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq",
                     "-rc", "vbr", "-cq", quality, "-b:v", 0]
         return ["-c:v", "libx264", "-preset", "veryfast", "-crf", quality]
 
+    def renderer_id(self, kind):
+        return fingerprint(Path(self.native_tool(kind)))
+
     def render_id(self, kind):
-        """Invalidate only video renders when the GPU pipeline changes."""
-        if kind == "gopro_max":
-            return digest("max-world-v2", fingerprint(Path(self.tool("reframe360_max"))), self.max_nvidia)
-        if not self.nvidia:
+        """Keep software and hardware pixels separate, including native software renders."""
+        if kind in ("x4", "gopro_max"):
+            exe = self.renderer_id(kind)
+            ff = fingerprint(Path(self.native_ffmpeg)) if self.native_ffmpeg else None
+            return digest("native-shot-v1", kind, exe, ff, self.native_codecs)
+        if not self.codecs.nvenc and not self.codecs.nvdec:
             return "software"
-        ff = Path(self.tool("ffmpeg"))
-        if kind == "x4":
-            exe = Path(self.tool("reframe360_video"))
-            ff = Path(os.getenv("FFMPEG") or exe.with_name("ffmpeg.exe"))
-            return digest("nvdec-nvenc-stereo-v1", fingerprint(exe), fingerprint(ff))
-        return digest(self.decode_args(), self.encode_args(), fingerprint(ff))
+        return digest(self.decode_args(), self.encode_args(), fingerprint(Path(self.tool("ffmpeg"))))
 
     def tool(self, name):
         if not self.tools[name]:

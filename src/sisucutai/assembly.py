@@ -97,7 +97,7 @@ def draft(cat, project, plan, folder):
                      {k:s.get(k) for k in ("kind","source_in_ms","source_out_ms","keyframes","ease","framing")})
         if a["kind"] == "equirect":
             key = digest(key, camera.EQUIRECT_PROJECTION)
-        if cfg.nvidia or a["kind"] == "gopro_max":
+        if a["kind"] in ("x4", "gopro_max") or cfg.codecs.nvenc or cfg.codecs.nvdec:
             key = digest(camera.projection_key(a, key), cfg.render_id(a["kind"]), cfg.render_id("flat"))
         key = camera.preview_key(a, key)
         path = cache/(key+".mov")

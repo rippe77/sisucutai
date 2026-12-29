@@ -196,29 +196,47 @@ def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DE
                 sound="none" if original else "clip")
 
 
-def nvidia_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
+def video_options(cfg, original):
+    options = []
+    if original and cfg.native_codecs.nvdec:
+        options.extend(["--decoder", "nvdec"])
+    if cfg.native_codecs.nvenc:
+        options.extend(["--encoder", "nvenc"])
+    return options
+
+
+def verify_codecs(cfg, facts, original):
+    if cfg.native_codecs.nvenc:
+        require(facts.get("encoder") == "h264_nvenc", "Unexpected native hardware encoder.")
+    if original and cfg.native_codecs.nvdec:
+        require(facts.get("decoder") == "nvdec", "Unexpected native hardware decoder.")
+
+
+def x4_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
+    exe = cfg.native_tool("x4")
     spec = shot_spec(media, keys, size, original, lens_profile=lens_profile, projection=projection)
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         shot = Path(tmp)/"shot.json"
         publish(shot, spec)
-        action = ["clip", "export", shot, "--decoder", "nvdec"] if original else ["shot", "preview", shot]
-        facts = json.loads(run([cfg.tool("reframe360_video"), *action, "--encoder", "nvenc",
+        action = ["clip", "export"] if original else ["shot", "preview"]
+        facts = json.loads(run([exe, *action, shot, *video_options(cfg, original),
                                 "--color-grade", "rec709", "-o", path], 1800 if original else 900))
     require(path.is_file() and path.stat().st_size and
             Path(facts["rendered_from"]).resolve() == Path(media["path"]).resolve(),
             "Unexpected native video output or projection source.")
-    require(facts.get("encoder") == "h264_nvenc" and facts["validation"]["valid"] and
-            not facts.get("interpolated_frames"), "Unexpected encoder or timing in native video.")
+    verify_codecs(cfg, facts, original)
+    require(facts["validation"]["valid"] and not facts.get("interpolated_frames"), "Invalid native video or timing.")
     if original:
         check = facts.get("verification", {})
-        require(facts.get("decoder") == "nvdec" and check.get("verified") and
+        require(check.get("verified") and
                 check.get("frame_count") == spec["duration_frames"] and
-                (check.get("width"), check.get("height")) == size, "Native GPU verification failed.")
+                (check.get("width"), check.get("height")) == size, "Native video verification failed.")
     else:
         require(facts.get("is_preview") and facts.get("source_quality") == "proxy",
                 "Expected a proxy preview.")
-    return {k:facts[k] for k in ("decoder","encoder","verification","is_preview") if k in facts} | {
-        "lens_profile": lens_profile, "projection": projection}
+    return dict(decoder=facts.get("decoder", "software"), encoder=facts.get("encoder", "libx264"),
+                verification=facts.get("verification"), is_preview=not original,
+                lens_profile=lens_profile, projection=projection)
 
 
 def inspect_frames(exe, source, frames, path, *, max_original=False):
@@ -233,7 +251,7 @@ def inspect_frames(exe, source, frames, path, *, max_original=False):
 
 def x4_sheet(cfg, a, command, path, keys, times, size):
     """Use the verified X4 proxy directly with the shared shot CLI."""
-    exe = cfg.tool("reframe360_video")
+    exe = cfg.native_tool("x4")
     media = a["proxy"]
     source = Path(media["path"])
     fps = float(Fraction(media["nominal_rate"]))
@@ -261,7 +279,7 @@ def x4_sheet(cfg, a, command, path, keys, times, size):
 
 def max_native(cfg, a, command, path, keys, times, size, original, projection):
     """Keep the original MAX clock and attitude even when reframe360 selects LRV pixels."""
-    exe = cfg.tool("reframe360_max")
+    exe = cfg.native_tool("gopro_max")
     source = Path(a["path"])
     require(source.suffix.lower() == ".360" and a["mapping"].get("projection") == "gopro_eac",
             "Expected a verified GoPro MAX camera original.")
@@ -282,12 +300,7 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
     spec["duration_frames"] = count
     spec["source_time_s"] = [dict(frame=f, value=(first+f)/fps, ease="linear") for f in (0, count)]
     action = ["clip", "export"] if original else ["shot", "preview"]
-    options = []
-    gpu = command == "reframe-clip" and cfg.max_nvidia
-    if gpu:
-        options = ["--encoder", "nvenc"]
-        if original:
-            options += ["--decoder", "nvdec"]
+    options = video_options(cfg, original) if command == "reframe-clip" else []
     if command == "preview-reframe":
         require(times and not original and all(0 <= t <= (keys[-1]["t"]-keys[0]["t"])*1000+.01
                                               for t in times), "Invalid MAX preview times.")
@@ -295,7 +308,7 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
         options = ["--frames", ",".join(map(str, frames))]
     companion, force = (None, False) if original else max_preview_source(a)
     # Earlier MAX builds only read originals and lack the preview override.
-    if force and b"--original" in run([exe, "shot", "preview", "--help"], 30):
+    if force and cfg.renderer.original_preview:
         options.append("--original")
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         shot = Path(tmp)/"shot.json"
@@ -303,9 +316,8 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
         facts = json.loads(run([exe, *action, shot, *options, "--color-grade", "rec709", "-o", path],
                                1800 if original else 900))
     validation = facts.get("validation", {})
-    if gpu:
-        require(facts.get("encoder") == "h264_nvenc" and (not original or facts.get("decoder") == "nvdec"),
-                "Unexpected MAX hardware encoder or decoder.")
+    if command == "reframe-clip":
+        verify_codecs(cfg, facts, original)
     quality = facts.get("source_quality", "original" if original else None)
     expected = source
     if quality == "proxy":
@@ -328,7 +340,7 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
                 and facts.get("start_frame") == 0 and facts.get("end_frame") == count,
                 "Expected a verified MAX preview.")
     return dict(projection=projection, reference_frame="world", decoder=facts.get("decoder", "software"),
-                encoder=facts.get("encoder"), source_quality=quality,
+                encoder=facts.get("encoder", "libx264" if command == "reframe-clip" else None), source_quality=quality,
                 verification=facts.get("verification"), is_preview=not original,
                 warnings=facts["validation"].get("warnings", []))
 
@@ -357,27 +369,10 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
         require(command == "preview-reframe" and times, "Expected spherical preview timestamps.")
         equirect.sheet(cfg, a, path, keys, times, size)
         return {"projection": "ffmpeg-v360"}
-    if command == "reframe-clip" and cfg.nvidia:
-        return nvidia_clip(cfg, a if original else a["proxy"], path, keys, size, original,
-                           lens_profile=lens_profile, projection=projection)
-    if cfg.shared_video:
-        return x4_sheet(cfg, a, command, path, keys, times, size)
-    require(projection == DEFAULT_PROJECTION, "Alternative X4 projections require the native video adapter.")
-    require(lens_profile == "auto", "Explicit lens profiles require the native video adapter.")
-    # Feed the exact verified LRV. The 0.5.0 sibling lookup only recognises _01_.
-    source = a["path"] if original else a["proxy"]["path"]
-    args = [cfg.tool("reframe360"), command, source, "--mode", "world", "--width", size[0],
-            "--height", size[1], "--keyframes", json.dumps(keys, separators=(",", ":")), "--output-path", path]
     if command == "reframe-clip":
-        args += (["--shutter-angle", "0"] if original else ["--draft"])
-        args += ["--grade", "rec709", "--sound", "none" if original else "clip"]
-    for t in times:
-        args += ["--times", f"{t/1000:.6f}"]
-    facts = json.loads(run(args, 1800 if original else 900))
-    require(path.is_file() and path.stat().st_size, "No native output.")
-    reported = facts.get("looked_at", facts.get("rendered_from"))
-    require(reported and Path(reported).resolve() == Path(source).resolve(), "Unexpected projection source.")
-    return {k: facts[k] for k in ("swings", "fastest_pan", "shown_at", "colour") if k in facts}
+        return x4_clip(cfg, a if original else a["proxy"], path, keys, size, original,
+                       lens_profile=lens_profile, projection=projection)
+    return x4_sheet(cfg, a, command, path, keys, times, size)
 
 
 def tiles(sheet, count):

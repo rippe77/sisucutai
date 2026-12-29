@@ -4,7 +4,7 @@
 
 For a new installation, follow [Start on Windows](README.md#start-on-windows) to create a private workspace beside the checkout. Run the pilot commands from the checkout. Repeating `.\scripts\setup.ps1` preserves the local settings and catalogue.
 
-The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. Tool lookup tries configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
+The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. An explicit `tools.reframe360` path selects that build exclusively. Other lookups try configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
 
 ### Cloud analysis
 
@@ -29,7 +29,7 @@ The first command shows the current choice, sign-ins and permissions. The last o
 
 A change affects new images only. Accepted observations, event checks and recording profiles from both services are read together. An interrupted dense pass reuses matching samples, complete camera batches and the recording summary. A change to the summary or camera hints can require new detail samples. Each service continues its own conversations. The pilot keeps separate observation sets for each service. Its `select --refine` command checks the service choice before requesting new images.
 
-See [NVIDIA settings](TRIP-EDITS.md#optional-nvidia-rendering) to configure accelerated video processing.
+See [renderer setup and automatic acceleration](TRIP-EDITS.md#optional-nvidia-rendering) for X4, GoPro MAX and FFmpeg checks.
 
 ### Reuse an analysis
 

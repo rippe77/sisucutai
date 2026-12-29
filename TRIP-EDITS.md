@@ -169,18 +169,21 @@ The `render` stage caps the bitrate for portrait films, so its file normally fit
 
 ## Optional NVIDIA rendering
 
-The example settings use software encoding. For compatible NVIDIA hardware and FFmpeg builds, edit the existing section in your local settings.
+Set one executable in the existing `[tools]` section of `settings.local.toml`. SisuCutAI uses the reframe360 0.6 recording, shot and clip commands for stills, previews and exports on both native cameras.
 
 ```toml
-[render]
-backend = 'nvidia'
-reframe360_video = '..\reframe360\dist\reframe360.exe'
+[tools]
+reframe360 = '..\reframe360\dist\reframe360.exe'
 ```
 
-If you moved a combined build out of the `speed` subfolder, update both `tools.reframe360` and `render.reframe360_video` in your private settings. An explicit `tools.reframe360_max` path takes precedence. Clear it to use the combined build. Run `sisucutai --json doctor` and check that all three paths point to the same executable and both cameras are available.
+Paths are relative to the settings file. Keep the matching FFmpeg and FFprobe beside the executable. When upgrading, put your chosen build in `tools.reframe360` and remove the obsolete `[render]` section and `tools.reframe360_max`. SisuCutAI ignores those old overrides. For native `.360` footage, choose a [build with GoPro MAX support](GOPRO-MAX.md#one-windows-build-for-x4-and-max).
 
-Keep the FFmpeg and FFprobe supplied with the video build beside it. The video adapter uses reframe360's 0.6 shot interface and writes a temporary shot specification with world stabilisation, the selected projection (stereographic by default), separate camera curves and linear playback at the exact source rate. Proxy video previews use NVENC. The preview command has no decoder option. Full X4 renders require NVDEC, NVENC and a successful native verification for every shot. For a [shared X4/MAX build](GOPRO-MAX.md#one-windows-build-for-x4-and-max), point `tools.reframe360` at the same executable. This also enables the modern still commands for X4 and hardware video rendering for MAX. Separate X4 still and video paths keep the legacy 0.5.0 still interface. Existing observations and tracking measurements remain reusable.
+Run `sisucutai --json doctor` to check the selected tools and codecs.
 
-For the final film, the FFmpeg under `[tools]` uses CUDA hardware decoding, CPU filters for the overlays and colour adjustments and H.264 NVENC with preset P6, high quality tuning and target quality 16. The same backend also applies to ordinary video segments and pilot drafts. The CLI reports configured tools and codecs in `doctor`. The real render checks the native response and records per-shot results in the revision's `render.json`. Inspect the encoded file separately with `--stage qa`.
+- `x4_available` and `gopro_max_available` report which native inputs the installed tools support.
+- `reframe360_nvenc` and `reframe360_nvdec` reflect both the renderer's command options and a one-frame FFmpeg test on this machine. Video previews can use NVENC. Original exports can also use NVDEC. Unavailable acceleration falls back to software. X4 lens profiles, camera curves, stabilisation and projection choices apply with either encoder.
+- `encoder` and `decoder` report the separate FFmpeg choices for ordinary clips and final assembly. The FFmpeg executable under `[tools]` can differ from the one used by reframe360.
+
+Each native export must pass frame count and size verification. Check the per-shot results in the revision's `render.json` and inspect the encoded film with `--stage qa`.
 
 Render cache keys distinguish the accelerated pipeline from previous software renders. Repeating an interrupted render reuses completed matching shots. Existing finished revisions stay immutable. Select a new revision to re-render a finished edit with another backend.

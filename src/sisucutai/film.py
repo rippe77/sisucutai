@@ -234,7 +234,7 @@ def compile_shots(inv, script, *, cat=None, grid=None):
     return shots
 
 
-def projection_choices(cfg, script, shots):
+def projection_choices(script, shots):
     """Apply the director's lens choices only after tracking and explicit wider feedback."""
     spherical = {s["shot_id"]: s for s in shots if s["kind"] in SPHERICAL_KINDS}
     choices = script.get("shot_projections", {})
@@ -254,8 +254,6 @@ def projection_choices(cfg, script, shots):
                 camera.check_projection(name, [angle])
         if sid in script.get("compare_fov", {}):
             camera.check_projection(selected, script["compare_fov"][sid])
-        if selected != camera.DEFAULT_PROJECTION or sid in compare:
-            require(shot["kind"] != "x4" or cfg.nvidia, "Alternative X4 projections require the native video adapter.")
 
 
 def plan(cat, project, script, edit, revision):
@@ -298,8 +296,6 @@ def plan(cat, project, script, edit, revision):
             aid in inv["assets"] and inv["assets"][aid]["kind"] == "x4" and profile in camera.LENS_PROFILES
             for aid,profile in profiles.items()),
             "Use X4 asset IDs and auto, bare, guard or nd in lens_profiles.")
-    require(cat.cfg.nvidia or all(p == "auto" for p in profiles.values()),
-            "Explicit lens profiles require the native video adapter.")
     linear = script.get("linear_shots", [])
     require(isinstance(linear, list) and all(isinstance(s, str) and s in
             {cut["shot_id"] for cut in shots if cut["mode"] == "keys"} for s in linear),
@@ -346,7 +342,7 @@ def plan(cat, project, script, edit, revision):
             for key in shot["keyframes"]:
                 key["fov"] = min(300, round(key["fov"] * 1.12, 2))
         shot["ease"] = "linear" if points or smooth or shot["shot_id"] in linear else "smooth"
-    projection_choices(cat.cfg, script, shots)
+    projection_choices(script, shots)
     data = dict(script=script, shots=shots, project=project, edit=identifier(edit), revision=revision,
                 size=list(SIZES[script["aspect"]]))
     looks.freeze(cat.cfg, data, folder)
@@ -391,8 +387,8 @@ def clips(cat, data, original=False):
         if projection != camera.DEFAULT_PROJECTION:
             key = digest(key, "film-projection-v1", projection)
         if profile != "auto":
-            require(cfg.nvidia and a["kind"] == "x4" and profile in camera.LENS_PROFILES,
-                    "Explicit lens profiles require an X4 and the native video adapter.")
+            require(a["kind"] == "x4" and profile in camera.LENS_PROFILES,
+                    "Explicit lens profiles require an X4.")
             key = digest(key, "lens-profile-v1", profile)
         if isinstance(shot.get("framing"),dict):
             key = digest(key,"tracked-flat-1",shot["framing"])
@@ -400,12 +396,12 @@ def clips(cat, data, original=False):
             key = digest(key, "flat-rec709-1")
         if a["kind"] == "equirect":
             key = digest(key, camera.EQUIRECT_PROJECTION)
-        if cfg.nvidia or a["kind"] == "gopro_max":
+        if engines[a["kind"]] != "software":
             key = digest(camera.projection_key(a, key), engines[a["kind"]])
         if not original:
             key = camera.preview_key(a, key)
         if change or zoom:
-            key = digest(key, "playback-v2", shot.get("speed_curve"), shot.get("frame_sampling"),
+            key = digest(key, "playback-v2", cfg.render_id("flat"), shot.get("speed_curve"), shot.get("frame_sampling"),
                          shot.get("zoom_keys"), length)
         path = cache(cfg)/(key+".mp4")
         cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
@@ -455,7 +451,7 @@ def clips(cat, data, original=False):
                 require(int(stream["nb_frames"]) == retime.frames(retime.duration_ms(shot)), "Playback frame count mismatch.")
                 facts.update(playback_frames=int(stream["nb_frames"]), sampling=shot.get("frame_sampling","frames"))
             require(not original or (stream["width"],stream["height"]) == size, "Original dimensions mismatch.")
-            if cfg.nvidia or a["kind"] == "gopro_max":
+            if engines[a["kind"]] != "software":
                 cat.put("clip_verification", key, facts)
             tmp.replace(path)
         result.append(path)

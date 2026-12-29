@@ -200,11 +200,11 @@ def test_size_budget_and_custom_artwork(tools, tmp_path, monkeypatch):
     from sisucutai.core import digest
     publish(tmp_path/"preview.json", dict(plan=digest(data)))
 
-    class Cat:
-        pass
-    cat = Cat()
-    cat.cfg = cfg
-    done = finish.render(cat, data, tmp_path)
+    cat = Catalog(cfg)
+    try:
+        done = finish.render(cat, data, tmp_path)
+    finally:
+        cat.db.close()
     assert done["bytes"] < 1_500_000
 
     def colour(t):

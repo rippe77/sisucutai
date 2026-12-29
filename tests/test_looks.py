@@ -1,5 +1,4 @@
 """Projection selection, film colour continuity and private LUT snapshots."""
-from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -57,7 +56,6 @@ def test_optical_geometry():
 
 
 def test_plan_and_cached_projection_variants(cfg,monkeypatch):
-    cfg.nvidia = True
     cat = Catalog(cfg)
     try:
         a = dict(asset_id="a",kind="x4",sha256="test",creation_time=None,mapping=dict(verified=True),range=[0,4000])
@@ -79,22 +77,22 @@ def test_plan_and_cached_projection_variants(cfg,monkeypatch):
             data = film.plan(cat,"p",dict(script,**choice),"test",rev)[1]
             film.clips(cat,data)
         assert calls == ["stereographic","panini","fisheye"]
-        cfg.nvidia = False
-        with pytest.raises(ScoutError,match="adapter"):
-            film.plan(cat,"p",dict(script,shot_projections={"s01":"rectilinear"}),"test",6)
+        data = film.plan(cat,"p",dict(script,shot_projections={"s01":"rectilinear"}),"test",6)[1]
+        film.clips(cat,data)
+        assert calls[-1] == "rectilinear"
     finally:
         cat.db.close()
 
 
-def test_projection_variants_validate_widths_before_render(cfg):
+def test_projection_variants_validate_widths_before_render():
     shots = [dict(shot_id="s01",kind="equirect",keyframes=[dict(fov=170)]),dict(shot_id="s02",kind="flat")]
     for invalid in [dict(shot_projections=dict(s01="rectilinear")),dict(shot_projections=dict(s02="panini")),
                     dict(shot_projections=dict(s01="auto")),dict(compare_projections={"s01":{"panini":120}}),
                     dict(compare_projections={"s01":{"panini":160,"rectilinear":160}}),
                     dict(shot_projections=dict(s01="panini"),compare_fov=dict(s01=[145,185]))]:
         with pytest.raises(ScoutError):
-            film.projection_choices(cfg,invalid,shots)
-    film.projection_choices(cfg,dict(shot_projections=dict(s01="panini")),shots)
+            film.projection_choices(invalid,shots)
+    film.projection_choices(dict(shot_projections=dict(s01="panini")),shots)
     assert shots[0]["projection"] == "panini"
 
 
@@ -173,7 +171,11 @@ def test_lut_assembly_keeps_artwork_ungraded(cfg,tmp_path,monkeypatch):
     proof = grading.proof(cfg,Image.new("RGB",(48,32),"red"),{},folder,grading.film_filter(data,folder))
     assert proof.getpixel((8,8))[2] > 220
     publish(folder/"preview.json",dict(plan=digest(data)))
-    output = finish.render(SimpleNamespace(cfg=cfg),data,folder)["video"]
+    cat = Catalog(cfg)
+    try:
+        output = finish.render(cat,data,folder)["video"]
+    finally:
+        cat.db.close()
     for time,channel in [(.5,0),(1.6,2)]:
         raw = cfg.ff("-ss",time,"-i",output,"-frames:v",1,"-pix_fmt","rgb24","-f","rawvideo","-")
         assert np.frombuffer(raw,np.uint8).reshape(-1,3).mean(axis=0)[channel] > 220

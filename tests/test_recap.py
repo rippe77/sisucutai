@@ -127,10 +127,12 @@ def test_native_frame_clock_keeps_linear_time_and_wide_angles(rate, count):
 def test_nvidia_native_requires_verified_hardware(tmp_path, monkeypatch):
     import json
     from sisucutai import camera
-    from sisucutai.core import Config, ROOT, load
+    from sisucutai.core import Codecs, Config, Renderer, ROOT, load
     cfg = Config(ROOT/"settings.example.toml")
-    cfg.root, cfg.nvidia = tmp_path, True
-    cfg.tools["reframe360_video"] = "mock"
+    cfg.root = tmp_path
+    cfg.tools["reframe360"] = "mock"
+    cfg.renderer = Renderer(shots=True, nvenc=True, nvdec=True)
+    cfg.native_codecs = Codecs(True, True)
     path = tmp_path/"out.mp4"
     media = dict(path=tmp_path/"test.insv", nominal_rate="24/1")
     keys = [dict(t=t,yaw=1,pitch=2,fov=190) for t in (10,11)]
@@ -143,30 +145,32 @@ def test_nvidia_native_requires_verified_hardware(tmp_path, monkeypatch):
         path.write_bytes(b"test")
         return json.dumps(facts)
     monkeypatch.setattr(camera, "run", fake)
-    camera.nvidia_clip(cfg, media, path, keys, (3840,2160), True)
+    camera.x4_clip(cfg, media, path, keys, (3840,2160), True)
     for bad in [dict(decoder="software"), dict(encoder="libx264"), dict(verification=dict(verified=False))]:
         with pytest.raises(ScoutError), monkeypatch.context() as m:
             for name,value in bad.items():
                 m.setitem(facts, name, value)
-            camera.nvidia_clip(cfg, media, path, keys, (3840,2160), True)
+            camera.x4_clip(cfg, media, path, keys, (3840,2160), True)
 
 
 def test_video_cache_changes_for_nvidia_and_build_updates(tmp_path, monkeypatch):
-    from sisucutai.core import Config, ROOT
+    from sisucutai.core import Codecs, Config, Renderer, ROOT
     cfg = Config(ROOT/"settings.example.toml")
-    assert cfg.decode_args() == [] and cfg.encode_args()[1] == "libx264"
-    original = cfg.render_id("x4")
-    monkeypatch.delenv("FFMPEG", raising=False)
-    cfg.nvidia = True
-    for tool in ("reframe360_video","ffmpeg"):
+    cfg.renderer = Renderer(shots=True, nvenc=True, nvdec=True)
+    for tool in ("reframe360","ffmpeg"):
         binary = tmp_path/(tool+".exe")
         binary.write_bytes(b"first build")
         cfg.tools[tool] = str(binary)
+    cfg.native_ffmpeg = cfg.tools["ffmpeg"]
+    cfg.codecs = cfg.native_codecs = Codecs()
+    assert cfg.decode_args() == [] and cfg.encode_args()[1] == "libx264"
+    original = cfg.render_id("x4")
+    cfg.codecs = cfg.native_codecs = Codecs(True, True)
     assert cfg.decode_args() == ["-hwaccel","cuda"]
     assert cfg.encode_args()[1] == "h264_nvenc"
     gpu = cfg.render_id("x4")
     assert gpu != original and cfg.render_id("x4") == gpu
-    (tmp_path/"reframe360_video.exe").write_bytes(b"second build")
+    (tmp_path/"reframe360.exe").write_bytes(b"second build")
     assert gpu != cfg.render_id("x4")
     gpu = cfg.render_id("x4")
     (tmp_path/"ffmpeg.exe").write_bytes(b"updated codec build")

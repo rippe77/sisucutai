@@ -7,14 +7,15 @@ from types import SimpleNamespace
 import pytest
 
 from sisucutai import camera, film, inventory, recap
-from sisucutai.core import Config, ROOT, ScoutError, fingerprint
+from sisucutai.core import Codecs, Config, Renderer, ROOT, ScoutError, fingerprint
 
 
 @pytest.fixture
 def max_shot(tmp_path, monkeypatch):
     cfg = Config(ROOT / "settings.example.toml")
     cfg.root = tmp_path
-    cfg.tools["reframe360_max"] = "max-renderer"
+    cfg.tools["reframe360"] = "max-renderer"
+    cfg.renderer = Renderer(shots=True, gopro_max=True, original_preview=True)
     source = tmp_path / "card" / "example.360"
     a = dict(kind="gopro_max", path=str(source), range=[0, 10010], paired_frames=300,
              nominal_rate="30000/1001", start_pts=0, time_base="1/90000",
@@ -27,8 +28,6 @@ def max_shot(tmp_path, monkeypatch):
 
     def run(args, timeout):
         assert args[0] == "max-renderer"
-        if args[1:] == ["shot", "preview", "--help"]:
-            return b"Usage: shot preview [OPTIONS] --original"
         assert args[-2] == "-o"
         assert timeout > 0
         spec = json.loads(Path(args[3]).read_text(encoding="utf-8"))
@@ -43,17 +42,15 @@ def max_shot(tmp_path, monkeypatch):
 def test_combined_build_uses_one_executable_for_all_native_jobs(tmp_path):
     (tmp_path/"shared.exe").write_bytes(b"renderer")
     settings = tmp_path/"settings.toml"
-    settings.write_text("[tools]\nreframe360='shared.exe'\n[render]\nbackend='nvidia'\n"
-                        "reframe360_video='shared.exe'\n", encoding="utf-8")
+    settings.write_text("[tools]\nreframe360='shared.exe'\n", encoding="utf-8")
     cfg = Config(settings)
-    assert cfg.shared_video and cfg.max_nvidia
-    assert cfg.tool("reframe360") == cfg.tool("reframe360_video") == cfg.tool("reframe360_max")
+    cfg.renderer = Renderer(shots=True, gopro_max=True)
+    assert cfg.native_tool("x4") == cfg.native_tool("gopro_max") == str(tmp_path/"shared.exe")
+    assert set(cfg.tools) == {"reframe360", "ffmpeg", "ffprobe"}
 
 
 def test_combined_build_uses_verified_x4_proxy_for_stills(max_shot):
     cfg, a, keys, result, calls = max_shot
-    cfg.nvidia = True
-    cfg.tools["reframe360"] = cfg.tools["reframe360_video"] = "max-renderer"
     proxy = dict(path=str(cfg.root/"exact.lrv"), nominal_rate=a["nominal_rate"])
     a.update(kind="x4", path=str(cfg.root/"full.insv"), mapping=dict(verified=True), proxy=proxy)
     result.update(rendered_from=proxy["path"], source_quality="proxy")
@@ -68,10 +65,9 @@ def test_combined_build_uses_verified_x4_proxy_for_stills(max_shot):
 
 def test_max_shared_gpu_and_selected_projection_reach_both_stages(max_shot):
     cfg, a, keys, result, calls = max_shot
-    cfg.nvidia = True
-    cfg.tools["reframe360_video"] = cfg.tools["reframe360_max"]
+    cfg.native_codecs = Codecs(nvenc=True, nvdec=True)
     shot = dict(shot_id="S1", kind="gopro_max", keyframes=keys)
-    film.projection_choices(cfg, dict(shot_projections={"S1": "rectilinear"},
+    film.projection_choices(dict(shot_projections={"S1": "rectilinear"},
         compare_projections={"S1": {"panini": 120, "fisheye": 150}}, compare_fov={"S1": [85, 100]}), [shot])
     result.update(encoder="h264_nvenc", decoder="nvdec")
     for original in (False, True):
@@ -106,6 +102,7 @@ def test_max_pairs_and_world_curves_match_between_preview_and_export(max_shot):
         response = camera.native(cfg, a, "reframe-clip", cfg.root / "clip.mp4", keys,
                                  size=(3840, 2160), original=original)
         assert response["reference_frame"] == "world"
+        assert "--encoder" not in calls[-1][0] and "--decoder" not in calls[-1][0]
     assert calls[0][0][1:3] == ["shot", "preview"]
     assert calls[1][0][1:3] == ["clip", "export"]
     spec = calls[0][1]

@@ -93,13 +93,13 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 | Task | Additional requirements |
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
-| X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set the executable paths in `settings.local.toml`. See the [adapter versions](TRIP-EDITS.md#optional-nvidia-rendering). |
-| GoPro MAX 5.6K originals | Requires the native MAX support in [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). [Configure a shared X4/MAX build or a separate MAX renderer](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
+| X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) to a build with the 0.6 shot interface. |
+| GoPro MAX 5.6K originals | Requires the native MAX support in [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). [Use one build for X4 and MAX](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
 | 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. |
 | Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
 | Optional colour looks | [Install the 26 InQik LUTs](docs/FINISHING.md#install-the-inqik-luts) for Rec.709 footage from the publisher's ZIP. |
-| NVIDIA acceleration | A compatible GPU, drivers, FFmpeg and [video adapter configuration](TRIP-EDITS.md#optional-nvidia-rendering). Software encoding is the default. |
+| NVIDIA acceleration | [Automatically detected](TRIP-EDITS.md#optional-nvidia-rendering) with a compatible GPU, drivers and FFmpeg. Software encoding is used when NVENC is unavailable. |
 
 ### Try a 25-second edit offline
 

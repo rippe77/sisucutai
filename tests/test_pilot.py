@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from sisucutai import assembly, camera, cli, evidence, inventory, plan, scout, vision
-from sisucutai.core import Catalog, Config, ROOT, ScoutError, load, publish
+from sisucutai.core import Catalog, Codecs, Config, Renderer, ROOT, ScoutError, load, publish
 
 BRIEF = ROOT/"briefs/powder-pilot-25.json"
 
@@ -135,6 +135,7 @@ def test_alignment_rejects_drift(monkeypatch):
 def test_silent_clock_needs_motion(local):
     cat, root = local
     cat.cfg.tools["reframe360"] = "injected"
+    cat.cfg.renderer = Renderer(shots=True)
     proxy = root/"LRV_20260101_120000_01_007.lrv"
     original = root/"VID_20260101_120000_00_007.insv"
     video(cat.cfg, proxy, "320x160")
@@ -279,10 +280,10 @@ def test_output_review_uses_decoded_pixels_and_separate_cache(local, monkeypatch
 def test_short_sound_and_vfr(local, tmp_path, backend):
     cat, root = local
     cfg = cat.cfg
-    if backend == "nvidia":
-        if not Config().nvidia:
-            pytest.skip("Needs the configured NVIDIA render backend")
-        cfg.nvidia = True
+    if backend == "software":
+        cfg.codecs = Codecs()
+    elif not cfg.codecs.nvenc:
+        pytest.skip("Needs working NVIDIA encoding")
     path = root/"variable.mp4"
     cfg.ff("-f","lavfi","-i","testsrc2=size=320x180:rate=30:duration=3",
            "-f","lavfi","-i","sine=frequency=400:duration=1",
@@ -345,18 +346,28 @@ def test_rotation_pts_rename_resume_and_refine(local, monkeypatch, tmp_path):
 
 
 def fake_native(cfg, calls):
-    """Emulate the native 0.5.0 argument and caption contract without a real camera."""
+    """Exercise the same 0.6 preview protocol with a synthetic X4 proxy."""
     def invoke(args, timeout):
-        tool, cmd, path = args[:3]
-        assert tool == "injected" and Path(path).suffix == ".lrv"
-        output = Path(args[args.index("--output-path")+1])
-        keys = json.loads(args[args.index("--keyframes")+1])
-        calls.append((cmd, path, keys))
-        if cmd == "reframe-clip":
-            assert "--draft" in args and args[args.index("--grade")+1] == "rec709"
-            video(cfg, output, "320x180", keys[-1]["t"]-keys[0]["t"])
-            return json.dumps({"rendered_from":path})
-        count = args.count("--times")
+        tool, noun, verb, input_path = args[:4]
+        assert tool == "injected"
+        output = Path(args[args.index("-o")+1])
+        frames = [int(f) for f in args[args.index("--frames")+1].split(",")] if "--frames" in args else []
+        if (noun, verb) == ("recording", "inspect"):
+            path = str(input_path)
+            calls.append(("inspect-sphere", path))
+            facts = dict(looked_at=path, shown_frames=frames, shown_at_s=[f/25 for f in frames])
+        else:
+            assert (noun,verb) == ("shot","preview")
+            spec = load(input_path)
+            path = spec["recording"]
+            calls.append(("preview-reframe" if frames else "reframe-clip", path))
+            facts = dict(rendered_from=path, validation=dict(valid=True), is_preview=True, source_quality="proxy")
+        assert Path(path).suffix == ".lrv"
+        if not frames:
+            assert "--encoder" not in args and args[args.index("--color-grade")+1] == "rec709"
+            video(cfg, output, "320x180", spec["duration_frames"]/25)
+            return json.dumps(facts)
+        count = len(frames)
         cols = 1
         while True:
             w = 1536 // cols // 2 * 2
@@ -366,7 +377,7 @@ def fake_native(cfg, calls):
                 break
             cols += 1
         Image.new("RGB", (w*cols,h*rows), "green").save(output)
-        return json.dumps({"looked_at":path})
+        return json.dumps(facts)
     return invoke
 
 
@@ -374,6 +385,8 @@ def test_mixed_draft_and_revision(local, tmp_path, monkeypatch):
     cat, root = local
     cfg = cat.cfg
     cfg.tools["reframe360"] = "injected"
+    cfg.renderer = Renderer(shots=True)
+    monkeypatch.setattr(cfg, "renderer_id", lambda kind: "mock-renderer")
     calls = []
     monkeypatch.setattr(camera, "run", fake_native(cfg, calls))
     video(cfg, root/"landscape.mp4","320x180", 10)

@@ -5,16 +5,10 @@ data_root = '.vs-data'
 profiles_dir = 'profiles'
 
 [tools]
-# Optional separate MAX renderer. Leave empty for a combined X4/MAX NVIDIA build.
-reframe360_max = ''
+# One 0.6 executable for X4 and optional native GoPro MAX. Hardware acceleration is detected.
 reframe360 = '..\reframe360\dist\reframe360.exe'
 ffmpeg = '..\reframe360\dist\ffmpeg.exe'
 ffprobe = '..\reframe360\dist\ffprobe.exe'
-
-[render]
-# For a combined NVIDIA build, choose nvidia and keep both reframe360 paths identical.
-backend = 'software'
-reframe360_video = '..\reframe360\dist\reframe360.exe'
 
 [vision]
 # auto uses the signed-in service. With both, the agent asks once per project when Claude Code directs.

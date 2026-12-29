@@ -4,15 +4,16 @@ import json
 import pytest
 
 from sisucutai import capture, inventory
-from sisucutai.core import Catalog, Config, ROOT, ScoutError, digest
+from sisucutai.core import Catalog, Config, Renderer, ROOT, ScoutError, digest
 
 
 @pytest.fixture
 def card(tmp_path, monkeypatch):
     cfg = Config(ROOT / "settings.example.toml")
     cfg.root = tmp_path / "data"
-    cfg.tools["reframe360_max"] = "mock-max"
-    monkeypatch.setattr(cfg, "render_id", lambda kind: "mock-build-1")
+    cfg.tools["reframe360"] = "mock-max"
+    cfg.renderer = Renderer(shots=True, gopro_max=True)
+    monkeypatch.setattr(cfg, "renderer_id", lambda kind: "mock-build-1")
     cat = Catalog(cfg)
     folder = tmp_path / "card"
     folder.mkdir()
@@ -71,7 +72,7 @@ def test_max_pairs_one_original_without_sharing_legacy_probe(card, monkeypatch):
     assert not inv["summary"]["unresolved"] and inv["summary"]["duplicates"] == 1
     assert not inventory.import_questions(inv["assets"], {})
     assert scan()["id"] == inv["id"] and len(calls) == 1
-    monkeypatch.setattr(cat.cfg, "render_id", lambda kind: "mock-build-2")
+    monkeypatch.setattr(cat.cfg, "renderer_id", lambda kind: "mock-build-2")
     assert scan()["id"] == inv["id"] and len(calls) == 2
     assert scan(verify=True)["id"] == inv["id"] and len(calls) == 3
     assert not list(cat.cfg.root.rglob("*.jpg"))
@@ -92,7 +93,7 @@ def test_max_renderer_change_preserves_multicam_identity(card, monkeypatch):
     assignments = scan()
     assert len(assignments) == 1 and assignments[0][0] == content and assignments[0][1]
     assert scan() == assignments and len(calls) == 1
-    monkeypatch.setattr(cat.cfg, "render_id", lambda kind: "mock-build-2")
+    monkeypatch.setattr(cat.cfg, "renderer_id", lambda kind: "mock-build-2")
     assert scan() == assignments and len(calls) == 2
     assert cat.db.execute("SELECT count(*) FROM recording_metadata").fetchone()[0] == 1
 
@@ -175,12 +176,21 @@ def test_max_uses_only_an_explicitly_verified_orientation_tail(card, tail, valid
         assert asset["max_unoriented_tail_frames"] == 1
 
 
+def test_missing_max_support_does_not_read_or_flatten_an_original(card):
+    cat, source, _, calls = card
+    cat.cfg.renderer = Renderer(shots=True)
+    inv = inventory.scan(cat, "p", roots=[source.parent])
+    assert not calls and not inv["assets"]
+    assert "lacks native GoPro MAX" in inv["summary"]["unresolved"][0]["reason"]
+    assert cat.cfg.native_tool("x4") == "mock-max"
+
+
 def test_max_missing_tool_leaves_original_unresolved(card):
     cat, source, _, calls = card
-    cat.cfg.tools["reframe360_max"] = None
+    cat.cfg.tools["reframe360"] = None
     inv = inventory.scan(cat, "p", roots=[source.parent])
     assert not inv["assets"] and not calls
-    assert "reframe360_max" in inv["summary"]["unresolved"][0]["reason"]
+    assert "reframe360" in inv["summary"]["unresolved"][0]["reason"]
 
 
 def test_max_pilot_and_unrelated_lrv(card, monkeypatch):

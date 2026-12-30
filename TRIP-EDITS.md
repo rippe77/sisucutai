@@ -169,7 +169,7 @@ The `render` stage caps the bitrate for portrait films, so its file normally fit
 
 ## Optional NVIDIA rendering
 
-Set one executable in the existing `[tools]` section of `settings.local.toml`. SisuCutAI uses the reframe360 0.6 recording, shot and clip commands for stills, previews and exports on both native cameras.
+Prefer [the `local-render-speed` build of `rippe77/reframe360`](USAGE.md#set-up-reframe360-on-windows). Set one executable in the existing `[tools]` section of `settings.local.toml`. SisuCutAI uses the reframe360 0.6 recording, shot and clip commands for stills, previews and exports on both native cameras.
 
 ```toml
 [tools]

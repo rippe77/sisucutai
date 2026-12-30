@@ -6,6 +6,34 @@ For a new installation, follow [Start on Windows](README.md#start-on-windows) to
 
 The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. An explicit `tools.reframe360` path selects that build exclusively. Other lookups try configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
 
+### Set up reframe360 on Windows
+
+For native Insta360 X4 and GoPro MAX footage, prefer the [`local-render-speed` branch of `rippe77/reframe360`](https://github.com/rippe77/reframe360/tree/local-render-speed) for both downloads and source builds. The upstream release ZIP follows a separate build process.
+
+- **Prebuilt.** Open the fork's [Windows build runs](https://github.com/rippe77/reframe360/actions/workflows/build.yml?query=branch%3Alocal-render-speed). Choose a successful run on `local-render-speed`, download the `reframe360-windows-x86_64` artifact and extract the Windows ZIP inside it.
+- **From source.** For a new checkout, run `git clone --branch local-render-speed https://github.com/rippe77/reframe360.git` from the parent directory. Follow [Build this fork on Windows](https://github.com/rippe77/reframe360/tree/local-render-speed#build-this-fork-on-windows). Run `pwsh -NoProfile -File .\build-windows.ps1` from that checkout to build into `dist/windows/`.
+
+Keep the matching FFmpeg and FFprobe beside the executable. Point [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) at that one executable for both cameras. Record the full commit ID from the build run or from `git rev-parse HEAD` in the clean source checkout at build time. Keep it with the installed package so you can identify the binary after the checkout moves.
+
+### Check for reframe360 updates
+
+At native camera setup and when updating SisuCutAI, run the following from the SisuCutAI checkout. If you use a custom workspace, add `--config PATH` before `--json`. The first command identifies the active executable and version. The Git query reads the fork's current branch tip without changing either checkout.
+
+```powershell
+$result = .\.venv\Scripts\sisucutai.exe --json doctor | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or !$result.ok) { throw 'Check the SisuCutAI configuration.' }
+$result.data.tools.reframe360
+$result.data.versions.reframe360
+$tip = git ls-remote --exit-code https://github.com/rippe77/reframe360.git refs/heads/local-render-speed
+if ($LASTEXITCODE -eq 0) { ($tip -split '\s+')[0] } else { 'Remote revision unknown' }
+```
+
+Compare the tip with the commit recorded for the **installed executable**. Look in the build notes beside the executable or in the Actions run that supplied it. A nearby checkout may be on a different branch, and two builds can share a version number.
+
+If the commits differ, review the [branch history](https://github.com/rippe77/reframe360/commits/local-render-speed/) and report relevant changes before replacing anything. If the installed revision or remote tip is unknown, report that the comparison is inconclusive. Offline editing can continue.
+
+After a renderer change, rerun `doctor` and check [camera and codec support](TRIP-EDITS.md#optional-nvidia-rendering). The network check is a separate maintenance step. Normal edits and `doctor` do not poll the fork.
+
 ### Cloud analysis
 
 The default configuration blocks image uploads. To analyse authorised footage, sign in to a service and allow it under `[privacy]` in the settings file shown by `doctor` under `config`. Codex needs `codex login` and `allow_codex_images = true`. Claude Code needs a claude.ai sign-in and `allow_claude_images = true`. A permission covers one service only. Keep the setting off for the offline rehearsal. Keep each project's permissions separate with `--config` if needed.

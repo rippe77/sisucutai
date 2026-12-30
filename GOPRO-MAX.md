@@ -4,7 +4,7 @@
 
 The experimental native adapter reads a camera-original `.360` file with two 4096 × 1344 HEVC strips and GPMF metadata. The original works on its own.
 
-Use a build that includes [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). Check the [renderer requirements](https://github.com/tnakeli/reframe360/blob/928d0bfd2779ef8d24ffee5900fb68bad394d4ec/docs/GOPRO-MAX.md) for supported clocks, colour and sensor data. A version number alone cannot confirm MAX support.
+Prefer [the Windows build from `rippe77/reframe360` on `local-render-speed`](USAGE.md#set-up-reframe360-on-windows). Other builds need native MAX support from [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). Check the [renderer requirements](https://github.com/rippe77/reframe360/blob/local-render-speed/docs/GOPRO-MAX.md) for supported clocks, colour and sensor data. A version number alone cannot confirm MAX support.
 
 ### One Windows build for X4 and MAX
 

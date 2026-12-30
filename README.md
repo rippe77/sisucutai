@@ -56,7 +56,7 @@ The CLI coordinates one local media job at a time. Up to four workers can analys
 
 ## Start on Windows
 
-Already using SisuCutAI? After updating, run `.\scripts\upgrade.ps1` from the checkout to back up the catalogue and fill in recording metadata. See [upgrade and recovery](docs/DATABASE.md#update-an-existing-installation).
+Already using SisuCutAI? After updating, run `.\scripts\upgrade.ps1` from the checkout to back up the catalogue and fill in recording metadata. See [upgrade and recovery](docs/DATABASE.md#update-an-existing-installation). If you use X4 or GoPro MAX originals, also [check for reframe360 updates](USAGE.md#check-for-reframe360-updates).
 
 Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks.
 
@@ -94,8 +94,8 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 | Task | Additional requirements |
 |---|---|
 | Offline demo, indexing and local catalogue | No model account required. The demo uses FFmpeg test patterns. |
-| X4 footage | A compatible Windows build of [reframe360](https://github.com/rippe77/reframe360) and matching INSV/LRV pairs. Set [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) to a build with the 0.6 shot interface. |
-| GoPro MAX 5.6K originals | Requires the native MAX support in [reframe360 PR #15](https://github.com/joshp123/reframe360/pull/15). [Use one build for X4 and MAX](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
+| X4 footage | Matching INSV/LRV pairs and a Windows build with the 0.6 shot interface. [Install or build reframe360](USAGE.md#set-up-reframe360-on-windows) from the preferred [`rippe77/reframe360` branch `local-render-speed`](https://github.com/rippe77/reframe360/tree/local-render-speed). |
+| GoPro MAX 5.6K originals | [Use the same build as X4](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
 | 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. |
 | Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
 | Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |

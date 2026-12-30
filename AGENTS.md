@@ -2,6 +2,10 @@
 
 Read `README.md` first. Use the agent and CLI as the interface. Read `LIBRARY.md` for folder analysis and reuse across edits. Preserve existing project code and settings on subsequent runs. Keep documentation, prompts, examples, reports, CLI help and comments in English. Reply to the editor in their preferred language.
 
+## Native renderer setup and updates
+
+For X4 and GoPro MAX, prefer [`rippe77/reframe360` on `local-render-speed`](USAGE.md#set-up-reframe360-on-windows) when choosing a package or building from source. At setup and on each SisuCutAI upgrade with a native renderer, [check the fork for updates](USAGE.md#check-for-reframe360-updates). Compare the installed build commit with the remote branch tip and report any relevant changes or missing information. Leave the installed renderer and its checkout unchanged during the check.
+
 ## Editing and framing
 
 For archive requests across projects, read [the SQL schema and examples](docs/DATABASE.md). Use `query` with SQL filters and select just the fields needed. Keep paths, exact coordinates and transcripts local. Use [ordered film sources](TRIP-EDITS.md#use-recordings-from-multiple-projects) when an edit spans projects. Review the relevant source projects' feedback and recording settings.

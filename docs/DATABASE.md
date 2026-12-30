@@ -26,6 +26,8 @@ git pull --ff-only
 
 Use `.\scripts\upgrade.ps1 -Config D:\video-work\settings.local.toml` for a particular workspace, or run `sisucutai --config PATH --json upgrade`. Run the upgrade before normal editing commands to get a snapshot of the previous schema. New catalogues already have the current tables.
 
+If you use native X4 or MAX footage, [check for reframe360 updates](../USAGE.md#check-for-reframe360-updates) separately after the catalogue upgrade.
+
 The upgrade takes the worker lock, creates an integrity-checked backup under the configured data root's `backups` directory and applies the schema and metadata updates in one transaction. It checks each original against the saved fingerprint and reads the embedded metadata once per recording. It preserves project IDs, manifests, versions, observations, edits and media. It never removes projects or runs inference. A failed transaction rolls back. The response includes the backup path and counts. A missing, changed or unreadable original is listed in `pending`. Reconnect originals and repeat the command. Completed recordings are skipped. To restore the snapshot see [catalogue backup and recovery](../USAGE.md#reuse-an-analysis).
 
 ## Query schema

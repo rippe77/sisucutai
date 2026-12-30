@@ -171,7 +171,8 @@ SELECT s.project,s.asset_id,s.sha256,d.id run_id,d.version,d.input,
        v.value ->> 't_ms' t_ms,v.value ->> 'imu_kmh' imu_kmh,
        v.value ->> 'status' status,v.value ->> 'flow_per_s' flow_per_s,
        v.value ->> 'imu_error_kmh' imu_error_kmh,v.value ->> 'delta_1s_kmh' delta_1s_kmh,
-       v.value ->> 'delta_3s_kmh' delta_3s_kmh,v.value ->> 'heading_change_deg' heading_change_deg
+       v.value ->> 'delta_3s_kmh' delta_3s_kmh,v.value ->> 'heading_change_deg' heading_change_deg,
+       v.value ->> 'flow_supported' flow_supported
 FROM archive_sources s JOIN detections d ON d.id=(
     SELECT max(r.id) FROM detections r WHERE r.content=s.sha256 AND r.detector='motion'
     AND r.start_ms<=s.start_ms AND r.end_ms>=s.end_ms)

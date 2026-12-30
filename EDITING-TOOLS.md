@@ -88,7 +88,9 @@ Results belong to the content of the recording, so other projects and edits reus
 & $cut --json speed --project $projectId --asset $assetId --height-m 1.8
 ```
 
-Motion version 4 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
+Motion version 5 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
+
+A fall candidate can have `stopped_before` when a full stop immediately precedes the impact window. Picking up a camera can produce both high acceleration and large rotation. If the speed trend is unknown, this earlier stop weakens the fall ranking. The impact and fall candidate remain searchable. A fall from rest is still possible.
 
 The detector rotates acceleration into a common frame with the gyroscope. Nearby stops provide vertical references and provisional zero velocities. It integrates forward and backward and blends velocity vectors where estimates overlap. The estimate can continue for the whole recording.
 
@@ -109,9 +111,19 @@ Use `--visual` on a full X4 or MAX recording for a local second pass. This rende
 
 Optical flow is in camera heights per second. Supply `--height-m` with the measured camera height above ground for a visual speed estimate. You can change this assumption when reading the trace. Slope, variable pole height, airtime, spray and foreground objects can distort or hide motion. Check the picture before interpreting any value as rider speed.
 
-For each bin the report prefers a coincident GPS reading, then a height-based visual estimate, then inertial speed. Missing readings stay null. GPS comes from the current unambiguous MAX or GPX match, excludes reported DOP above 5 and never enters detection. `gps_comparison` gives the sample count and mean absolute error in km/h for each available estimate on overlapping bins only. Inspect the coverage as well as the error. No coordinates are returned.
+Use `gps_free_kmh` to see the estimate even where the camera has GPS. Its `gps_free_source` describes which measurements contributed.
 
-**To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader receives the asset and configuration. It returns acceleration in g and angular velocity in rad/s on a 1 kHz grid, with times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. The X4 and MAX readers have been checked with camera originals. The MAX checks used a non-skiing recording and synthetic events.
+| Source | Rule |
+|---|---|
+| `imu` | Use `imu_kmh` when height is missing or ground matches are too brief. |
+| `visual` | Prefer `visual_kmh` when a height was supplied and the ground matches have sustained coverage. |
+| null | Neither method supplies an eligible speed. |
+
+`flow_supported` requires at least 1.6 s of consecutive ground measurements on the recording clock, evaluated before clipping to a project range. This guards against short matches on hands and moving poles. It does not establish that the camera height is correct or that all the matches represent ground. Short matches remain available for local stop and event checks and in the raw `flow_per_s` and `visual_kmh` fields.
+
+`speed_kmh` still prefers a coincident GPS reading and otherwise uses `gps_free_kmh`. GPS comes from the current unambiguous MAX or GPX match, excludes reported DOP above 5 and never enters detection. `gps_comparison` gives the sample count and mean absolute error in km/h for each inertial status, all raw visual estimates and the GPS-free result on overlapping bins only. Inspect coverage alongside error. No coordinates are returned.
+
+**To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader receives the asset and configuration. It returns acceleration in g and angular velocity in rad/s on a 1 kHz grid, with times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. The X4 and MAX readers have been checked with camera originals. The MAX checks included synthetic events and ski recordings with embedded GPS.
 
 ## Adaptive visual scouting
 

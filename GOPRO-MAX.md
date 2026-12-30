@@ -49,6 +49,17 @@ For an existing library, run `& $cut --json moments --project $project --update`
 
 The [reader](src/sisucutai/gpmf.py) extracts the original's [GPMF](https://github.com/gopro/gpmf-parser) data track with FFmpeg. It applies the scale and axis calibration to `ACCL` and `GYRO`, aligns each stream to the first `CORI` timestamp with reframe360's 10 ms picture delay and uses only the verified video range. The [same detectors as X4](EDITING-TOOLS.md#moments-found-on-import) then estimate events. An LRV or a stitched MP4 alone cannot supply this MAX analysis. Missing or invalid sensor data appears in the motion failure list for an indexed recording.
 
+### Compare estimates with MAX GPS
+
+Re-index an older library to import the embedded GPS track. For an inertial baseline, start with a recording that has never had a visual pass in this catalogue. A later `moments --update` reuses saved flow across projects. Save the first trace locally before running the second command.
+
+```powershell
+& $cut --json speed --project $project --asset $assetId > imu.json
+& $cut --json speed --project $project --asset $assetId --visual --height-m 1.8 > visual.json
+```
+
+Replace 1.8 with the estimated camera height in metres. Check both JSON replies for `ok`. Match samples by `t_ms` and compare the first trace's `imu_kmh`, the second trace's `visual_kmh` and its `gps_free_kmh` with `gps_kmh` on the same bins. The second trace's inertial speed already includes visual stop checks. Leave missing measurements out and report how many bins remain. Using `speed_kmh` as a prediction would compare GPS with itself. See [speed and stops](EDITING-TOOLS.md#speed-and-stops).
+
 ## Choose a stitched recording
 
 Use a stitched, upright, monoscopic **2:1 MP4** that covers the entire sphere in equirectangular projection. The catalogue calls it `equirect`. A 2:1 frame size alone cannot identify a sphere. A flat export has already discarded the other directions. In [Insta360 Studio](https://onlinemanual.insta360.com/studio/en-us/operation-guide/file-management/instructions-for-vr-panoramic-video-editing-and-export), choose **2:1 (360° Panorama)** on the Project page and export an SDR MP4. Apply stitching and any desired stabilisation before export.

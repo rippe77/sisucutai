@@ -41,6 +41,7 @@ def parser():
         ("moments", "List jumps, impacts, turns, strong forces, shouts and laughter found locally on import"),
         ("speed", "Read a speed trace, compare with GPS and optionally measure ground motion"),
         ("multicam", "Find overlapping angles, align a pair or correct a camera clock"),
+        ("graphics", "Render trusted local HyperFrames HTML to transparent film artwork"),
         ("music", "Find the tempo, bars and sections of a local music file"),
         ("vision", "Show or choose the service that looks at reduced images: Codex or Claude"),
         ("published", "List or mark published edits so that later cuts can report reused footage"),
@@ -132,6 +133,11 @@ def parser():
             sub.add_argument("--visual", action="store_true",
                              help="Measure ground motion locally and refine the recording's motion results")
             sub.add_argument("--height-m", type=float, help="Camera height above ground for visual speed estimates")
+        if name == "graphics":
+            sub.add_argument("--html", required=True, help="Trusted inline HTML inside the data root")
+            sub.add_argument("--aspect", choices=("16:9", "9:16"), required=True)
+            sub.add_argument("--frames", type=int, required=True, help="Number of frames at 30 fps")
+            sub.add_argument("--hd", action="store_true", help="Render at 1080p instead of 4K")
         if name == "music":
             sub.add_argument("--track", required=True, help="File inside the data root, such as music/score.wav")
             sub.add_argument("--bpm", type=float, help="Known tempo, for example to choose half or double time")
@@ -246,6 +252,10 @@ def dispatch(cat, args):
     cmd, p, e = args.command, getattr(args, "project", None), getattr(args, "edit", None)
     if cmd == "projects":
         return library.projects(cat)
+    if cmd == "graphics":
+        from . import graphics
+        require(cat.get("manifest", p), "Choose an indexed project.")
+        return graphics.render(cat.cfg, p, args.html, args.aspect, args.frames, args.hd)
     if cmd == "index":
         auto = providers.resolve(cat, p)
         result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection,

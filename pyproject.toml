@@ -32,7 +32,7 @@ dev = ["pytest>=8"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-sisucutai = ["sql/*.sql"]
+sisucutai = ["sql/*.sql", "graphics.mjs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

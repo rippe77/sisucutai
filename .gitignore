@@ -19,6 +19,7 @@ settings*.toml
 *.gpx
 *.fit
 *.html
+!examples/graphics.html
 *.jsonl
 *.csv
 *.ndjson

@@ -1,0 +1,18 @@
+<style>
+  #scene { position: relative; width:100vw; height:100vh; display:grid; place-content:center;
+           color:white; font: bold 13vmin/1 Arial, sans-serif; letter-spacing:-.05em; }
+  #label { background:#15141c; padding:.15em .3em; transform:rotate(-5deg); }
+  #accent { height:1.6vmin; background:#ff563b; transform-origin:left; }
+</style>
+<div id="scene" data-composition-id="main" data-start="0" data-fps="30">
+  <div id="label">FIRST LIGHT<div id="accent"></div></div>
+</div>
+<script>
+  const scene = document.querySelector("#scene");
+  const seconds = sisu.frames / sisu.fps;
+  Object.assign(scene.dataset, {width:sisu.width, height:sisu.height, duration:seconds});
+  window.__timelines.main = gsap.timeline({paused:true})
+    .from("#label", {opacity:0, y:120, duration:seconds*.22, ease:"power3.out"}, 0)
+    .from("#accent", {scaleX:0, duration:seconds*.3, ease:"expo.out"}, seconds*.16)
+    .to("#label", {opacity:0, x:100, duration:seconds*.2, ease:"power2.in"}, seconds*.8);
+</script>

@@ -26,6 +26,10 @@ A later analysis of the same library examined 4,037 sampled moments across all 7
 
 The video is linked externally. The source recordings, sample frames and analysis stay with the editor.
 
+## Animated overlays
+
+Create [optional HyperFrames graphics](docs/GRAPHICS.md) with local HTML, CSS, SVG, Canvas and GSAP. Render transparent artwork for either film shape and reuse the frames in a master or a separate Resolve graphics track.
+
 ## Finish a cut in DaVinci Resolve
 
 Ask your agent to export a reviewed cut as an **OpenTimelineIO (OTIO) timeline**. You can trim individual shots in Resolve, move the titles, grade the footage and mix the camera sound separately from the music.

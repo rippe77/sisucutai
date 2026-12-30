@@ -34,6 +34,8 @@ For films with music, listen for changes of section and choose where the action 
 
 Deliver portrait videos in 4K (2160 × 3840) **under 2 GB** by default. [Check the finished file size](TRIP-EDITS.md#portrait-delivery) before handing it over. This size target applies only to portrait delivery.
 
+Use [local HyperFrames graphics](docs/GRAPHICS.md) selectively for animated overlays. Keep simple cards on the existing path. Review trusted inline HTML, proof the timing and layout for each requested shape, then check the composite in the decoded film. Keep compositions, snapshots and rendered artwork private.
+
 Run [DaVinci Resolve export](TRIP-EDITS.md#davinci-resolve-export) only when the editor asks for it. Use the requested revision. Offer a choice of handle length when useful, defaulting to two seconds on each side. Add `--overlay` when the editor wants the title and credits on a separate graphics track. Report the OTIO path, frame size and any shortened handles. Leave the editor's Resolve projects untouched.
 
 ## Project boundaries

@@ -84,7 +84,7 @@ See [shot finishing](docs/FINISHING.md) for a script fragment, parameter ranges,
 
 | Script field | Effect |
 |---|---|
-| `title_art`, `credit_art` | A transparent PNG in the output size, or a folder with frames `0000.png`, `0001.png` and so on at 30 fps, inside the data root. A folder plays once from the start time and carries its own fades. |
+| `title_art`, `credit_art` | A transparent PNG in the output size, or a folder with frames `0000.png`, `0001.png` and so on at 30 fps, inside the data root. A folder plays once from the start time and carries its own fades. See [local HyperFrames graphics](docs/GRAPHICS.md) for HTML animation. |
 | `credit_time` | Start and end of the closing credit in seconds. |
 | `end_fade` | Length of the closing fade in seconds. The default is 0.55. |
 | `grade` | Contrast and saturation. The default is `[1.025, 1.075]`. |

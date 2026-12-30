@@ -86,6 +86,8 @@ In a 360° `keys` shot, decrease horizontal FOV to push in or increase it to rev
 
 ## Frame the subject
 
+Check [how a 360° view follows the camera](../EDITING.md#choose-a-camera-mode-for-360-video) before planning a pan. SisuCutAI uses the levelled `world` view on X4 and MAX originals. Changing the projection changes the lens geometry and leaves stabilisation unchanged.
+
 `framing_style` defaults to `classic` for compatibility. Try `natural` on new spherical footage. It reuses existing motion data. It affects unguided `selfie` and `route` moves and spherical `track` shots. Explicit camera guides and manual `keys` keep their angles. Earlier requests to widen a tracked shot still apply.
 
 - **Selfie** estimates vertical extent from the snow tracker, re-centres the camera, smooths changes in elevation and holds the zoom through the cut. Allow extra width for jumps, outstretched arms and a close approach.

@@ -39,6 +39,23 @@ Infer placement from several frames. Compare camera height, parallax, persistent
 
 When several rows apply, prioritise the action the shot is meant to explain. A helmet camera following another person should keep that person and their route visible. If they stop to fix a bike, the hands and the mechanism may become the subject. Use reviewed manual camera keys when automatic tracking loses the subject or follows the wrong thing.
 
+## Choose a camera mode for 360 video
+
+Choose the subject and direction first. Then decide which movements the viewer should feel. A forward helmet shot can show the same ski tips and trail in all four modes. The difference becomes clear when the skier leans, looks down or checks over a shoulder.
+
+**SisuCutAI currently uses `world` for native Insta360 X4 and GoPro MAX shots.** Its film scripts have no mode selector. The other modes below are available directly in reframe360 0.6.7. For stitched 360° MP4s, SisuCutAI uses the orientation already rendered into the panorama.
+
+| reframe360 `reference_frame` | What the viewer sees | When to consider it |
+|---|---|---|
+| `world` | A level horizon and a direction fixed relative to the start of the recording. Use yaw keys to follow a bend. | A landscape, a rider seen from a pole or backpack, or a subject that should stay in view when the wearer turns away. |
+| `camera_heading` | The view turns smoothly with the front lens while the horizon stays level. | A forward route view when the camera points along the trail. Check for sideways glances or a swinging pole. |
+| `fpv` | Smoothed motion on all three axes. The view retains sustained lean and pitch. | A short helmet or body-mounted turn where the lean conveys speed. Check that the exit stays visible through the deepest lean and any head dip. |
+| `camera` | Every movement of the physical camera, including vibration. | A diagnostic comparison or a deliberately raw moment. Preview it at playback speed. |
+
+For a direct reframe360 comparison, use `shot init --reference-frame fpv` or set `"reference_frame": "fpv"` in a separate reframe360 shot file. The CLI spells `camera_heading` as `camera-heading`. Keep the trim, projection and field of view the same. Match the opening composition, then watch the entry, apex and exit in each requested aspect ratio.
+
+Start a helmet FPV test with a held angle relative to the mount. If the helmet turns 45° with the trail, replaying a 45° `world` pan in FPV can turn the view roughly 90°. Recheck the framing and rebuild any tracking in the chosen reference frame. Keep the original world-space keys and observations for the SisuCutAI edit.
+
 ## Direct the camera through time
 
 For new spherical films, start with [natural framing](docs/FINISHING.md) unless the brief or an earlier approved composition calls for a particular look. Adjust aim and pitch before adding width. Compare narrower alternatives for `wide_angle` warnings. Check the nearest pass, widest pose and first and last frames. Keep an extreme angle where the action needs the space or the editor wants the effect.

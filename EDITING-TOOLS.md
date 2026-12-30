@@ -86,6 +86,7 @@ Results belong to the content of the recording, so other projects and edits reus
 & $cut --json speed --project $projectId --asset $assetId
 & $cut --json speed --project $projectId --asset $assetId --visual
 & $cut --json speed --project $projectId --asset $assetId --height-m 1.8
+& $cut --json speed --project $projectId --visual --asset $firstId --asset $secondId
 ```
 
 Motion version 5 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
@@ -108,6 +109,10 @@ The local fit removes initial velocity and slowly varying tilt error. It estimat
 Use `delta_1s_kmh` and `delta_3s_kmh` for signed changes of estimated inertial speed over the preceding one or three seconds. Compare uncertainty at both ends. Deltas remain null across gaps. The `turn` detector checks a 1.6 s change of heading against the observed change of velocity. Search for left or right turns with `archive_moments`. Positive angles indicate left turns. The angle describes camera heading and can exceed the rider's actual change of course. Verify direction and timing in the picture.
 
 Use `--visual` on a full X4 or MAX recording for a local second pass. This renders a temporary stabilised downward preview and checks whether multiple patches of the ground move together. Motion in the image can veto a false stop. For a possible fall with an unclear trend, a wider view can supply relative scene motion (`scene_slowed` or `scene_carried`). The pass saves a new motion run shared across projects. Subsequent requests reuse it. No cloud model is involved.
+
+Repeat `--asset` for an explicit batch. Check `recordings` for per-recording summaries and `failed` for individual problems. Use one `--asset` to read the full trace. Successful measurements are saved separately, so a retry can skip completed work.
+
+One local job renders at most one preview at a time. While the next preview renders, the previous preview is matched in frame order using half the logical CPUs available to the process, rounded down and limited to 1–4 workers. At most two temporary previews are needed. This keeps the original sampling rate and leaves the visual pass opt-in.
 
 Optical flow is in camera heights per second. Supply `--height-m` with the measured camera height above ground for a visual speed estimate. You can change this assumption when reading the trace. Slope, variable pole height, airtime, spray and foreground objects can distort or hide motion. Check the picture before interpreting any value as rider speed.
 

@@ -4,7 +4,7 @@ from statistics import median
 
 import numpy as np
 
-from .core import require
+from .core import ScoutError, require
 
 STEP = 200
 G = 9.80665
@@ -358,24 +358,85 @@ def compare(rows, fixes, height=None, *, span=None):
     return {k: dict(samples=len(v), mae_kmh=round(float(np.mean(v)), 2)) for k, v in errors.items()}
 
 
-def report(cat, project, asset, visual=False, height=None):
-    from . import archive, ground, moments, motion
-    inv = cat.get("manifest", project)
-    require(inv and asset in inv["assets"], "Unknown recording or inventory.")
-    require(height is None or 0 < height <= 10, "Choose a camera height above 0 and up to 10 metres.")
-    a = inv["assets"][asset]
-    run = moments.latest(cat, a, "motion")
-    if visual and not (moments.current(cat, a, "motion") and run["model"] == "ground"):
-        cat.check_media(project, [a])
-        samples = motion.read(a, cat.cfg)
-        require(samples is not None, "No supported motion samples on this recording.")
+def _refine(cat, a, optical=None):
+    from . import ground, moments, motion
+    samples = motion.read(a, cat.cfg)
+    require(samples is not None, "No supported motion samples on this recording.")
+    if optical is None:
         optical = ground.scan(cat.cfg, a)
-        found, series = motion.analyze(samples, a["duration_ms"], optical=optical,
-                                       surroundings=lambda hit: ground.surroundings(cat.cfg, a, hit))
-        require(optical or any("scene_before_px" in e for e in found), "No reliable image motion in this recording.")
-        moments.save(cat, a, "motion", samples.source+" motion sensor and ground flow", found,
-                     model="ground", series=series)
-        run = moments.latest(cat, a, "motion")
+    found, series = motion.analyze(samples, a["duration_ms"], optical=optical,
+                                   surroundings=lambda hit: ground.surroundings(cat.cfg, a, hit))
+    require(optical or any("scene_before_px" in e for e in found), "No reliable image motion in this recording.")
+    moments.save(cat, a, "motion", samples.source+" motion sensor and ground flow", found,
+                 model="ground", series=series)
+
+
+def _assets(cat, project, ids, height):
+    inv = cat.get("manifest", project)
+    require(inv and ids and all(key in inv["assets"] for key in ids), "Unknown recording or inventory.")
+    require(height is None or 0 < height <= 10, "Choose a camera height above 0 and up to 10 metres.")
+    return [inv["assets"][key] for key in dict.fromkeys(ids)]
+
+
+def _measured(cat, a):
+    from . import moments
+    return moments.current(cat, a, "motion") and moments.latest(cat, a, "motion")["model"] == "ground"
+
+
+def report(cat, project, asset, visual=False, height=None):
+    a, = _assets(cat, project, [asset], height)
+    if visual and not _measured(cat, a):
+        cat.check_media(project, [a])
+        _refine(cat, a)
+    return _trace(cat, project, a, height)
+
+
+def batch(cat, project, ids, visual=False, height=None):
+    """Keep full traces in the catalogue. Process only explicitly requested recordings."""
+    from . import ground
+    assets = _assets(cat, project, ids, height)
+    errors = {}
+    def reason(exc):
+        return str(exc) if isinstance(exc, ScoutError) else type(exc).__name__
+
+    pending = {}
+    if visual:
+        for a in assets:
+            if _measured(cat, a):
+                continue
+            try:
+                cat.check_media(project, [a])
+                pending.setdefault(a["sha256"], a)
+            except (ScoutError, OSError) as exc:
+                errors[a["sha256"]] = reason(exc)
+    if pending:
+        for a, flow, error in ground.scan_many(cat.cfg, pending.values()):
+            if error is not None:
+                errors[a["sha256"]] = reason(error)
+                continue
+            try:
+                _refine(cat, a, flow)
+            except (ScoutError, OSError) as exc:
+                errors[a["sha256"]] = reason(exc)
+    recordings, failed = [], []
+    for a in assets:
+        aid = a["asset_id"]
+        if a["sha256"] in errors:
+            failed.append(dict(asset_id=aid, reason=errors[a["sha256"]]))
+            continue
+        try:
+            trace = _trace(cat, project, a, height)
+            trace["samples"] = len(trace.pop("items"))
+            recordings.append(trace)
+        except (ScoutError, OSError) as exc:
+            failed.append(dict(asset_id=aid, reason=reason(exc)))
+    return dict(recordings=recordings, failed=failed)
+
+
+def _trace(cat, project, a, height):
+    from . import archive, moments
+    asset = a["asset_id"]
+    run = moments.latest(cat, a, "motion")
     require(run and moments.current(cat, a, "motion"), "Run moments --update for this recording first.")
     series = cat.get("speed", str(run["id"]), [])
     lo, hi = a["range"]

@@ -63,9 +63,12 @@ def test_combined_build_uses_verified_x4_proxy_for_stills(max_shot):
         camera.native(cfg, a, "preview-reframe", cfg.root/"other.jpg", keys, [0])
 
 
-def test_max_shared_gpu_and_selected_projection_reach_both_stages(max_shot):
+@pytest.mark.parametrize("preview_nvdec", [False, True])
+def test_max_shared_gpu_and_selected_projection_reach_both_stages(max_shot, monkeypatch, preview_nvdec):
     cfg, a, keys, result, calls = max_shot
     cfg.native_codecs = Codecs(nvenc=True, nvdec=True)
+    cfg.renderer = cfg.renderer._replace(preview_nvdec=preview_nvdec)
+    monkeypatch.setattr("sisucutai.core.ffmpeg_codecs", lambda exe: cfg.native_codecs)
     shot = dict(shot_id="S1", kind="gopro_max", keyframes=keys)
     film.projection_choices(dict(shot_projections={"S1": "rectilinear"},
         compare_projections={"S1": {"panini": 120, "fisheye": 150}}, compare_fov={"S1": [85, 100]}), [shot])
@@ -76,7 +79,11 @@ def test_max_shared_gpu_and_selected_projection_reach_both_stages(max_shot):
                               size=(3840, 2160), original=original, projection=shot["projection"])
         args, spec = calls[-1]
         assert spec["projection"] == facts["projection"] == "rectilinear"
-        assert "nvenc" in args and ("nvdec" in args) == original
+        assert "nvenc" in args and ("nvdec" in args) == (original or preview_nvdec)
+    result["is_preview"] = True
+    camera.native(cfg, a, "preview-reframe", cfg.root/"frames.jpg", keys, [0])
+    assert "--decoder" not in calls[-1][0] and "--encoder" not in calls[-1][0]
+    result["is_preview"] = False
     result["decoder"] = "software"
     with pytest.raises(ScoutError, match="hardware"):
         camera.native(cfg, a, "reframe-clip", cfg.root/"clip.mp4", keys, size=(3840, 2160), original=True)

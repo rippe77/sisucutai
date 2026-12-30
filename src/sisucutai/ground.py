@@ -1,6 +1,8 @@
 """Optional local ground motion from a stabilised downward preview."""
-from collections import defaultdict
+from collections import defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 import math
+import os
 from pathlib import Path
 import tempfile
 
@@ -8,7 +10,7 @@ import cv2
 import numpy as np
 
 from . import camera, speed
-from .core import require
+from .core import ScoutError, require
 
 FOV = 130
 SIZE = 448
@@ -64,29 +66,58 @@ def displacement(a, b):
     return None
 
 
+def _workers():
+    # Leave room for preview rendering. More workers compete for the same small tiles.
+    cpus = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    return max(1, min(4, cpus // 2))
+
+
+def _pair(a, b):
+    return displacement(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), cv2.cvtColor(b, cv2.COLOR_BGR2GRAY))
+
+
+def _matches(movie, workers):
+    """Keep only two pairs per worker in flight. Consume in frame order."""
+    pending = deque()
+    index = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while True:
+            ok, a = movie.read()
+            if not ok:
+                break
+            index += 1
+            ok, b = movie.read()
+            if not ok:
+                break
+            index += 1
+            if workers == 1:
+                yield index-1, _pair(a, b)
+            else:
+                pending.append((index-1, pool.submit(_pair, a, b)))
+                if len(pending) >= 2*workers:
+                    frame, task = pending.popleft()
+                    yield frame, task.result()
+        require(index >= 2 and index == round(movie.get(cv2.CAP_PROP_FRAME_COUNT)),
+                "Incomplete ground preview.")
+        for frame, task in pending:
+            yield frame, task.result()
+
+
 def measure(path):
     """Track adjacent frames at their native cadence. Return camera heights per second."""
     movie = cv2.VideoCapture(str(path))
     samples = defaultdict(list)
+    threads = cv2.getNumThreads()
     try:
+        # Keep each small OpenCV operation single-threaded inside the pair pool.
+        cv2.setNumThreads(1)
         fps = movie.get(cv2.CAP_PROP_FPS)
         require(movie.isOpened() and fps > 0, "Cannot read the stabilised ground preview.")
-        index = 0
-        previous = None
-        while True:
-            ok, frame = movie.read()
-            if not ok:
-                break
-            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            if previous is not None and index % 2:
-                pixels = displacement(previous, gray)
-                if pixels is not None:
-                    samples[int((index-.5)*1000/fps/speed.STEP)].append(pixels*fps/FOCAL)
-            previous = gray
-            index += 1
-        require(index >= 2 and index == round(movie.get(cv2.CAP_PROP_FRAME_COUNT)),
-                "Incomplete ground preview.")
+        for index, pixels in _matches(movie, _workers()):
+            if pixels is not None:
+                samples[int((index-.5)*1000/fps/speed.STEP)].append(pixels*fps/FOCAL)
     finally:
+        cv2.setNumThreads(threads)
         movie.release()
     result = {}
     for i, current in samples.items():
@@ -98,15 +129,52 @@ def measure(path):
     return result
 
 
-def scan(cfg, a):
-    """Keep only the measurements. The temporary MP4 stays inside the private data root."""
+def _render(cfg, a, path):
     require(a["kind"] in ("x4", "gopro_max"), "Ground tracking needs an X4 or GoPro MAX recording.")
     require(list(a["range"]) == [0, a["duration_ms"]], "Use a full recording for ground tracking.")
+    keys = [dict(t=t/1000, yaw=0, pitch=-90, fov=FOV) for t in a["range"]]
+    camera.native(cfg, a, "reframe-clip", path, keys, size=(SIZE, SIZE), projection="rectilinear")
+
+
+def scan(cfg, a):
+    """Keep only the measurements. The temporary MP4 stays inside the private data root."""
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         path = Path(tmp)/"ground.mp4"
-        keys = [dict(t=t/1000, yaw=0, pitch=-90, fov=FOV) for t in a["range"]]
-        camera.native(cfg, a, "reframe-clip", path, keys, size=(SIZE, SIZE), projection="rectilinear")
+        _render(cfg, a, path)
         return measure(path)
+
+
+def scan_many(cfg, assets):
+    """Render one preview while matching the previous one. Yield (asset, flow, error) in order."""
+    def collect(a, task, path):
+        try:
+            return a, task.result(), None
+        except (ScoutError, OSError, cv2.error) as exc:
+            return a, None, exc
+        finally:
+            path.unlink(missing_ok=True)
+
+    # The caller owns SQLite and all reframe360 calls, including any extra scene checks.
+    # Drain the measuring thread before cleaning up its files on early exit.
+    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp, ThreadPoolExecutor(max_workers=1) as pool:
+        pending = None
+        for i, a in enumerate(assets):
+            path = Path(tmp)/f"ground-{i}.mp4"
+            try:
+                _render(cfg, a, path)
+                error = None
+            except (ScoutError, OSError) as exc:
+                error = exc
+                path.unlink(missing_ok=True)
+            if pending:
+                yield collect(*pending)
+                pending = None
+            if error:
+                yield a, None, error
+            else:
+                pending = a, pool.submit(measure, path), path
+        if pending:
+            yield collect(*pending)
 
 
 def _scene_motion(frames):

@@ -99,6 +99,7 @@ class Renderer(NamedTuple):
     nvenc: bool = False
     nvdec: bool = False
     original_preview: bool = False
+    preview_nvdec: bool = False
 
 
 def renderer_support(exe):
@@ -115,7 +116,8 @@ def renderer_support(exe):
     return Renderer(shots=True, gopro_max=b"GoPro MAX" in init,
                     nvenc=all(b"--encoder" in h and b"nvenc" in h for h in (preview, export)),
                     nvdec=b"--decoder" in export and b"nvdec" in export,
-                    original_preview=b"--original" in preview)
+                    original_preview=b"--original" in preview,
+                    preview_nvdec=b"--decoder" in preview and b"nvdec" in preview)
 
 
 @lru_cache(maxsize=8)
@@ -225,6 +227,12 @@ class Config:
             return Codecs()
         codecs = ffmpeg_codecs(self.native_ffmpeg)
         return Codecs(support.nvenc and codecs.nvenc, support.nvdec and codecs.nvdec)
+
+    def native_nvdec(self, original):
+        """Older builds only accept a decoder on clip export."""
+        if original:
+            return self.native_codecs.nvdec
+        return self.renderer.preview_nvdec and ffmpeg_codecs(self.native_ffmpeg).nvdec
 
     @property
     def database_dir(self):

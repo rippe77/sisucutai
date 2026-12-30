@@ -74,7 +74,26 @@ def test_real_codec_probe_controls_native_and_direct_flags(tmp_path, monkeypatch
     assert cfg.native_codecs == cfg.codecs == expected
     assert ("nvenc" in camera.video_options(cfg, original=False)) == expected.nvenc
     assert ("nvdec" in camera.video_options(cfg, original=True)) == expected.nvdec
-    assert "nvdec" not in camera.video_options(cfg, original=False)
+    assert ("nvdec" in camera.video_options(cfg, original=False)) == expected.nvdec
     assert cfg.encode_args()[1] == ("h264_nvenc" if expected.nvenc else "libx264")
     assert bool(cfg.decode_args()) == expected.nvdec
     assert probes == (["encoder"] if failure == "encoder" else ["encoder", "decoder"])
+
+
+@pytest.mark.parametrize("preview,export", [(True, False), (False, True), (True, True)])
+def test_preview_and_export_decoders_are_independent(monkeypatch, preview, export):
+    def help_text(args, timeout):
+        supported = {("shot", "preview"): preview, ("clip", "export"): export}
+        return b"--decoder software nvdec" if supported.get(tuple(args[1:3])) else b""
+
+    monkeypatch.setattr(core, "run", help_text)
+    monkeypatch.setattr(core, "ffmpeg_codecs", lambda exe: core.Codecs(True, True))
+    cfg = core.Config(core.ROOT / "settings.example.toml")
+    cfg.tools["reframe360"] = "one"
+    for original, enabled in ((False, preview), (True, export)):
+        assert camera.video_options(cfg, original) == (["--decoder", "nvdec"] if enabled else [])
+        if enabled:
+            with pytest.raises(core.ScoutError, match="hardware decoder"):
+                camera.verify_codecs(cfg, {}, original)
+        else:
+            camera.verify_codecs(cfg, {}, original)

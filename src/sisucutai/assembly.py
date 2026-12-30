@@ -100,6 +100,8 @@ def draft(cat, project, plan, folder):
         if a["kind"] in ("x4", "gopro_max") or cfg.codecs.nvenc or cfg.codecs.nvdec:
             key = digest(camera.projection_key(a, key), cfg.render_id(a["kind"]), cfg.render_id("flat"))
         key = camera.preview_key(a, key)
+        if a["kind"] in ("x4", "gopro_max") and cfg.native_nvdec(original=False):
+            key = digest(key, "nvdec-preview")
         path = cache/(key+".mov")
         info = cat.get("segment", key)
         reused = path.is_file() and bool(info)

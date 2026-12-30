@@ -198,7 +198,7 @@ def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DE
 
 def video_options(cfg, original):
     options = []
-    if original and cfg.native_codecs.nvdec:
+    if cfg.native_nvdec(original):
         options.extend(["--decoder", "nvdec"])
     if cfg.native_codecs.nvenc:
         options.extend(["--encoder", "nvenc"])
@@ -208,7 +208,7 @@ def video_options(cfg, original):
 def verify_codecs(cfg, facts, original):
     if cfg.native_codecs.nvenc:
         require(facts.get("encoder") == "h264_nvenc", "Unexpected native hardware encoder.")
-    if original and cfg.native_codecs.nvdec:
+    if cfg.native_nvdec(original):
         require(facts.get("decoder") == "nvdec", "Unexpected native hardware decoder.")
 
 

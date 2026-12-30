@@ -125,7 +125,8 @@ def parser():
             sub.add_argument("--update", action="store_true",
                              help="Compute missing results for footage imported with an earlier version")
         if name == "speed":
-            sub.add_argument("--asset", required=True, type=identifier)
+            sub.add_argument("--asset", required=True, type=identifier, action="append",
+                             help="Recording ID. Repeat for batch summaries and overlapping visual scans")
             sub.add_argument("--visual", action="store_true",
                              help="Measure ground motion locally and refine the recording's motion results")
             sub.add_argument("--height-m", type=float, help="Camera height above ground for visual speed estimates")
@@ -229,6 +230,7 @@ def doctor(cfg):
                 gopro_max_available=flat and bool(versions["reframe360"]) and cfg.renderer.gopro_max,
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and cfg.renderer.shots,
                 reframe360_nvenc=cfg.native_codecs.nvenc, reframe360_nvdec=cfg.native_codecs.nvdec,
+                reframe360_preview_nvdec=cfg.native_nvdec(original=False),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],
                 backend=backend, model=name, model_digest=model_id, **services,
                 workers=cfg.vision["workers"], allow_codex_images=cfg.settings["privacy"]["allow_codex_images"],
@@ -267,7 +269,9 @@ def dispatch(cat, args):
         return done | moments.search(cat, p, args.kind, args.asset, args.limit)
     if cmd == "speed":
         from . import speed
-        return speed.report(cat, p, args.asset, args.visual, args.height_m)
+        if len(args.asset) == 1:
+            return speed.report(cat, p, args.asset[0], args.visual, args.height_m)
+        return speed.batch(cat, p, args.asset, args.visual, args.height_m)
     if cmd == "music":
         from . import music
         grid = music.analyze(cat, args.track, args.bpm, args.beats_per_bar, args.first_downbeat)

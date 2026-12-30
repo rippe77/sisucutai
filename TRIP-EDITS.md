@@ -181,7 +181,7 @@ Paths are relative to the settings file. Keep the matching FFmpeg and FFprobe be
 Run `sisucutai --json doctor` to check the selected tools and codecs.
 
 - `x4_available` and `gopro_max_available` report which native inputs the installed tools support.
-- `reframe360_nvenc` and `reframe360_nvdec` reflect both the renderer's command options and a one-frame FFmpeg test on this machine. Video previews can use NVENC. Original exports can also use NVDEC. Unavailable acceleration falls back to software. X4 lens profiles, camera curves, stabilisation and projection choices apply with either encoder.
+- `reframe360_nvenc` reports hardware encoding for MP4 previews and exports. `reframe360_preview_nvdec` and `reframe360_nvdec` report hardware decoding for video previews and original exports respectively. The checks use each command's advertised options and a one-frame FFmpeg test on this machine. Builds with export-only NVDEC still use software decoding for previews. Still sheets keep the renderer's default decoder. X4 lens profiles, camera curves, stabilisation and projection choices apply with either encoder.
 - `encoder` and `decoder` report the separate FFmpeg choices for ordinary clips and final assembly. The FFmpeg executable under `[tools]` can differ from the one used by reframe360.
 
 Each native export must pass frame count and size verification. Check the per-shot results in the revision's `render.json` and inspect the encoded film with `--stage qa`.

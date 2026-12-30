@@ -283,6 +283,39 @@ def test_results_keep_their_origin_and_are_shared_between_projects(library, monk
     assert cat.db.execute("SELECT count(*) FROM detections WHERE detector='motion'").fetchone() == (2,)
 
 
+def test_speed_batch_checks_ids_reuses_measurements_and_isolates_errors(library, monkeypatch):
+    from sisucutai import ground, speed
+    cat, a = library
+    inv = cat.get("manifest", "p")
+    inv["assets"]["x4-b"] = dict(a, asset_id="x4-b", sha256="C")
+    inv["assets"]["x4-c"] = dict(a, asset_id="x4-c", sha256="D")
+    cat.put("manifest", "p", inv)
+    seen = []
+
+    def scan_many(cfg, assets):
+        for item in assets:
+            aid = item["asset_id"]
+            seen.append(aid)
+            if aid == "x4-b":
+                yield item, None, ScoutError("TOOL_ERROR", "Broken proxy")
+            else:
+                yield item, {i: 2 for i in range(55)}, None
+
+    monkeypatch.setattr(ground, "scan_many", scan_many)
+    with pytest.raises(ScoutError):
+        speed.batch(cat, "p", ["x4-a", "missing"], visual=True)
+    assert not seen
+    args = cli.parser().parse_args(["speed", "--project", "p", "--asset", "x4-a", "--visual",
+        "--asset", "flat-b", "--asset", "x4-b", "--asset", "x4-a", "--asset", "x4-c"])
+    result = cli.dispatch(cat, args)
+    assert seen == ["x4-a", "x4-b", "x4-c"]
+    assert [r["asset_id"] for r in result["failed"]] == ["flat-b", "x4-b"]
+    assert [r["asset_id"] for r in result["recordings"]] == ["x4-a", "x4-c"]
+    assert all(r["samples"] == 55 and "items" not in r for r in result["recordings"])
+    assert speed.batch(cat, "p", ["x4-a", "x4-c"], visual=True)["recordings"] == result["recordings"]
+    assert seen == ["x4-a", "x4-b", "x4-c"]
+
+
 def test_speed_history_visual_refinement_and_range(library, monkeypatch):
     from sisucutai import ground, speed
     cat, a = library

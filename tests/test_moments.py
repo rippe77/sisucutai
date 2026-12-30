@@ -311,9 +311,9 @@ def test_speed_history_visual_refinement_and_range(library, monkeypatch):
     inv["assets"]["x4-a"]["range"] = [1000, 2000]
     cat.put("manifest", "q", inv)
     assert len(speed.report(cat, "q", "x4-a")["items"]) == 5
-    rows = archive.query(cat.cfg, "SELECT run_id, flow_per_s, count(*) n FROM archive_speed "
-                                "WHERE project='q' GROUP BY run_id, flow_per_s")["items"]
-    assert rows == [dict(run_id=revised["run"], flow_per_s=2., n=5)]
+    rows = archive.query(cat.cfg, "SELECT run_id, flow_per_s, flow_supported, count(*) n FROM archive_speed "
+                                "WHERE project='q' GROUP BY run_id, flow_per_s, flow_supported")["items"]
+    assert rows == [dict(run_id=revised["run"], flow_per_s=2., flow_supported=1, n=5)]
     with pytest.raises(ScoutError):
         speed.report(cat, "p", "x4-a", height=-1.)
 

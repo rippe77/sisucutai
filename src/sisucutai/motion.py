@@ -13,7 +13,7 @@ import numpy as np
 from . import gpmf, speed
 from .core import require
 
-VERSION = "4"
+VERSION = "5"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(free_fall_g=.5, min_air_ms=180, merge_ms=60, impact_shake_g=1.5, tumble_deg=180,
                 action_energy=.25, still_rad_s=.08, still_ms=4000, g_force=1.8, surge_g=.6,
@@ -418,7 +418,14 @@ def _classify(levelled, air, hits, series, surroundings=None):
         elif trend in ("carried", "scene_carried") and h["tilt_deg"] < SETTINGS["soft_tilt_deg"]:
             h["fall_candidate"] = False
         if h["fall_candidate"]:
+            # Picking up a stationary camera can mimic a tumble. The stop
+            # detector masks the bin just before the impact window.
+            end = h.get("start_ms", peak)-speed.STEP
+            approach = [r for r in series if end-SETTINGS["stop_ms"] <= r["t_ms"] < end]
+            h["stopped_before"] = (len(approach)*speed.STEP >= SETTINGS["stop_ms"]
+                                   and all(r["status"] == "stop" for r in approach))
             weak = (trend in ("carried", "scene_carried") or h["settled"] or
+                    (h["stopped_before"] and trend == "unknown") or
                     (h.get("horizontal_dv_kmh", 10) < 5 and h["tilt_deg"] < 90))
             h["fall_support"] = ("weak" if weak else "strong" if trend in ("slowed", "scene_slowed")
                                  else "possible")

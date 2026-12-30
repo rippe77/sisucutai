@@ -151,6 +151,59 @@ def test_ground_flow_requires_distributed_texture():
     assert ground._scene_motion([np.zeros((300, 300), np.uint8)]*12) is None
 
 
+def test_short_ground_matches_do_not_replace_speed_or_bridge_gaps():
+    s = ride(10)
+    # Two brief bursts on either side of missing texture, then sustained flow.
+    optical = {i: 4. for i in [*range(5, 11), *range(12, 18), *range(25, 33)]}
+    _, rows = motion.analyze(s, optical=optical)
+    # A range query can begin or end inside an otherwise supported run.
+    summary = speed.compare(rows[:26], [(1100, 0.)], 1.5)
+    assert rows[5]["source"] == "gps" and rows[5]["speed_kmh"] == 0.
+    assert rows[6]["visual_kmh"] == pytest.approx(21.6)
+    assert rows[6]["flow_supported"] is False and rows[12]["flow_supported"] is False
+    assert rows[6]["source"] == "imu" and rows[6]["speed_kmh"] == rows[6]["imu_kmh"]
+    assert rows[25]["flow_supported"] is True and rows[25]["source"] == "visual"
+    assert summary["visual"] == dict(samples=1, mae_kmh=21.6)
+
+
+def test_isolated_flow_cannot_supply_absolute_speed_during_a_spin():
+    _, rows = motion.analyze(ride(5, .55), optical={5: 3., 6: 3.})
+    speed.compare(rows, [], 2.)
+    assert rows[5]["visual_kmh"] == 21.6 and rows[5]["flow_per_s"] == 3.
+    assert rows[5]["speed_kmh"] is None and rows[5]["source"] is None
+
+
+@pytest.mark.parametrize("status,imu", [("model", 12.), ("unknown", None), ("carried", 5.)])
+def test_sustained_flow_estimate_is_independent_of_reference(status, imu):
+    row = dict(t_ms=100, imu_kmh=imu, status=status, flow_per_s=2.5, flow_supported=True)
+    with_gps, without = row.copy(), row.copy()
+    summary = speed.compare([with_gps], [(100, 40.)], 2.)
+    speed.compare([without], [], 2.)
+    for r in (with_gps, without):
+        assert r["gps_free_kmh"] == 18. and r["gps_free_source"] == "visual"
+        assert r["imu_kmh"] == imu and r["visual_kmh"] == 18.
+    assert summary["gps_free"] == dict(samples=1, mae_kmh=22.)
+    assert with_gps["speed_kmh"] == 40. and with_gps["source"] == "gps"
+    assert without["speed_kmh"] == 18. and without["source"] == "visual"
+    speed.compare([with_gps], [])
+    assert "gps_kmh" not in with_gps and "visual_kmh" not in with_gps
+    assert with_gps["speed_kmh"] == with_gps["gps_free_kmh"] == imu
+
+
+def test_impact_after_a_stop_remains_searchable_with_weaker_fall_support():
+    t = np.arange(0, 8000, 20)
+    rows = [dict(t_ms=i, status="stop", imu_kmh=0.) for i in range(100, 8000, 200)]
+    def impact():
+        hit = dict(start_ms=3000, peak_ms=4000, compression=True, tumble=True, tilt_deg=120,
+                   fall_candidate=True, settled=False)
+        motion._classify((t, np.ones((len(t), 3))), [], [hit], rows)
+        return hit
+    hit = impact()
+    assert hit["fall_candidate"] and hit["stopped_before"] and hit["fall_support"] == "weak"
+    rows[10].update(status="unknown", imu_kmh=None)
+    assert impact()["fall_support"] == "possible"
+
+
 def test_peripheral_motion_is_relative_and_requires_a_visible_approach():
     def check(before, after):
         hit = dict(peak_ms=4000, compression=True, tumble=True, tilt_deg=68, fall_candidate=True, settled=False)

@@ -8,7 +8,8 @@ from .core import require
 STEP = 200
 G = 9.80665
 SETTINGS = dict(speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
-                coast_kmh=6., max_drift_ms=12000, reliable_ms=6000, flow_stop=.18, turn_min_deg=15)
+                coast_kmh=6., max_drift_ms=12000, reliable_ms=6000, flow_stop=.18,
+                flow_support_ms=1600, turn_min_deg=15)
 
 
 def _world(s):
@@ -199,6 +200,13 @@ def estimate(s, load, air, hits, optical=None):
     # A violent spin or a shock can corrupt the attitude estimate. Restart on the other side.
     shock = (rms > 4) | (rate > 6)
     flow = np.array([(optical or {}).get(int(x//STEP), np.nan) for x in t])
+    # A moving hand or pole can match across several adjacent frame pairs.
+    # Keep every measurement for inspection, but require sustained coverage
+    # before preferring a height-based speed. Evaluate before range clipping.
+    supported = np.zeros(n, bool)
+    for i, j in runs(np.isfinite(flow)):
+        if (j-i)*STEP >= SETTINGS["flow_support_ms"]:
+            supported[i:j] = True
     stops = _stops(accel, rms, rate, blocked | shock, flow)
     status = np.full(n, "unknown", object)
     value = np.full(n, np.nan)
@@ -253,8 +261,20 @@ def estimate(s, load, air, hits, optical=None):
             row["heading_change_deg"] = round(float(angles[i]), 1)
         if np.isfinite(f):
             row["flow_per_s"] = round(float(f), 3)
+            row["flow_supported"] = bool(supported[i])
         rows.append(row)
     return rows
+
+
+def _gps_free(row, height):
+    """Keep short matches visible without giving them control of the speed trace."""
+    imu = row["imu_kmh"]
+    if height is not None and "flow_per_s" in row:
+        visual = round(row["flow_per_s"]*height*3.6, 1)
+        row["visual_kmh"] = visual
+        if row.get("flow_supported"):
+            return visual, "visual"
+    return imu, "imu" if imu is not None else None
 
 
 def compare(rows, fixes, height=None):
@@ -267,20 +287,20 @@ def compare(rows, fixes, height=None):
     for t, kmh in fixes:
         gps[(t-origin)//STEP].append(kmh)
     for i, row in enumerate(rows):
-        if height is not None and "flow_per_s" in row:
-            row["visual_kmh"] = round(row["flow_per_s"]*height*3.6, 1)
+        # A caller may compare the same trace again without fixes or height.
+        row.pop("gps_kmh", None)
+        row.pop("visual_kmh", None)
+        value, source = _gps_free(row, height)
+        row.update(gps_free_kmh=value, gps_free_source=source)
         if gps.get(i):
             reference = float(np.median(gps[i]))
             row["gps_kmh"] = round(reference, 1)
-            for name, key in ((row["status"], "imu_kmh"), ("visual", "visual_kmh")):
+            for name, key in ((row["status"], "imu_kmh"), ("visual", "visual_kmh"), ("gps_free", "gps_free_kmh")):
                 if row.get(key) is not None:
                     errors[name].append(abs(row[key]-reference))
-        for key in ("gps_kmh", "visual_kmh", "imu_kmh"):
-            if row.get(key) is not None:
-                row.update(speed_kmh=row[key], source=key[:-4])
-                break
+            row.update(speed_kmh=row["gps_kmh"], source="gps")
         else:
-            row.update(speed_kmh=None, source=None)
+            row.update(speed_kmh=value, source=source)
     return {k: dict(samples=len(v), mae_kmh=round(float(np.mean(v)), 2)) for k, v in errors.items()}
 
 
@@ -316,4 +336,5 @@ def report(cat, project, asset, visual=False, height=None):
                 status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
                 note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "
                      "Deltas are signed changes of inertial speed. "
-                     "Visual speed assumes level ground and constant camera height.", items=rows)
+                     "Visual speed assumes level ground and constant camera height. "
+                     "Use gps_free_kmh to compare the estimate with GPS.", items=rows)

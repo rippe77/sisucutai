@@ -115,11 +115,18 @@ Use `gps_free_kmh` to see the estimate even where the camera has GPS. Its `gps_f
 
 | Source | Rule |
 |---|---|
-| `imu` | Use `imu_kmh` when height is missing or ground matches are too brief. |
-| `visual` | Prefer `visual_kmh` when a height was supplied and the ground matches have sustained coverage. |
+| `imu` | Use `imu_kmh` when height is missing or ground motion lacks support. |
+| `visual` | Use `visual_kmh` at the supplied height during sustained ground matches. |
+| `fused` | Combine uncertain inertial speed with a consistent group of nearby ground measurements at the supplied height. |
 | null | Neither method supplies an eligible speed. |
 
-`flow_supported` requires at least 1.6 s of consecutive ground measurements on the recording clock, evaluated before clipping to a project range. This guards against short matches on hands and moving poles. It does not establish that the camera height is correct or that all the matches represent ground. Short matches remain available for local stop and event checks and in the raw `flow_per_s` and `visual_kmh` fields.
+`flow_supported` marks at least 1.6 s of consecutive ground measurements. A brief loss of texture can split a smooth glide. When coverage breaks, the report checks whether nearby measurements can constrain inertial drift.
+
+- The inertial status must be `drift`, `model` or `carried`, with uncertainty of at least 25% of the inertial speed.
+- The search extends up to 3.2 s in each direction and stops at a clock gap, unknown speed, motion below 10 km/h or conflicting evidence. Each visual estimate must agree with the corresponding inertial estimate to within its uncertainty and within 50% of its speed. Continuous ground matches remain eligible at any speed.
+- At least eight measurements must agree within 20% of the local visual median, including one within 1.6 s. The median must also pass the speed agreement check at the current time. Fusion gives the median more weight as inertial uncertainty increases. The 20% allowance and inertial uncertainty are heuristic.
+
+Both checks use the full recording before trimming. A fused estimate can span a brief gap in texture. `visual_kmh` and `flow_per_s` remain absent where there was no ground measurement. The choice is made when reading the report, so existing version 5 measurements can be reused. It leaves local stop and event checks and the inertial speed deltas unchanged. A wrong camera height can still bias the result.
 
 `speed_kmh` still prefers a coincident GPS reading and otherwise uses `gps_free_kmh`. GPS comes from the current unambiguous MAX or GPX match, excludes reported DOP above 5 and never enters detection. `gps_comparison` gives the sample count and mean absolute error in km/h for each inertial status, all raw visual estimates and the GPS-free result on overlapping bins only. Inspect coverage alongside error. No coordinates are returned.
 

@@ -318,6 +318,27 @@ def test_speed_history_visual_refinement_and_range(library, monkeypatch):
         speed.report(cat, "p", "x4-a", height=-1.)
 
 
+def test_fused_speed_uses_the_same_recording_context_in_a_trim(library):
+    from sisucutai import speed
+    cat, a = library
+    trace = [dict(t_ms=t, status="model", imu_kmh=24., imu_error_kmh=10.)
+             for t in range(100, 11000, 200)]
+    for i in (0, 1, 2, 3, 5, 6, 7, 8):
+        trace[i].update(flow_per_s=5., flow_supported=False)
+    moments.save(cat, a, "motion", "synthetic motion and ground flow", [], model="ground", series=trace)
+    inv = cat.get("manifest", "q")
+    inv["assets"]["x4-a"]["range"] = [800, 1000]
+    cat.put("manifest", "q", inv)
+    full = speed.report(cat, "p", "x4-a", height=1.6)
+    trim = speed.report(cat, "q", "x4-a", height=1.6)
+    assert trim["items"] == [full["items"][4]]
+    assert trim["items"][0]["gps_free_source"] == "fused"
+    assert 24 < trim["items"][0]["gps_free_kmh"] < 28.8
+    assert "visual_kmh" not in trim["items"][0]
+    assert trim["status_counts"] == {"model": 1}
+    assert cat.get("speed", str(trim["run"])) == trace
+
+
 def test_fall_search_cues_and_nearby_voice_use_the_same_peak(library):
     cat, a = library
     hit, = of("impact", motion.detect(soft_impact(np.pi/2)))

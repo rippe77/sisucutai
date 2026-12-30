@@ -173,6 +173,95 @@ def test_isolated_flow_cannot_supply_absolute_speed_during_a_spin():
     assert rows[5]["speed_kmh"] is None and rows[5]["source"] is None
 
 
+def _broken_glide():
+    rows = [dict(t_ms=100+200*i, imu_kmh=30., imu_error_kmh=15., status="model")
+            for i in range(9)]
+    # Eight matches split by a loss of ground texture.
+    for i, row in enumerate(rows):
+        if i != 4:
+            row.update(flow_per_s=10., flow_supported=False)
+    return rows
+
+
+def test_fusion_uses_recording_context_without_inventing_flow_or_reading_gps():
+    rows = _broken_glide()
+    speed.compare(rows, [], 1.)
+    for row in rows:
+        assert row["source"] == "fused" and row["speed_kmh"] == 34.9
+        assert row["imu_kmh"] == 30.
+    assert "visual_kmh" not in rows[4] and "flow_per_s" not in rows[4]
+    assert rows[-1]["visual_kmh"] == 36. and not rows[-1]["flow_supported"]
+    trimmed = _broken_glide()
+    summary = speed.compare(trimmed, [(100, 2.), (1700, 44.)], 1., span=(1600, 1800))
+    assert summary["gps_free"] == dict(samples=1, mae_kmh=9.1)
+    assert trimmed[-1]["source"] == "gps" and trimmed[-1]["gps_free_source"] == "fused"
+    assert trimmed[-1]["gps_free_kmh"] == rows[-1]["gps_free_kmh"]
+    speed.compare(trimmed, [], 2.)
+    assert trimmed[-1]["visual_kmh"] == 72. and trimmed[-1]["source"] == "imu"
+    speed.compare(trimmed, [])
+    assert "visual_kmh" not in trimmed[-1] and trimmed[-1]["speed_kmh"] == 30.
+
+
+@pytest.mark.parametrize("change", [
+    dict(imu_kmh=.1, imu_error_kmh=40.),  # Handling a pole at rest.
+    dict(status="short"), dict(imu_error_kmh=7.), dict(imu_error_kmh=None),
+    dict(flow_per_s=20.), dict(flow_per_s=1.),
+])
+def test_fusion_protects_slow_motion_reliable_speeds_and_conflicting_measurements(change):
+    rows = _broken_glide()
+    rows[-1].update(change)
+    speed.compare(rows, [], 1.)
+    assert rows[-1]["source"] == "imu" and rows[-1]["speed_kmh"] == rows[-1]["imu_kmh"]
+
+
+@pytest.mark.parametrize("boundary", [
+    dict(status="stop", imu_kmh=0.), dict(status="unknown", imu_kmh=None),
+    dict(flow_per_s=2., flow_supported=False),
+])
+def test_fusion_cannot_borrow_across_a_stop_shock_or_conflicting_flow(boundary):
+    rows = _broken_glide()
+    rows[4].update(boundary)
+    speed.compare(rows, [], 1.)
+    assert all(r["source"] != "fused" for r in rows)
+
+
+def test_discontinuous_clock_preserves_gps_alignment_and_breaks_flow_support():
+    rows = _broken_glide()
+    del rows[4]
+    speed.compare(rows, [(1500, 1.), (1700, 33.)], 1.)
+    assert rows[-1]["gps_kmh"] == 33. and rows[-1]["gps_free_source"] == "imu"
+
+
+def test_fusion_requires_recent_and_consistent_evidence():
+    rows = _broken_glide()
+    speed.compare(rows[:-1], [], 1.)
+    assert rows[0]["source"] == "imu"  # Only seven observations.
+    rows[1]["flow_per_s"] = 6.
+    speed.compare(rows, [], 1.)
+    assert rows[0]["source"] == "imu"  # One of the eight disagrees with the median.
+    rows = _broken_glide()
+    rows.extend(dict(t_ms=100+200*i, imu_kmh=30., imu_error_kmh=15., status="carried")
+                for i in range(9, 18))
+    for row in rows[:9]:
+        row.update(flow_per_s=10., flow_supported=True)
+    speed.compare(rows, [], 1.)
+    assert rows[16]["source"] == "fused" and rows[17]["source"] == "imu"
+
+
+def test_slow_travel_can_use_continuous_flow_but_not_intermittent_fusion():
+    rows = _broken_glide()
+    for row in rows:
+        row.update(imu_kmh=9., imu_error_kmh=7.)
+        if "flow_per_s" in row:
+            row["flow_per_s"] = 2.
+    speed.compare(rows, [], 1.5)
+    assert all(r["source"] == "imu" for r in rows)
+    for row in rows:
+        row.update(flow_per_s=1., flow_supported=True)
+    speed.compare(rows, [], 1.5)
+    assert all(r["source"] == "visual" and r["speed_kmh"] == 5.4 for r in rows)
+
+
 @pytest.mark.parametrize("status,imu", [("model", 12.), ("unknown", None), ("carried", 5.)])
 def test_sustained_flow_estimate_is_independent_of_reference(status, imu):
     row = dict(t_ms=100, imu_kmh=imu, status=status, flow_per_s=2.5, flow_supported=True)

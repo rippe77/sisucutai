@@ -1,5 +1,6 @@
 """Inertial speed, uncertainty and turns on the video clock."""
 from collections import Counter, defaultdict
+from statistics import median
 
 import numpy as np
 
@@ -266,18 +267,68 @@ def estimate(s, load, air, hits, optical=None):
     return rows
 
 
-def _gps_free(row, height):
-    """Keep short matches visible without giving them control of the speed trace."""
+def _fused_speed(rows, i, height):
+    """Use nearby ground motion to constrain an uncertain inertial speed during travel."""
+    row = rows[i]
+    imu, error = row["imu_kmh"], row.get("imu_error_kmh")
+    if row["status"] not in ("drift", "model", "carried") or imu is None or error is None:
+        return None
+    # Reserve this fallback for travel above walking pace. Continuous
+    # ground measurements remain eligible at any speed.
+    moving = 10.
+    if imu < moving or error < .25*imu:
+        return None
+
+    # Seek the same amount of evidence as a continuous match, allowing gaps
+    # in texture. Stop at a clock break, shock, slow travel or conflicting speed.
+    needed = SETTINGS["flow_support_ms"]//STEP
+    matches = []
+    for direction in (-1, 1):
+        for step in range(1 if direction < 0 else 0, 2*needed+1):
+            j = i+direction*step
+            if not 0 <= j < len(rows):
+                break
+            other = rows[j]
+            v = other["imu_kmh"]
+            if v is None or v < moving or other["t_ms"] != row["t_ms"]+direction*step*STEP:
+                break
+            if "flow_per_s" not in other:
+                continue
+            visual = other["flow_per_s"]*height*3.6
+            if visual < moving or abs(visual-v) > min(.5*v, other.get("imu_error_kmh") or 0):
+                if step == 0:
+                    return None
+                break
+            matches.append((step, visual))
+    if len(matches) < needed:
+        return None
+    centre = median(v for _, v in matches)
+    # A relative tolerance also limits the weight of an uncertain camera height.
+    # Both uncertainty scales are heuristic.
+    spread = .2*centre
+    close = [step for step, v in matches if abs(v-centre) <= spread]
+    if len(close) < needed or min(close) > needed or abs(centre-imu) > min(error, .5*imu):
+        return None
+    weight = error**2/(error**2+spread**2)
+    return round(imu+weight*(centre-imu), 1)
+
+
+def _gps_free(rows, i, height):
+    """Choose the measurement independently of GPS at the requested camera height."""
+    row = rows[i]
     imu = row["imu_kmh"]
-    if height is not None and "flow_per_s" in row:
-        visual = round(row["flow_per_s"]*height*3.6, 1)
-        row["visual_kmh"] = visual
-        if row.get("flow_supported"):
-            return visual, "visual"
+    if height is not None:
+        if "flow_per_s" in row:
+            row["visual_kmh"] = round(row["flow_per_s"]*height*3.6, 1)
+            if row.get("flow_supported"):
+                return row["visual_kmh"], "visual"
+        fused = _fused_speed(rows, i, height)
+        if fused is not None:
+            return fused, "fused"
     return imu, "imu" if imu is not None else None
 
 
-def compare(rows, fixes, height=None):
+def compare(rows, fixes, height=None, *, span=None):
     """Compare only simultaneous readings. Never bridge missing fixes or feed GPS into detection."""
     gps = defaultdict(list)
     errors = defaultdict(list)
@@ -287,13 +338,16 @@ def compare(rows, fixes, height=None):
     for t, kmh in fixes:
         gps[(t-origin)//STEP].append(kmh)
     for i, row in enumerate(rows):
+        if span is not None and not span[0] <= row["t_ms"] < span[1]:
+            continue
         # A caller may compare the same trace again without fixes or height.
         row.pop("gps_kmh", None)
         row.pop("visual_kmh", None)
-        value, source = _gps_free(row, height)
+        value, source = _gps_free(rows, i, height)
         row.update(gps_free_kmh=value, gps_free_source=source)
-        if gps.get(i):
-            reference = float(np.median(gps[i]))
+        readings = gps.get((row["t_ms"]-origin)//STEP)
+        if readings:
+            reference = float(np.median(readings))
             row["gps_kmh"] = round(reference, 1)
             for name, key in ((row["status"], "imu_kmh"), ("visual", "visual_kmh"), ("gps_free", "gps_free_kmh")):
                 if row.get(key) is not None:
@@ -331,7 +385,9 @@ def report(cat, project, asset, visual=False, height=None):
     fixes = cat.db.execute(
         "SELECT t_ms,speed_kmh FROM archive_gps WHERE project=? AND asset_id=? AND speed_kmh IS NOT NULL "
         "AND (dop IS NULL OR dop<=5)", (project, asset))
-    comparison = compare(rows, fixes, height)
+    # Use the same neighbours for a trim as for the full recording. Only
+    # coincident GPS readings in the requested interval count in the report.
+    comparison = compare(series, fixes, height, span=(lo, hi))
     return dict(asset_id=asset, run=run["id"], input=run["input"], step_ms=STEP, height_m=height,
                 status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
                 note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "

@@ -38,7 +38,8 @@ def parser():
         ("recap", "List timecoded trip observations from the adaptive library pass"),
         ("audio", "Analyse sound and speech locally. Resume missing windows only"),
         ("feedback", "List or record project preferences by viewing time, shot, source range or tag"),
-        ("moments", "List jumps, impacts, strong forces, shouts and laughter found locally on import"),
+        ("moments", "List jumps, impacts, turns, strong forces, shouts and laughter found locally on import"),
+        ("speed", "Read a speed trace, compare with GPS and optionally measure ground motion"),
         ("multicam", "Find overlapping angles, align a pair or correct a camera clock"),
         ("music", "Find the tempo, bars and sections of a local music file"),
         ("vision", "Show or choose the service that looks at reduced images: Codex or Claude"),
@@ -117,11 +118,17 @@ def parser():
             sub.add_argument("--clear", action="store_true", help="Remove a manual assignment, label or clock correction")
         if name == "moments":
             from .moments import KINDS
-            sub.add_argument("--kind", choices=KINDS, action="append", default=[], help="Repeat for several kinds")
+            sub.add_argument("--kind", choices=(*KINDS, "fall"), action="append", default=[],
+                             help="Use fall for likely falls within impact results. Repeat for several kinds.")
             sub.add_argument("--asset", type=identifier)
             sub.add_argument("--limit", type=int, default=20)
             sub.add_argument("--update", action="store_true",
                              help="Compute missing results for footage imported with an earlier version")
+        if name == "speed":
+            sub.add_argument("--asset", required=True, type=identifier)
+            sub.add_argument("--visual", action="store_true",
+                             help="Measure ground motion locally and refine the recording's motion results")
+            sub.add_argument("--height-m", type=float, help="Camera height above ground for visual speed estimates")
         if name == "music":
             sub.add_argument("--track", required=True, help="File inside the data root, such as music/score.wav")
             sub.add_argument("--bpm", type=float, help="Known tempo, for example to choose half or double time")
@@ -258,6 +265,9 @@ def dispatch(cat, args):
         from . import moments
         done = dict(update=moments.update(cat, p, args.asset)) if args.update else {}
         return done | moments.search(cat, p, args.kind, args.asset, args.limit)
+    if cmd == "speed":
+        from . import speed
+        return speed.report(cat, p, args.asset, args.visual, args.height_m)
     if cmd == "music":
         from . import music
         grid = music.analyze(cat, args.track, args.bpm, args.beats_per_bar, args.first_downbeat)
@@ -421,6 +431,7 @@ def execute(args):
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")
                 or args.command == "feedback" and not args.action
                 or args.command == "moments" and not args.update
+                or args.command == "speed" and not args.visual
                 or args.command == "multicam" and args.action == "list"
                 or args.command == "published" and not args.edit
                 or args.command == "vision" and not args.use):

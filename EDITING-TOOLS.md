@@ -41,10 +41,12 @@ For a new film script, add "duck_db": 9 to lower the music by 9 dB during speech
 
 ## Moments found on import
 
-`index` and pilot `scan` measure new recordings locally. They read motion sensor data from Insta360 X4 `.insv` and GoPro MAX 5.6K `.360` originals and the sound of every recording. No images leave the computer and no visual analysis starts. Two hours of X4 footage took about 30 seconds on the test computer.
+`index` and pilot `scan` measure new recordings locally. They read motion sensor data from Insta360 X4 `.insv` and GoPro MAX 5.6K `.360` originals and the sound of every recording. No images leave the computer and no visual analysis starts.
 
 ```powershell
 & $cut --json moments --project $projectId --kind jump --limit 10
+& $cut --json moments --project $projectId --kind fall
+& $cut --json moments --project $projectId --kind turn
 & $cut --json moments --project $projectId --asset $assetId
 & $cut --json moments --project $projectId --update
 ```
@@ -53,24 +55,61 @@ The last command fills in results for footage imported with an earlier version. 
 
 | Kind | What it suggests | Saved measurements |
 |---|---|---|
-| `jump` | At least 0.18 s close to free fall | `air_s`, `landing_g`, rotation. `rise_m` assumes a landing at take-off height and `drop_m` a fall straight off an edge. |
-| `impact` | Two seconds of hard shaking, such as a fall, a collision or a dropped camera | `shake_g`, `peak_g`, `tumble` for a large rotation |
+| `jump` | At least 0.18 s close to free fall | `air_s`, `low_fraction`, `landing_g`, `landing_ms`, `landing_supported`, `near_fall` and rotation. `rise_m` assumes a landing at take-off height and `drop_m` a fall straight off an edge. |
+| `impact` | Hard shaking or a softer hit with evidence of a fall | `shake_g`, `peak_g`, `peak_ms`, `turn_deg`, `tumble`, `tilt_deg`, `compression`, `settled`, `fall_candidate` |
 | `g_force` | Sustained load, such as a compression, a banked corner or a deep turn. Vibration is averaged out. | `peak_g`, `peak_ms` |
-| `surge` | Strong horizontal acceleration: a launch, braking or a fast corner | `peak_g`, `speed_change_kmh` |
+| `surge` | Strong horizontal acceleration during a launch, braking or a fast corner | `peak_g`, `speed_change_kmh`, `impact_overlap` |
+| `turn` | A change of camera heading supported by lateral motion | `peak_ms`, `direction`, `heading_change_deg`, `imu_kmh`, `imu_error_kmh` |
 | `action` | The most energetic riding. Large snow clouds often fall here. | `score` |
 | `still` | At least four seconds with a steady camera | length |
 | `shout` | A loud, high-pitched sound or a shout identified by the sound model | `evidence`, `pitch_hz`, `above_db`, `model_score` when available |
 | `laughter` | Laughter according to the optional sound model from `setup.ps1 -Audio` | `model_score` |
 
 - All results are estimates. Look and listen before choosing a cut. A swinging pole can resemble air time, and a radio voice can resemble a shout.
-- A score of 1 is the detection threshold of that kind. Compare scores only within one kind. A list without `--kind` takes the best of each kind in turn.
-- Shout searches rank matches with both pitch and sound model evidence first, then model-only and pitch-only matches. Scores order results within each group. If the optional model fails to load, import reports `sound_model` in `failed` and continues with pitch alone. Run `moments --update` after repairing the model.
-- The sensor has no direction of travel. It cannot tell braking from acceleration or a corner, and it cannot measure speed, snow depth or snow quality. Turn rhythm and walking could not be recognised reliably in tests with real ski footage.
+- Compare scores within one kind and evidence group. Scores are ranking aids. A list without `--kind` takes the best of each kind in turn.
+- Use `--kind fall` to select `impact` rows with `fall_candidate`. Counts keep the original impact label. Check the lead-in and recovery. Large cumulative camera rotation (`tumble`) can come from repeated swings. The detector also checks the angle between averaged acceleration vectors before and after the shock. A soft hit or a camera that settles very still needs a sustained compression too. `tilt_deg` estimates this change of apparent vertical, which can include acceleration. `peak_ms` marks the strongest 40 ms load within the group. The first contact may occur earlier.
+- Jump ranking checks the integrated downward velocity change during flight (`air_dv_m_s`) and how much is recovered in the first 650 ms after it (`recovery_m_s`). A brief spike can satisfy `landing_supported` while providing little upward impulse. `jump_supported` requires both forms of evidence. A nearby fall or large speed loss reduces priority. Check `landing_ms` against the skis before cutting.
+- For jumps and impacts, `speed_trend` compares the approach and exit when both are measurable. A sharp slowdown can support a borderline fall with compression, rotation and tilt. Continued travel weakens a moderate tilt. `fall_support` ranks candidates. `speed_delta_kmh` is a signed difference of speed magnitudes. `horizontal_dv_kmh` at an impact is the magnitude of the change in the velocity vector over 1.5 s. A turn alone can produce a large vector change.
+- When available, `nearby_voice` in moment results lists model-supported shouts and laughter overlapping the three seconds following the landing or impact peak. An overlap is a cue for review. The detector cannot identify the speaker or determine the cause.
+- Shout searches favour agreement between pitch and the sound model, followed by model-only and pitch-only matches. Strong speech overlapping a pitch-only match sets `speech_overlap` and moves it to the last group. If the optional model fails to load, import reports `sound_model` in `failed` and continues with pitch alone. Run `moments --update` after repairing the model.
+- The motion detector works without GPS, a mount label or image analysis. It propagates the vertical with the gyroscope and uses a scalar Kalman gain to correct tilt from the accelerometer, giving quiet spans more weight. `speed_change_kmh` measures the magnitude of the integrated horizontal velocity change across one short surge. Even a constant-speed turn can produce a large value. Avoid interpreting impacts or pole swings as rider velocity. Absolute speed requires a separate reference. Never accumulate these values across a descent.
+- Without a speed reference the sensor cannot distinguish a steady glide from a stop. A single surge cannot establish braking. Keep the distinction between camera and skier motion, especially with a handheld pole.
 - Times use the original video clock. Sensor and sound events agreed within about two video frames in the X4 test recordings.
 - `recap --query jump` also returns matching sensor and sound moments in a separate `moments` list.
 - A new general analysis takes up to two extra samples per 36 seconds at jumps, impacts and voices. Shouts supported by both detectors come first. Pitch alone has the lowest priority. Cues less than 450 ms apart share one sample. Recordings analysed earlier keep their samples and need no new model calls.
 
-Results belong to the content of the recording, so other projects and edits reuse them. The `detections` table stores the origin of every run: recording hash, detector and version, measured signal, sound model, thresholds, analysed range and time. The `moments` table refers to it. A changed detector adds a new run and keeps the earlier one as history. See [the catalogue tables](USAGE.md#catalogue-tables).
+Results belong to the content of the recording, so other projects and edits reuse them. The `detections` table stores each run's recording hash, detector and version, input, model, thresholds, analysed range and time. The `moments` table refers to it. A changed detector adds a new run and keeps the earlier one as history. See [the catalogue tables](USAGE.md#catalogue-tables).
+
+### Speed and stops
+
+```powershell
+& $cut --json speed --project $projectId --asset $assetId
+& $cut --json speed --project $projectId --asset $assetId --visual
+& $cut --json speed --project $projectId --asset $assetId --height-m 1.8
+```
+
+Motion version 4 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
+
+The detector rotates acceleration into a common frame with the gyroscope. Nearby stops provide vertical references and provisional zero velocities. It integrates forward and backward and blends velocity vectors where estimates overlap. The estimate can continue for the whole recording.
+
+| Status | Evidence |
+|---|---|
+| `stop` | Probable rest, including at the start if supported |
+| `short` | Inertial estimate within six seconds of a stop |
+| `drift` | 6–12 s from a stop, transitioning to a local fit when supported |
+| `model` | Speed from the relationship between camera heading and horizontal acceleration over a moving window of up to 20 s |
+| `carried` | Interpolated between nearby estimates or held from the closest available one. Uncertainty grows with the gap |
+| `unknown` | Insufficient evidence to establish any velocity in the interval, or a severe shock. Speed is null |
+
+The local fit removes initial velocity and slowly varying tilt error. It estimates the angle between a camera axis and travel as well as a speed. This works best on a fixed mount with several bends. Straight paths, swinging poles and head turns make the result uncertain. `imu_error_kmh` is a heuristic uncertainty scale based on time from a stop, fit residual and available direction changes. It has no guaranteed coverage. The event classifier compares inertial speeds only when their combined uncertainty is at most half the approach speed.
+
+Use `delta_1s_kmh` and `delta_3s_kmh` for signed changes of estimated inertial speed over the preceding one or three seconds. Compare uncertainty at both ends. Deltas remain null across gaps. The `turn` detector checks a 1.6 s change of heading against the observed change of velocity. Search for left or right turns with `archive_moments`. Positive angles indicate left turns. The angle describes camera heading and can exceed the rider's actual change of course. Verify direction and timing in the picture.
+
+Use `--visual` on a full X4 or MAX recording for a local second pass. This renders a temporary stabilised downward preview and checks whether multiple patches of the ground move together. Motion in the image can veto a false stop. For a possible fall with an unclear trend, a wider view can supply relative scene motion (`scene_slowed` or `scene_carried`). The pass saves a new motion run shared across projects. Subsequent requests reuse it. No cloud model is involved.
+
+Optical flow is in camera heights per second. Supply `--height-m` with the measured camera height above ground for a visual speed estimate. You can change this assumption when reading the trace. Slope, variable pole height, airtime, spray and foreground objects can distort or hide motion. Check the picture before interpreting any value as rider speed.
+
+For each bin the report prefers a coincident GPS reading, then a height-based visual estimate, then inertial speed. Missing readings stay null. GPS comes from the current unambiguous MAX or GPX match, excludes reported DOP above 5 and never enters detection. `gps_comparison` gives the sample count and mean absolute error in km/h for each available estimate on overlapping bins only. Inspect the coverage as well as the error. No coordinates are returned.
 
 **To support another camera,** add a reader to `READERS` in `src/sisucutai/motion.py`. A reader receives the asset and configuration. It returns acceleration in g and angular velocity in rad/s on a 1 kHz grid, with times in milliseconds from the first video frame. The detectors need no changes. Test the reader with real files, including the clock offset. The X4 and MAX readers have been checked with camera originals. The MAX checks used a non-skiing recording and synthetic events.
 

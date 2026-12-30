@@ -39,7 +39,8 @@ Source intervals use integer milliseconds from the start of the recording, inclu
 | `archive_camera_clips` | All source columns plus `camera_id, camera_label, camera_source, detected_id, camera_model, camera_time, created, camera_day, clock_time, clock_basis, offset_ms, origin_ms`. One row per membership. Unknown IDs and clocks stay NULL. Compare origins only within a common clock basis. |
 | `archive_multicam` | `project, asset_a, asset_b, camera_a, camera_b, status, method, score, clock_lag_ms, lag_ms, offset_a_ms, offset_b_ms, a_start_ms, a_end_ms, b_start_ms, b_end_ms, overlap_ms`. One unordered pair per project. Includes rejected and inactive links. See [angle lookup and clock correction](MULTICAM.md). |
 | `archive_recordings` | `sha256, project, asset_id, kind, duration_ms, creation_time, camera_time, time_source, camera_model, width, height, frame_rate, has_audio, has_gps, latitude, longitude, altitude_m, location_source`. One row per original. |
-| `archive_moments` | `project, asset_id, sha256, kind, start_ms, end_ms, score, air_s, landing_g, peak_g, tumble, pitch_hz, model_score, details, detector, version, run_id, published`. The latest detector run covering each source range. Identical hits collapse across projects. Compare scores within one kind. `details` contains other measurements and evidence as JSON. |
+| `archive_moments` | `project, asset_id, sha256, kind, start_ms, end_ms, score, air_s, landing_g, peak_g, tumble, pitch_hz, model_score, details, detector, version, run_id, published, peak_ms, tilt_deg, fall_candidate, landing_ms, landing_supported, near_fall, speech_overlap, jump_supported, fall_support, speed_trend, speed_delta_kmh, direction, heading_change_deg`. The latest detector run covering each source range. Identical hits collapse across projects. Compare scores within one kind. `details` contains other measurements and evidence as JSON. |
+| `archive_speed` | `project, asset_id, sha256, run_id, version, input, t_ms, imu_kmh, status, flow_per_s, imu_error_kmh, delta_1s_kmh, delta_3s_kmh, heading_change_deg`. One row per full 200 ms bin of the latest motion trace within a project range. The timestamp is the bin centre. Optional ground flow uses camera heights per second. See [speed and stops](../EDITING-TOOLS.md#speed-and-stops). |
 | `archive_observations` | `project, asset_id, sha256, time_ms, activity, mount, setting, subject, cue, tags, view, value, confidence, spray, depth, analysis, published`. One sample per source time and analysis mode (adaptive, legacy, dense or pilot). Tags are a JSON array. Adaptive observations include saved corrections. |
 | `archive_speech` | `project, asset_id, sha256, start_ms, end_ms, kind, text, language, confidence, published`. Cached speech (`speech`) and sound labels (`events`). Missing analysis can mean no rows. |
 | `archive_published` | `project, edit, revision, title, date, shot_id, asset_id, sha256, start_ms, end_ms, source_project`. One source interval per published shot. `project` owns the edit. |
@@ -56,6 +57,44 @@ WHERE s.project = 'weekend' AND m.kind = 'jump'
   AND m.start_ms >= s.start_ms AND m.end_ms <= s.end_ms
 ORDER BY m.air_s DESC, s.asset_id, m.start_ms
 LIMIT 10
+```
+
+### Review possible falls
+
+Run `moments --project ID --update` for older detectors. This appends local detector runs and keeps the original visual observations. New fields are NULL on older rows. A camera impact can happen while the wearer stays upright. Inspect frames before and after the [sensor peak](../EDITING-TOOLS.md#moments-found-on-import).
+
+```sql
+SELECT project, asset_id, peak_ms, tilt_deg, peak_g, fall_support, speed_trend, speed_delta_kmh,
+       details ->> 'settled' AS settled
+FROM archive_moments
+WHERE kind = 'impact' AND fall_candidate = 1
+ORDER BY settled, score DESC;
+```
+
+### Check speed coverage before interpreting estimates
+
+```sql
+SELECT project, asset_id, status, round(count(*) * 0.2, 1) AS seconds,
+       round(avg(imu_kmh), 1) AS mean_kmh, count(flow_per_s) AS optical_samples
+FROM archive_speed
+GROUP BY project, asset_id, status
+ORDER BY project, asset_id, status;
+```
+
+Speed traces are JSON documents in `records` with category `speed` keyed by the motion detection ID. A new motion run and its trace commit together. Historical traces stay available by run ID. GPS comparisons are computed when reading the trace so that a later clock or GPX correction takes effect immediately.
+
+### Find right turns and inspect speed changes
+
+```sql
+WITH speeds AS MATERIALIZED (
+    SELECT project, asset_id, run_id, t_ms, imu_kmh, imu_error_kmh, delta_1s_kmh, delta_3s_kmh
+    FROM archive_speed WHERE heading_change_deg IS NOT NULL
+)
+SELECT m.project, m.asset_id, m.peak_ms, m.heading_change_deg,
+       s.imu_kmh, s.imu_error_kmh, s.delta_1s_kmh, s.delta_3s_kmh
+FROM archive_moments m JOIN speeds s USING (project, asset_id, run_id)
+WHERE m.kind='turn' AND m.direction='right' AND s.t_ms=m.peak_ms
+ORDER BY abs(m.heading_change_deg) DESC;
 ```
 
 ### Find jumps followed by laughter within five seconds

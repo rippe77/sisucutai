@@ -15,13 +15,13 @@ from . import audio, motion, published, voices
 from .core import ScoutError, encode, require
 from .inventory import file_hash
 
-KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter")
+KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter", "turn")
 WORDS = {"jump": "jump", "jumps": "jump", "jumping": "jump", "airborne": "jump",
-         "fall": "impact", "falls": "impact", "crash": "impact", "crashes": "impact", "impact": "impact",
+         "fall": "fall", "falls": "fall", "crash": "fall", "crashes": "fall", "impact": "impact",
          "shout": "shout", "shouting": "shout", "whoop": "shout", "scream": "shout", "yell": "shout",
          "laugh": "laughter", "laughing": "laughter", "laughter": "laughter",
          "braking": "surge", "brake": "surge", "acceleration": "surge", "deceleration": "surge",
-         "compression": "g_force"}
+         "compression": "g_force", "turn": "turn", "turns": "turn", "turning": "turn"}
 WORKERS = 4
 MIN_CUE_GAP_MS = 450
 
@@ -45,7 +45,7 @@ def current(cat, a, detector, model=""):
                 and (run["model"] or not model))
 
 
-def save(cat, a, detector, signal, found, model="", span=None):
+def save(cat, a, detector, signal, found, model="", span=None, series=None):
     code = DETECTORS[detector]
     cat.db.execute("BEGIN IMMEDIATE")
     try:
@@ -57,6 +57,8 @@ def save(cat, a, detector, signal, found, model="", span=None):
             "INSERT INTO moments(detection,kind,start_ms,end_ms,score,details) VALUES(?,?,?,?,?,?)",
             [(run, e["kind"], e["start_ms"], e["end_ms"], e["score"],
               encode({k: v for k, v in e.items() if k not in ("kind", "start_ms", "end_ms", "score")})) for e in found])
+        if series is not None:
+            cat.put("speed", str(run), series)
         cat.db.commit()
     except BaseException:
         cat.db.rollback()
@@ -70,6 +72,24 @@ def sound_model(cfg):
     model = audio.LocalModels(cfg, "events")
     model.scores(np.zeros(audio.RATE, np.float32))  # Load once before the worker threads share it.
     return model, "yamnet "+file_hash(model.sounds/"yamnet.onnx")[:16]
+
+
+def _update_motion(cat, a, samples):
+    """Reuse an earlier opt-in visual pass without opening the video again."""
+    signal = f"{samples.source} motion sensor" if samples else "no motion sensor data"
+    model = ""
+    options = {}
+    previous = latest(cat, a, "motion")
+    if samples and previous and previous["model"] == "ground":
+        from .speed import STEP
+        trace = cat.get("speed", str(previous["id"]), [])
+        optical = {r["t_ms"]//STEP: r["flow_per_s"] for r in trace if "flow_per_s" in r}
+        scenes = {(e["start_ms"], e["end_ms"]): (e["scene_before_px"], e["scene_after_px"])
+                  for e in events(cat, a) if "scene_before_px" in e}
+        options = dict(optical=optical, surroundings=lambda h: scenes.get((h["start_ms"], h["end_ms"])))
+        signal, model = previous["input"], previous["model"]
+    found, series = motion.analyze(samples, a["duration_ms"], **options) if samples else ([], [])
+    save(cat, a, "motion", signal, found, model, span=(0, a["duration_ms"]), series=series)
 
 
 def update(cat, project, asset=None, tick=None):
@@ -105,12 +125,7 @@ def update(cat, project, asset=None, tick=None):
                 continue
             try:
                 samples = motion.read(a, cat.cfg)
-                found = motion.detect(samples) if samples else []
-                # The impact and action windows can outlast a very short recording.
-                for event in found:
-                    event["end_ms"] = min(event["end_ms"], a["duration_ms"])
-                save(cat, a, "motion", f"{samples.source} motion sensor" if samples else "no motion sensor data",
-                     found, span=(0, a["duration_ms"]))
+                _update_motion(cat, a, samples)
                 computed["motion"] += 1
             except Exception as exc:  # An unknown trailer must not stop the import.
                 problem(a, "motion", exc)
@@ -164,15 +179,36 @@ def events(cat, a):
                     for kind, start, end, score, details in cat.db.execute(
                         "SELECT kind, start_ms, end_ms, score, details FROM moments "
                         "WHERE detection=? AND start_ms<? AND end_ms>?", (run["id"], hi, lo))]
+    # Join at read time so installing the optional model never invalidates motion runs.
+    voices_found = [e for e in out if "sound_model" in e.get("evidence", [])]
+    for event in out:
+        if event["kind"] in ("impact", "jump"):
+            anchor = event.get("peak_ms", event.get("landing_ms", event["end_ms"]))
+            nearby = sorted({v["kind"] for v in voices_found
+                             if v["end_ms"] > max(anchor, lo) and v["start_ms"] < min(anchor+3000, hi)})
+            if nearby:
+                event["nearby_voice"] = nearby
     return sorted(out, key=lambda e: (e["start_ms"], e["kind"]))
 
 
 def priority(event):
-    """Prefer corroborated shouts. A loud pitched sound alone can be radio speech or a whistle."""
+    """Rank the best corroborated moments first, keeping weaker candidates searchable."""
     evidence = event.get("evidence", [])
+    score = -event["score"]
+    if event.get("fall_candidate"):
+        if event.get("fall_support") == "strong":
+            return -1, score
+        return (1 if event.get("settled") or event.get("fall_support") == "weak" else 0), score
+    if event["kind"] == "jump":
+        if event.get("near_fall") or not event.get("jump_supported", event.get("landing_supported", True)):
+            return 2, score
+        if event.get("speed_trend") == "carried":
+            return 0, score
     if event["kind"] == "shout" and "pitch" in evidence:
-        return (0 if "sound_model" in evidence else 2), -event["score"]
-    return 1, -event["score"]
+        if "sound_model" in evidence:
+            return 0, score
+        return (3 if event.get("speech_overlap") else 2), score
+    return 1, score
 
 
 def search(cat, project, kinds=(), asset=None, limit=20):
@@ -193,7 +229,7 @@ def search(cat, project, kinds=(), asset=None, limit=20):
         pending += (a["kind"] in motion.READERS and not current(cat, a, "motion") or
                     bool(a.get("audio")) and not current(cat, a, "voices", installed))
         for e in events(cat, a):
-            if not kinds or e["kind"] in kinds:
+            if not kinds or e["kind"] in kinds or ("fall" in kinds and e.get("fall_candidate")):
                 names = published.names(used, a, e["start_ms"], e["end_ms"])
                 rows.append(dict(e, asset_id=a["asset_id"], number=number,
                                  **({"published_in": names} if names else {})))
@@ -220,7 +256,9 @@ def cues(cat, a, limit=2):
     for e in sorted(events(cat, a), key=priority):
         if e["kind"] not in ("jump", "impact", "shout", "laughter"):
             continue
-        t = (max(lo, e["start_ms"])+min(hi, e["end_ms"]))//2
+        t = e.get("peak_ms")
+        if t is None or not lo <= t < hi:
+            t = (max(lo, e["start_ms"])+min(hi, e["end_ms"]))//2
         block = (t-lo)//36000
         # A shout and a laugh can describe the same sound. The visual pass skips samples this close.
         if blocks[block] < limit and all(abs(t-other) >= MIN_CUE_GAP_MS for other in picked):

@@ -7,13 +7,14 @@ import numpy as np
 
 from . import audio
 
-VERSION = "1"
+VERSION = "2"
 RATE = audio.RATE
 SIZE, HOP = 1024, 640
 CHUNK_MS = 60000
 LOW, HIGH = 100, 1100  # Search low voices too, so that an overtone is not mistaken for a high voice.
 # Saved with every result, like the motion settings.
-SETTINGS = dict(shout_hz=280, shout_above_db=10, periodicity=.6, laughter_score=.12, shout_score=.15)
+SETTINGS = dict(shout_hz=280, shout_above_db=10, periodicity=.6, laughter_score=.12, shout_score=.15,
+                speech_score=.7)
 TAPER = np.fft.irfft(np.abs(np.fft.rfft(np.hanning(SIZE), 2*SIZE))**2)[:SIZE]
 
 
@@ -92,7 +93,7 @@ def classify(scores, offset):
     return out
 
 
-def combine(events, labelled):
+def combine(events, labelled, speech=()):
     """Attach model scores to the matching shouts. Keep separate labels as their own events."""
     for item in labelled:
         same = [e for e in events if e["kind"] == item["kind"] == "shout" and
@@ -104,18 +105,25 @@ def combine(events, labelled):
         if not same:
             floor = SETTINGS["laughter_score" if item["kind"] == "laughter" else "shout_score"]
             events.append(dict(item, score=round(item["model_score"]/floor, 2)))
+    for event in events:
+        if event["kind"] == "shout" and event.get("evidence") == ["pitch"]:
+            # Speech is a broad class and can overlap a real shout. Keep the candidate.
+            if any(t < event["end_ms"] and event["start_ms"] < t+960 for t in speech):
+                event["speech_overlap"] = True
     return sorted(events, key=lambda e: (e["start_ms"], e["kind"]))
 
 
 def analyze(cfg, asset, model=None):
     lo, hi = asset["range"]
-    rows, labelled = [], []
+    rows, labelled, speech = [], [], []
     # Whole steps per block keep the 40 ms grid continuous.
     for start in range(lo, hi, CHUNK_MS):
         end = min(hi, start+CHUNK_MS+(SIZE-HOP)*1000//RATE)
         samples = audio.decode(cfg, asset, start, end)
         rows.append(measure(samples)[:CHUNK_MS*RATE//HOP//1000])
         if model and len(samples) >= RATE and np.abs(samples).max() > .001:
-            labelled += [dict(e, end_ms=min(hi, e["end_ms"])) for e in classify(model.scores(clean(samples)), start)
+            scores = model.scores(clean(samples))
+            speech.extend(start+480*i for i in np.flatnonzero(scores[:, 0] >= SETTINGS["speech_score"]).tolist())
+            labelled += [dict(e, end_ms=min(hi, e["end_ms"])) for e in classify(scores, start)
                          if e["start_ms"] < min(hi, start+CHUNK_MS)]
-    return combine(detect(np.concatenate(rows), lo), labelled)
+    return combine(detect(np.concatenate(rows), lo), labelled, speech)

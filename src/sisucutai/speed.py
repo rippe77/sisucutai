@@ -1,0 +1,319 @@
+"""Inertial speed, uncertainty and turns on the video clock."""
+from collections import Counter, defaultdict
+
+import numpy as np
+
+from .core import require
+
+STEP = 200
+G = 9.80665
+SETTINGS = dict(speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
+                coast_kmh=6., max_drift_ms=12000, reliable_ms=6000, flow_stop=.18, turn_min_deg=15)
+
+
+def _world(s):
+    """Integrate gyro rotations between 5 ms sample centres, retaining sustained acceleration.
+
+    Use a parallel prefix product of Rodrigues rotations. The resulting frame has
+    arbitrary tilt. Each quiet interval supplies its own gravity reference below.
+    """
+    n = len(s.t)//5
+    a, w = (v[:n*5].reshape(n, 5, 3).mean(axis=1, dtype=float) for v in (s.accel, s.gyro))
+    v = np.zeros_like(w)
+    v[1:] = (w[1:]+w[:-1])*.0025
+    x, y, z = v.T
+    zero = np.zeros(n)
+    k = np.stack([zero, -z, y, z, zero, -x, -y, x, zero], axis=1).reshape(n, 3, 3)
+    angle = np.linalg.norm(v, axis=1)[:, None, None]/np.pi
+    rotations = np.eye(3)+np.sinc(angle)*k+.5*np.sinc(angle*.5)**2*(k@k)
+    width = 1
+    while width < n:
+        groups, tail = divmod(n, 2*width)
+        if groups:
+            block = rotations[:n-tail].reshape(groups, 2*width, 3, 3)
+            block[:, width:] = block[:, width-1:width] @ block[:, width:]
+        if tail > width:
+            j = n-tail+width
+            rotations[j:] = rotations[j-1] @ rotations[j:]
+        width *= 2
+    n = len(s.t)//STEP
+    size = STEP//5
+    world = (rotations @ a[:, :, None])[:, :, 0]
+    return (world[:n*size].reshape(n, size, 3).mean(axis=1),
+            rotations[:n*size].reshape(n, size, 3, 3).mean(axis=1))
+
+
+def _integrate(accel, gravity):
+    """Horizontal velocity in km/h, starting at rest. Both inputs use the same inertial axes."""
+    up = gravity / max(1e-6, np.linalg.norm(gravity))
+    horizontal = accel - (accel @ up)[:, None]*up
+    return (horizontal.cumsum(axis=0)-.5*horizontal)*(G*3.6*STEP/1000)
+
+
+def _stops(a, rms, rate, blocked, flow):
+    from .motion import runs
+    quiet = (rms < SETTINGS["stop_rms_g"]) & (rate < SETTINGS["stop_rad_s"]) & ~blocked
+    # A horizontal push can have almost unit load. Split quiet runs at changes
+    # of direction in the inertial frame, even when the camera also turns.
+    change = np.linalg.norm(np.diff(a, axis=0), axis=1) > SETTINGS["stop_step_g"]
+    quiet[:-1] &= ~change
+    quiet[1:] &= ~change
+    # A stabilised view can veto a smooth glide, or corroborate rest while the wearer looks around.
+    visible = np.isfinite(flow)
+    quiet[visible] = ((flow < SETTINGS["flow_stop"]) & (rms < .12) & (rate < .65) & ~blocked)[visible]
+    # Tolerate one noisy bin inside an otherwise quiet interval.
+    quiet[1:-1] |= quiet[:-2] & quiet[2:] & ~blocked[1:-1] & ~visible[1:-1]
+    result = []
+    for i, j in runs(quiet):
+        if (j-i)*STEP < SETTINGS["stop_ms"]:
+            continue
+        if result and not visible[i:j].any():
+            # A push followed by a smooth glide looks quiet too. Keep integrating
+            # when the preceding stop predicts substantial speed and no braking.
+            last, end = result[-1]
+            if (i-end)*STEP <= SETTINGS["max_drift_ms"] and not blocked[end:i].any():
+                gravity = a[max(last, end-10):end].mean(0)
+                if np.linalg.norm(a[i:min(j, i+4)].mean(0)-gravity) > SETTINGS["stop_step_g"]:
+                    continue
+                v = _integrate(a[end:i], gravity)
+                speed = np.linalg.norm(v, axis=1)
+                if speed[-1] > SETTINGS["coast_kmh"] and speed[-1] > .75*speed.max():
+                    continue
+        result.append((i, j))
+    return result
+
+
+def _fit(a, axes, k):
+    """Fit a constant camera-to-travel angle and a local speed from changes of heading."""
+    up = a.mean(0)
+    up /= max(float(np.linalg.norm(up)), 1e-6)
+    x = np.cross(up, np.eye(3)[np.argmin(abs(up))])
+    x /= max(float(np.linalg.norm(x)), 1e-6)
+    plane = x+1j*np.cross(up, x)
+    velocity = (a.cumsum(axis=0)-.5*a) @ plane*(G*3.6*STEP/1000)
+    facing = np.einsum("ijk,j->ik", axes, plane)
+    heading = facing[:, np.argmax(np.mean(abs(facing), axis=0))]
+    heading = heading/np.maximum(abs(heading), .01)
+    # Smooth quick handlebar and head movements before fitting the direction of travel.
+    n = len(heading)
+    heading = np.convolve(np.pad(heading, 2, mode="edge"), np.ones(5)/5, mode="valid")
+    heading = heading/np.maximum(abs(heading), .01)
+    # Quadratic nuisance terms absorb initial velocity, tilt error and steady gyro drift.
+    design = np.vander(np.linspace(-1, 1, n), 3)
+    y = np.column_stack((velocity, heading))
+    residual = y-design@np.linalg.lstsq(design, y, rcond=None)[0]
+    v, h = residual.T
+    power = float(np.mean(abs(h)**2))
+    z = np.mean(v*h.conj())/max(power, .00001)
+    noise = np.sqrt(np.mean(abs(v-z*h)**2))
+    gain = np.sqrt(power)
+    ratio = noise/max(np.std(v), .01)
+    j = slice(max(k-2,0),k+3)
+    estimate = np.mean((v+z*(heading-h))[j])
+    uncertainty = 3+noise*.45/max(gain, .01)+abs(estimate-z*heading[k])*.5
+    i0, i1 = max(0,k-4), min(n-1,k+4)
+    turn = np.angle(heading[i1]*heading[i0].conjugate())
+    delta = v[i1]-v[i0]
+    expected = z*(h[i1]-h[i0])
+    diff = abs(delta-expected)
+    # Small heading excursions leave the velocity poorly constrained.
+    uncertainty += max(0., .03-gain)*350
+    accelerating = np.linalg.norm(np.std(a[max(0, k-8):k+9], axis=0)) > .01
+    observable = accelerating and gain >= .005 and np.std(v) >= .1 and ratio < .98 and abs(estimate) <= 120
+    supported = (gain >= .03 and ratio < .9 and abs(delta) >= 3 and diff <= .8*abs(expected)
+                 and abs(estimate) >= 6 and i1-i0 == 8)
+    return (abs(estimate) if observable else np.nan, uncertainty,
+            float(np.degrees(turn)) if observable and supported else 0.)
+
+
+def _extend(accel, axes, shock, status, value, age):
+    """Continue through long gaps with local fits. Never integrate tilt error for a whole descent."""
+    from .motion import runs
+    error = 1.+(.22*age)**2
+    angles = np.zeros(len(value))
+    for lo, hi in runs(~shock):
+        if hi-lo < 2:
+            continue
+        model = np.full(hi-lo, np.nan)
+        uncertainty = np.full(hi-lo, np.nan)
+        for i in range(lo, hi):
+            a, b = max(lo, i-50), min(hi, i+50)
+            if b-a >= 20 and status[i] != "stop":
+                model[i-lo], uncertainty[i-lo], angles[i] = _fit(accel[a:b], axes[a:b], i-a)
+        section = slice(lo, hi)
+        v, label, err = value[section], status[section], error[section]
+        # Fade out the one-sided integral as its drift builds up. A model
+        # without enough heading evidence must not displace a nearby anchor.
+        fit = np.isfinite(model) & ((label == "unknown") | ((label == "drift") & (model > uncertainty)))
+        weight = np.clip((age[section][fit]-6)/6, 0, 1)
+        v[fit] = np.nan_to_num(v[fit])*(1-weight)+model[fit]*weight
+        err[fit] = err[fit]*(1-weight)+uncertainty[fit]*weight
+        label[fit & (label == "unknown")] = "model"
+        known = np.flatnonzero(np.isfinite(v))
+        missing = np.flatnonzero(~np.isfinite(v))
+        if not len(missing) or not len(known):
+            continue
+        v[missing] = np.interp(missing, known, v[known])
+        # A long straight glide may offer no new constraint. Retain the
+        # speed but increase its uncertainty with distance from a reference.
+        nearest = np.searchsorted(known, missing)
+        left = known[np.maximum(0, nearest-1)]
+        right = known[np.minimum(len(known)-1, nearest)]
+        gap = np.minimum(abs(left-missing), abs(right-missing))*STEP/1000
+        err[missing] = np.interp(missing, known, err[known])+gap
+        label[missing] = "carried"
+    return error, angles
+
+
+def turns(series):
+    """Keep distinct direction changes with matching yaw and lateral impulse."""
+    from .motion import runs
+    out = []
+    angles = np.array([r.get("heading_change_deg", 0.) for r in series])
+    for sign, direction in ((1, "left"), (-1, "right")):
+        for i, j in runs(angles*sign >= SETTINGS["turn_min_deg"]):
+            if j-i < 2:
+                continue
+            row = max(series[i:j], key=lambda r: abs(r["heading_change_deg"]))
+            t = row["t_ms"]
+            angle = row["heading_change_deg"]
+            out.append(dict(kind="turn", start_ms=t-800, end_ms=t+800, peak_ms=t, direction=direction,
+                            heading_change_deg=angle, imu_kmh=row["imu_kmh"], imu_error_kmh=row["imu_error_kmh"],
+                            score=round(abs(angle)/SETTINGS["turn_min_deg"], 2)))
+    return out
+
+
+def estimate(s, load, air, hits, optical=None):
+    """One local estimate per 200 ms. Leave unsupported speeds unknown and retain the evidence."""
+    from .motion import runs
+    n = len(s.t)//STEP
+    if not n:
+        return []
+    t = s.t[:n*STEP:STEP].astype(int)+STEP//2
+    accel, axes = _world(s)
+    rms = np.sqrt(((load[:n*STEP]-1)**2).reshape(n, STEP).mean(axis=1))
+    rate = np.linalg.norm(s.gyro[:n*STEP], axis=1).reshape(n, STEP).mean(axis=1)
+    blocked = np.zeros(n, bool)
+    for e in air+hits:
+        blocked |= (t >= e["start_ms"]-STEP) & (t < e.get("landing_ms", e["end_ms"])+2*STEP)
+    # A violent spin or a shock can corrupt the attitude estimate. Restart on the other side.
+    shock = (rms > 4) | (rate > 6)
+    flow = np.array([(optical or {}).get(int(x//STEP), np.nan) for x in t])
+    stops = _stops(accel, rms, rate, blocked | shock, flow)
+    status = np.full(n, "unknown", object)
+    value = np.full(n, np.nan)
+    for i, j in stops:
+        value[i:j], status[i:j] = 0., "stop"
+    limit = SETTINGS["max_drift_ms"]//STEP
+    age = np.full(n, 12.)
+    age[status == "stop"] = 0.
+    for i, j in runs(np.isnan(value) & ~shock):
+        left = i > 0 and status[i-1] == "stop"
+        right = j < n and status[j] == "stop"
+        if not (left or right):
+            continue
+        # Integrate in both directions. Crossfade the two velocity vectors only
+        # where both endpoints are close enough to constrain accumulated bias.
+        total = np.zeros((j-i, 3))
+        weights = np.zeros(j-i)
+        distance = np.full(j-i, limit+1)
+        for forward in (True, False):
+            if not (left if forward else right):
+                continue
+            edge = slice(max(0, i-10), i) if forward else slice(j, j+10)
+            up = accel[edge][status[edge] == "stop"].mean(0)
+            m = min(limit, j-i)
+            dest = slice(0, m) if forward else slice(-m, None)
+            v = _integrate(accel[i:i+m] if forward else -accel[j-m:j][::-1], up)
+            if not forward:
+                v = v[::-1]
+            d = np.arange(1, m+1) if forward else np.arange(m, 0, -1)
+            w = (limit+1-d)/d
+            total[dest] += v*w[:, None]
+            weights[dest] += w
+            distance[dest] = np.minimum(distance[dest], d)
+        good = weights > 0
+        speed = np.linalg.norm(total[good], axis=1)/weights[good]
+        value[i:j][good] = speed
+        age[i:j][good] = distance[good]*STEP/1000
+        status[i:j][good] = np.where(distance[good]*STEP <= SETTINGS["reliable_ms"], "short", "drift")
+    error, angles = _extend(accel, axes, shock, status, value, age)
+    rows = []
+    for i, (ms, v, state, f) in enumerate(zip(t, value, status, flow)):
+        imu = round(float(v), 1) if np.isfinite(v) else None
+        row = dict(t_ms=int(ms), imu_kmh=imu, status=state,
+                   imu_error_kmh=round(float(error[i]), 1) if imu is not None else None)
+        for seconds in (1, 3):
+            j = i-seconds*1000//STEP
+            if j >= 0 and np.isfinite(value[j:i+1]).all():
+                row[f"delta_{seconds}s_kmh"] = round(float(v-value[j]), 1)
+        if (not blocked[i] and SETTINGS["turn_min_deg"] <= abs(angles[i]) < 150
+                and imu is not None and imu >= max(6, .8*error[i])
+                and (abs(angles[i]) < 90 or imu >= 12)):
+            row["heading_change_deg"] = round(float(angles[i]), 1)
+        if np.isfinite(f):
+            row["flow_per_s"] = round(float(f), 3)
+        rows.append(row)
+    return rows
+
+
+def compare(rows, fixes, height=None):
+    """Compare only simultaneous readings. Never bridge missing fixes or feed GPS into detection."""
+    gps = defaultdict(list)
+    errors = defaultdict(list)
+    if not rows:
+        return {}
+    origin = rows[0]["t_ms"]-STEP//2
+    for t, kmh in fixes:
+        gps[(t-origin)//STEP].append(kmh)
+    for i, row in enumerate(rows):
+        if height is not None and "flow_per_s" in row:
+            row["visual_kmh"] = round(row["flow_per_s"]*height*3.6, 1)
+        if gps.get(i):
+            reference = float(np.median(gps[i]))
+            row["gps_kmh"] = round(reference, 1)
+            for name, key in ((row["status"], "imu_kmh"), ("visual", "visual_kmh")):
+                if row.get(key) is not None:
+                    errors[name].append(abs(row[key]-reference))
+        for key in ("gps_kmh", "visual_kmh", "imu_kmh"):
+            if row.get(key) is not None:
+                row.update(speed_kmh=row[key], source=key[:-4])
+                break
+        else:
+            row.update(speed_kmh=None, source=None)
+    return {k: dict(samples=len(v), mae_kmh=round(float(np.mean(v)), 2)) for k, v in errors.items()}
+
+
+def report(cat, project, asset, visual=False, height=None):
+    from . import archive, ground, moments, motion
+    inv = cat.get("manifest", project)
+    require(inv and asset in inv["assets"], "Unknown recording or inventory.")
+    require(height is None or 0 < height <= 10, "Choose a camera height above 0 and up to 10 metres.")
+    a = inv["assets"][asset]
+    run = moments.latest(cat, a, "motion")
+    if visual and not (moments.current(cat, a, "motion") and run["model"] == "ground"):
+        cat.check_media(project, [a])
+        samples = motion.read(a, cat.cfg)
+        require(samples is not None, "No supported motion samples on this recording.")
+        optical = ground.scan(cat.cfg, a)
+        found, series = motion.analyze(samples, a["duration_ms"], optical=optical,
+                                       surroundings=lambda hit: ground.surroundings(cat.cfg, a, hit))
+        require(optical or any("scene_before_px" in e for e in found), "No reliable image motion in this recording.")
+        moments.save(cat, a, "motion", samples.source+" motion sensor and ground flow", found,
+                     model="ground", series=series)
+        run = moments.latest(cat, a, "motion")
+    require(run and moments.current(cat, a, "motion"), "Run moments --update for this recording first.")
+    series = cat.get("speed", str(run["id"]), [])
+    lo, hi = a["range"]
+    rows = [r for r in series if lo <= r["t_ms"] < hi]
+    require(rows, "No speed samples in this interval.")
+    archive.install_views(cat.db)
+    fixes = cat.db.execute(
+        "SELECT t_ms,speed_kmh FROM archive_gps WHERE project=? AND asset_id=? AND speed_kmh IS NOT NULL "
+        "AND (dop IS NULL OR dop<=5)", (project, asset))
+    comparison = compare(rows, fixes, height)
+    return dict(asset_id=asset, run=run["id"], input=run["input"], step_ms=STEP, height_m=height,
+                status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
+                note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "
+                     "Deltas are signed changes of inertial speed. "
+                     "Visual speed assumes level ground and constant camera height.", items=rows)

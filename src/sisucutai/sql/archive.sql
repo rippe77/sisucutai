@@ -139,22 +139,44 @@ FROM records r, json_each(r.body) f, json_each(f.value, '$.shots') s
 WHERE r.category='published';
 
 CREATE TEMP VIEW archive_moments AS
-WITH candidates AS (
-    SELECT s.project,s.asset_id,s.sha256,m.kind,m.start_ms,m.end_ms,m.score,m.details,
-           d.detector,d.version,d.id run_id,
-           row_number() OVER (PARTITION BY s.sha256,m.kind,m.start_ms,m.end_ms
-                              ORDER BY s.end_ms-s.start_ms DESC, s.project) rn
-    FROM archive_sources s
-    JOIN detections d ON d.content=s.sha256 AND d.id=(
+-- Resolve the latest runs once per recording before filtering by kind.
+-- Starting from a common kind can repeatedly expand the whole manifest.
+WITH current_runs AS MATERIALIZED (
+    SELECT s.project,s.asset_id,s.sha256,s.start_ms,s.end_ms,d.id,d.detector,d.version
+    FROM archive_sources s JOIN detections d ON d.content=s.sha256 AND d.id=(
         SELECT max(v.id) FROM detections v
         WHERE v.content=s.sha256 AND v.detector=d.detector AND v.start_ms<=s.start_ms AND v.end_ms>=s.end_ms)
-    JOIN moments m ON m.detection=d.id AND m.start_ms<s.end_ms AND m.end_ms>s.start_ms
+), candidates AS (
+    SELECT s.project,s.asset_id,s.sha256,m.kind,m.start_ms,m.end_ms,m.score,m.details,
+           s.detector,s.version,s.id run_id,
+           row_number() OVER (PARTITION BY s.sha256,m.kind,m.start_ms,m.end_ms
+                              ORDER BY s.end_ms-s.start_ms DESC, s.project) rn
+    FROM current_runs s JOIN moments m ON m.detection=s.id AND m.start_ms<s.end_ms AND m.end_ms>s.start_ms
 )
 SELECT project,asset_id,sha256,kind,start_ms,end_ms,score,
        details ->> 'air_s' air_s, details ->> 'landing_g' landing_g, details ->> 'peak_g' peak_g,
        details ->> 'tumble' tumble, details ->> 'pitch_hz' pitch_hz, details ->> 'model_score' model_score,
-       details,detector,version,run_id, was_published(sha256,asset_id,start_ms,end_ms) published
+       details,detector,version,run_id, was_published(sha256,asset_id,start_ms,end_ms) published,
+       details ->> 'peak_ms' peak_ms, details ->> 'tilt_deg' tilt_deg, details ->> 'fall_candidate' fall_candidate,
+       details ->> 'landing_ms' landing_ms, details ->> 'landing_supported' landing_supported,
+       details ->> 'near_fall' near_fall, details ->> 'speech_overlap' speech_overlap,
+       details ->> 'jump_supported' jump_supported, details ->> 'fall_support' fall_support,
+       details ->> 'speed_trend' speed_trend, details ->> 'speed_delta_kmh' speed_delta_kmh,
+       details ->> 'direction' direction, details ->> 'heading_change_deg' heading_change_deg
 FROM candidates WHERE rn=1;
+
+-- Each trace belongs to one motion run. Project ranges share the original clock.
+CREATE TEMP VIEW archive_speed AS
+SELECT s.project,s.asset_id,s.sha256,d.id run_id,d.version,d.input,
+       v.value ->> 't_ms' t_ms,v.value ->> 'imu_kmh' imu_kmh,
+       v.value ->> 'status' status,v.value ->> 'flow_per_s' flow_per_s,
+       v.value ->> 'imu_error_kmh' imu_error_kmh,v.value ->> 'delta_1s_kmh' delta_1s_kmh,
+       v.value ->> 'delta_3s_kmh' delta_3s_kmh,v.value ->> 'heading_change_deg' heading_change_deg
+FROM archive_sources s JOIN detections d ON d.id=(
+    SELECT max(r.id) FROM detections r WHERE r.content=s.sha256 AND r.detector='motion'
+    AND r.start_ms<=s.start_ms AND r.end_ms>=s.end_ms)
+JOIN records t ON t.category='speed' AND t.id=CAST(d.id AS TEXT),json_each(t.body) v
+WHERE v.value ->> 't_ms' >= s.start_ms AND v.value ->> 't_ms' < s.end_ms;
 
 CREATE TEMP VIEW archive_speech AS
 WITH segments AS (

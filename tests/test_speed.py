@@ -1,0 +1,163 @@
+"""Known velocities and camera motion, independent of GPS and real footage."""
+import cv2
+import numpy as np
+import pytest
+
+from sisucutai import ground, moments, motion, speed
+
+
+def ride(seconds, spin=0):
+    t = np.arange(seconds*1000)
+    a = np.zeros((len(t), 3))
+    a[:, 1] = 1
+    w = np.zeros_like(a)
+    w[:, 1] = spin
+    return motion.Samples("mock", t, a, w)
+
+
+def test_push_coast_brake_and_restart():
+    s = ride(19)
+    s.accel[3000:5000, 0] = .25
+    s.accel[9000:11000, 0] = -.25
+    s.accel[15000:16000, 2] = .5
+    _, trace = motion.analyze(s)
+    assert len(trace) == 95 and trace[0]["t_ms"] == 100
+    assert trace[0]["status"] == trace[65]["status"] == "stop"
+    for i in [27, 38, 42, 84]:
+        assert trace[i]["imu_kmh"] == pytest.approx(.5*motion.G*3.6, abs=.2)
+    assert trace[20]["imu_kmh"] == pytest.approx(1.1*.25*motion.G*3.6, abs=.2)
+
+
+def test_spinning_camera_during_constant_world_acceleration_and_long_coast():
+    s = ride(22)
+    s.gyro[3000:, 1] = 1.4
+    angle = (s.t[3000:5000]-3000)*.0014
+    s.accel[3000:5000, 0] = .45*np.cos(angle)
+    s.accel[3000:5000, 2] = .45*np.sin(angle)
+    _, trace = motion.analyze(s)
+    assert trace[31]["imu_kmh"] == pytest.approx(.9*motion.G*3.6, abs=.2)
+    assert trace[53]["status"] == "drift"
+    assert trace[90]["status"] == "carried"
+    assert trace[90]["imu_kmh"] == pytest.approx(.9*motion.G*3.6, abs=.2)
+    assert trace[90]["imu_error_kmh"] > trace[60]["imu_error_kmh"] > trace[31]["imu_error_kmh"]
+    assert trace[20]["delta_1s_kmh"] > 15 and trace[90]["delta_3s_kmh"] == 0
+
+
+def test_moving_start_glide_and_shock_do_not_supply_zero():
+    s = ride(15, .55)
+    _, trace = motion.analyze(s)
+    assert all(r["imu_kmh"] is None for r in trace)
+    s.gyro[:] = 0
+    _, trace = motion.analyze(s, optical={i: 2 for i in range(75)})
+    assert all(r["status"] == "unknown" for r in trace)
+    s.gyro[3000:, 1] = .55
+    s.gyro[4000:4200, 1] = 9
+    _, trace = motion.analyze(s)
+    assert trace[5]["status"] == "stop"
+    assert all(r["imu_kmh"] is None for r in trace[20:])
+
+
+def test_reconstruct_lead_in_from_later_stop_and_clip_to_video():
+    s = ride(17, .5)
+    s.gyro[11000:] = 0
+    s.accel[11000:13000, 2] = -.5
+    _, trace = motion.analyze(s, 15900)
+    assert trace[-1]["t_ms"] == 15700 and trace[0]["status"] == "carried"
+    assert trace[0]["imu_kmh"] == pytest.approx(motion.G*3.6, abs=.2)
+    assert trace[52]["imu_kmh"] == pytest.approx(motion.G*3.6, abs=.2)
+    assert trace[-1]["status"] == "stop"
+    assert motion.analyze(s, 15)[1] == []
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_long_run_without_a_stop_and_camera_only_control(direction):
+    s = ride(45)
+    rate = .45*direction*np.sin(s.t/1200)
+    s.gyro[:, 2] = rate
+    s.accel[:, 2] = 1
+    s.accel[:, 1] = rate*8/motion.G  # A constant 8 m/s with alternating bends.
+    events, rows = motion.analyze(s)
+    assert len(rows) == 225 and all(r["status"] == "model" for r in rows)
+    assert max(abs(p["imu_kmh"]-28.8) for p in rows) < 1.5
+    turns = [e for e in events if e["kind"] == "turn"]
+    assert len(turns) == 12 and turns[0]["direction"] == ("left" if direction > 0 else "right")
+    assert all(a["direction"] != b["direction"] for a, b in zip(turns, turns[1:]))
+    assert abs(rows[120]["delta_3s_kmh"]) < 1
+    assert moments.requested("turns") == ["turn"]
+    s.accel[:, 1] = 0  # Pan from a fixed point.
+    assert not any(e["kind"] == "turn" for e in motion.detect(s))
+
+
+def test_recovery_and_speed_influence_jump_classification():
+    s = ride(12, .5)
+    s.accel[5000:5400] = 0
+    s.accel[5400:5600, 1] = 3
+    def jump(after):
+        events, _ = motion.analyze(s, optical={i: 3 if i < 26 else after for i in range(60)})
+        return next(e for e in events if e["kind"] == "jump")
+    carried = jump(3)
+    slowed = jump(.3)
+    assert carried["jump_supported"] and carried["recovery_supported"]
+    assert carried["speed_trend"] == "carried" and slowed["speed_trend"] == "slowed"
+    assert not slowed["jump_supported"] and moments.priority(carried) < moments.priority(slowed)
+    s.accel[5400:5600, 1] = 1
+    s.accel[5400:5440, 1] = 2.
+    weak = jump(3)
+    assert weak["landing_supported"] and not weak["recovery_supported"] and not weak["jump_supported"]
+
+
+def test_speed_loss_supports_borderline_fall_but_a_turn_alone_does_not():
+    t = np.arange(0, 8000, 20)
+    parts = np.zeros((len(t), 3))
+    parts[180:220, 1] = 1
+    def impact(after, tilt, candidate):
+        rows = [dict(t_ms=i, imu_kmh=24 if i < 4000 else after, status="short") for i in range(100, 8000, 200)]
+        hit = dict(peak_ms=4000, compression=True, tumble=True, tilt_deg=tilt,
+                   fall_candidate=candidate, settled=False)
+        motion._classify((t, parts), [], [hit], rows)
+        return hit
+    brake = impact(4, 50, False)
+    turn = impact(24, 65, True)
+    assert brake["speed_delta_kmh"] == -20 and brake["fall_candidate"]
+    assert brake["fall_support"] == "strong" and "fall_support" not in turn
+    assert turn["horizontal_dv_kmh"] > 20 and turn["speed_delta_kmh"] == 0 and not turn["fall_candidate"]
+    assert impact(24, 100, True)["fall_candidate"]
+
+
+def test_reference_does_not_fill_sensor_gaps_or_cross_bins():
+    rows = [dict(t_ms=t, imu_kmh=v, status=s) for t, v, s in
+            [(5100, 10., "short"), (5300, None, "unknown"), (5500, None, "unknown")]]
+    rows[0]["flow_per_s"] = 2.
+    summary = speed.compare(rows, [(4999, 99.), (5000, 11.), (5199, 13.), (5400, 4.)], 1.5)
+    assert summary["short"] == dict(samples=1, mae_kmh=2.)
+    assert summary["visual"] == dict(samples=1, mae_kmh=1.2)
+    assert rows[0]["imu_kmh"] == 10 and rows[0]["gps_kmh"] == 12
+    assert rows[1]["speed_kmh"] is None and rows[2]["speed_kmh"] == 4
+    assert rows[2]["imu_kmh"] is None
+
+
+def test_ground_flow_requires_distributed_texture():
+    a = np.zeros((ground.SIZE, ground.SIZE), np.uint8)
+    assert ground.displacement(a, a) is None
+    rng = np.random.default_rng(42)
+    a[:100, :100] = rng.integers(0, 256, (100, 100), np.uint8)
+    assert ground.displacement(a, a) is None
+    a = cv2.GaussianBlur(rng.integers(0, 256, a.shape, np.uint8), (5, 5), 1)
+    assert ground.displacement(a, a) == pytest.approx(0, abs=.01)
+    assert ground.displacement(a, np.roll(a, (3, 4), axis=(0, 1))) == pytest.approx(5, abs=.15)
+    moving = np.roll(a, 38, axis=0)
+    moving[200:] = a[200:]  # More than half the frame is a stationary foreground.
+    assert ground.displacement(a, moving) == pytest.approx(38, abs=.2)
+    assert ground._scene_motion([np.zeros((300, 300), np.uint8)]*12) is None
+
+
+def test_peripheral_motion_is_relative_and_requires_a_visible_approach():
+    def check(before, after):
+        hit = dict(peak_ms=4000, compression=True, tumble=True, tilt_deg=68, fall_candidate=True, settled=False)
+        t = np.arange(0, 8000, 20)
+        motion._classify((t, np.ones((len(t), 3))), [], [hit], [], lambda e: (before, after))
+        return hit
+    stopped = check(5, .5)
+    assert stopped["fall_support"] == "strong" and "speed_delta_kmh" not in stopped
+    assert not check(5, 5)["fall_candidate"]
+    assert check(.2, .5)["speed_trend"] == "unknown"

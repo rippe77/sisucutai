@@ -1,0 +1,147 @@
+"""Optional local ground motion from a stabilised downward preview."""
+from collections import defaultdict
+import math
+from pathlib import Path
+import tempfile
+
+import cv2
+import numpy as np
+
+from . import camera, speed
+from .core import require
+
+FOV = 130
+SIZE = 448
+FOCAL = SIZE/(2*math.tan(math.radians(FOV/2)))
+
+
+def displacement(a, b):
+    """Match textured ground tiles, allowing a stationary bike or skier in the foreground."""
+    # High-pass half-size frames leave room to search a wide range of speeds.
+    def texture(im):
+        small = cv2.resize(im, (224, 224), interpolation=cv2.INTER_AREA)
+        return cv2.addWeighted(small, 1., cv2.GaussianBlur(small, (0, 0), 2.), -1., 128)
+
+    def peak(l, c, r):
+        return .5*(l-r)/(l+r-2*c) if c > max(l, r) else 0.
+
+    x, y = texture(a), texture(b)
+    matches = []
+    for i in range(22, 210, 30):
+        for j in range(22, 210, 30):
+            if (i-112)**2+(j-112)**2 < 33**2:
+                continue
+            u, v = max(0, i-53), max(0, j-53)
+            block = x[i-12:i+12, j-12:j+12]
+            if block.std() < 1.5:
+                continue
+            corr = cv2.matchTemplate(y[u:i+53, v:j+53], block, cv2.TM_CCOEFF_NORMED)
+            _, score, _, (dx, dy) = cv2.minMaxLoc(corr)
+            if score < .45 or not (0 < dy < len(corr)-1 and 0 < dx < corr.shape[1]-1):
+                continue
+            tx = dx+v+12-j+peak(*corr[dy, dx-1:dx+2])
+            ty = dy+u+12-i+peak(*corr[dy-1:dy+2, dx])
+            matches.append([i, j, tx, ty])
+    if len(matches) < 4:
+        return None
+    pts = np.array(matches)
+    shift = pts[:, 2:]
+    mag = np.linalg.norm(shift, axis=1)
+    dist = np.linalg.norm(shift[:, None]-shift[None, :], axis=2)
+    agree = dist < np.maximum(1.5, mag[:, None]*.32)
+    # A stationary foreground may cover half the view. First seek a coherent
+    # moving surface. Accept slow or stationary flow only with wide consensus.
+    for moving in (True, False):
+        group = (mag > 5) == moving
+        if not group.any():
+            continue
+        best = agree[np.argmax(np.where(group, agree.sum(axis=1), 0))]
+        if best.sum() < (4 if moving else 27):
+            continue
+        spread = np.ptp(pts[best, :2], axis=0)
+        if spread.max() >= 60 and spread.min() >= 30:
+            return float(np.linalg.norm(np.median(shift[best], axis=0)))*2
+    return None
+
+
+def measure(path):
+    """Track adjacent frames at their native cadence. Return camera heights per second."""
+    movie = cv2.VideoCapture(str(path))
+    samples = defaultdict(list)
+    try:
+        fps = movie.get(cv2.CAP_PROP_FPS)
+        require(movie.isOpened() and fps > 0, "Cannot read the stabilised ground preview.")
+        index = 0
+        previous = None
+        while True:
+            ok, frame = movie.read()
+            if not ok:
+                break
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if previous is not None and index % 2:
+                pixels = displacement(previous, gray)
+                if pixels is not None:
+                    samples[int((index-.5)*1000/fps/speed.STEP)].append(pixels*fps/FOCAL)
+            previous = gray
+            index += 1
+        require(index >= 2 and index == round(movie.get(cv2.CAP_PROP_FRAME_COUNT)),
+                "Incomplete ground preview.")
+    finally:
+        movie.release()
+    result = {}
+    for i, current in samples.items():
+        nearby = samples.get(i-1, [])+current+samples.get(i+1, [])
+        mid = float(np.median(nearby))
+        good = [v for v in nearby if abs(v-mid) <= max(.3, .35*mid)]
+        if len(good) >= 3 and any(v in good for v in current):
+            result[i] = round(float(np.median(good)), 4)
+    return result
+
+
+def scan(cfg, a):
+    """Keep only the measurements. The temporary MP4 stays inside the private data root."""
+    require(a["kind"] in ("x4", "gopro_max"), "Ground tracking needs an X4 or GoPro MAX recording.")
+    require(list(a["range"]) == [0, a["duration_ms"]], "Use a full recording for ground tracking.")
+    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
+        path = Path(tmp)/"ground.mp4"
+        keys = [dict(t=t/1000, yaw=0, pitch=-90, fov=FOV) for t in a["range"]]
+        camera.native(cfg, a, "reframe-clip", path, keys, size=(SIZE, SIZE), projection="rectilinear")
+        return measure(path)
+
+
+def _scene_motion(frames):
+    """Relative peripheral motion in pixels per 125 ms. Nearby objects can change the scale."""
+    shifts = []
+    mask = np.zeros((300, 300), np.uint8)
+    cv2.circle(mask, (150, 150), 140, 255, -1)
+    cv2.circle(mask, (150, 150), 76, 0, -1)
+    opts = dict(winSize=(19, 19), maxLevel=3)
+    for a, b in zip(frames, frames[1:]):
+        p = cv2.goodFeaturesToTrack(a, 140, .01, 8, mask=mask)
+        if p is None:
+            continue
+        q, found, error = cv2.calcOpticalFlowPyrLK(a, b, p, None, **opts)
+        back, ok, _ = cv2.calcOpticalFlowPyrLK(b, a, q, None, **opts)
+        valid = (found & ok).astype(bool) & (error < 22) & (np.linalg.norm(back-p, axis=2) < 1.5)
+        if valid.sum() >= 12:
+            shifts.append(np.median(np.linalg.norm(q-p, axis=2)[valid]))
+    return round(float(np.median(shifts)), 2) if len(shifts) >= 6 else None
+
+
+def surroundings(cfg, a, hit):
+    """Look beyond the ground when snow or spray hides the surface during a possible fall."""
+    from .recap import tiles
+    lo, hi = a["range"]
+    starts = hit["start_ms"]-1550, hit["end_ms"]+300
+    if starts[0] < lo or starts[1]+1500 > hi:
+        return None
+    keys = [dict(t=t/1000, yaw=0, pitch=-90, fov=240) for t in (lo, hi)]
+    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
+        values = []
+        for i, start in enumerate(starts):
+            path = Path(tmp)/f"wide{i}.jpg"
+            times = [start-lo+125*j for j in range(12)]
+            camera.native(cfg, a, "preview-reframe", path, keys, times, size=(640, 640))
+            frames = [cv2.resize(np.asarray(im.convert("L")), (300, 300)) for im in tiles(path, 12, 1, 1)]
+            values.append(_scene_motion(frames))
+    return values if None not in values else None

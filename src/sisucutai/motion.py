@@ -10,15 +10,21 @@ import struct
 
 import numpy as np
 
-from . import gpmf
+from . import gpmf, speed
 from .core import require
 
-VERSION = "1"
+VERSION = "4"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(free_fall_g=.5, min_air_ms=180, merge_ms=60, impact_shake_g=1.5, tumble_deg=180,
-                action_energy=.25, still_rad_s=.08, still_ms=4000, g_force=1.8, surge_g=.6)
+                action_energy=.25, still_rad_s=.08, still_ms=4000, g_force=1.8, surge_g=.6,
+                fall_tilt_deg=60, fall_turn_deg=150, soft_shake_g=.9, soft_tilt_deg=75,
+                landing_g=1.5, low_fraction=.75, gyro_step_noise=.0005, tilt_noise=.1,
+                quiet_tilt_noise=.004, quiet_load_g=.04, recovery_fraction=.35,
+                braking_kmh=6., carry_fraction=.65, **speed.SETTINGS)
 RATE = 1000
-G = 9.80665
+STEP_MS = 100
+WINDOW_MS = 2000
+G = speed.G
 INSTA360 = b"8db42d694ccc418790edff439fe026bf"
 
 
@@ -159,25 +165,31 @@ def jumps(s, load):
         air = (b-a)/RATE
         turn = np.linalg.norm(s.gyro[a:b].sum(axis=0))/RATE
         floor = float(low[a:b].min())
+        landing = b + int(np.argmax(low[b:b+500]))
+        fraction = float(np.mean(low[a:b] < SETTINGS["free_fall_g"]))
+        supported = fraction >= SETTINGS["low_fraction"] and low[landing] >= SETTINGS["landing_g"]
         out.append(dict(kind="jump", start_ms=round(s.t[a]), end_ms=round(s.t[b-1]), air_s=round(air, 2),
                         rise_m=round(G*air**2/8, 2), drop_m=round(G*air**2/2, 2),
-                        landing_g=round(float(low[b:b+500].max()), 1), lowest_g=round(floor, 2),
+                        landing_g=round(float(low[landing]), 1), landing_ms=round(s.t[landing]),
+                        low_fraction=round(fraction, 2), landing_supported=bool(supported), lowest_g=round(floor, 2),
                         turn_deg=round(math.degrees(turn)),
                         score=round((b-a)/SETTINGS["min_air_ms"]*(1 if floor < .3 else .8), 2)))
     return out
 
 
 def windows(s, load):
-    """Summarise two-second windows every half second."""
-    length, step = 2*RATE, RATE//2
+    """Two-second windows at 100 ms steps. Accumulate in double precision."""
     rate = np.linalg.norm(s.gyro, axis=1)
     sway = average(load, 250)
-    rows = []
-    for a in range(0, max(1, len(load)-length+1), step):
-        part = slice(a, a+length)
-        rows.append((s.t[a], np.sqrt(((load[part]-1)**2).mean()), rate[part].mean(), sway[part].std(),
-                     load[part].max()))
-    return np.array(rows)
+    length = min(len(load), WINDOW_MS)
+    starts = np.arange(0, len(load)-length+1, STEP_MS)
+
+    def mean(values):
+        sums = np.cumsum(np.r_[0, values], dtype=np.float64)
+        return (sums[starts+length]-sums[starts])/length
+
+    return np.column_stack((s.t[starts], np.sqrt(mean((load-1)**2)), mean(rate),
+                            np.sqrt(np.maximum(0, mean(sway**2)-mean(sway)**2))))
 
 
 def peaks(rows, score, floor, gap):
@@ -191,14 +203,62 @@ def peaks(rows, score, floor, gap):
     return kept
 
 
-def impacts(rows):
-    """Hard shaking suggests a fall, a collision or a dropped camera. Rotation makes a fall more likely."""
+def impacts(s, load, rows, forces_found):
+    """Keep hard shocks. Look for falls with simultaneous rotation and a change of apparent vertical.
+
+    Compare 1.2 s averages either side of the central 1.4 s. This avoids counting a
+    fast pan or back-and-forth shake as a posture change. Acceleration and pole
+    movement can still bias the estimate. Never infer the rider's rotation.
+    """
+    hard = rows[:, 1] >= SETTINGS["impact_shake_g"]
+    turns = np.degrees(rows[:, 2]*min(len(load), WINDOW_MS)/RATE)
+    tilt = np.zeros(len(rows))
+    falling = np.zeros(len(rows), dtype=bool)
+    for i in np.flatnonzero(rows[:, 1] >= SETTINGS["soft_shake_g"]):
+        center = int(i)*STEP_MS + WINDOW_MS//2
+        if center < 1900 or center+1900 > len(load):
+            continue
+        before = s.accel[center-1900:center-700].mean(axis=0)
+        after = s.accel[center+700:center+1900].mean(axis=0)
+        norms = np.linalg.norm(before), np.linalg.norm(after)
+        if min(norms) < .3:
+            continue
+        tilt[i] = math.degrees(math.acos(np.clip(before @ after / math.prod(norms), -1, 1)))
+        if hard[i]:
+            falling[i] = turns[i] >= SETTINGS["fall_turn_deg"] and tilt[i] >= SETTINGS["fall_tilt_deg"]
+        else:
+            falling[i] = turns[i] >= SETTINGS["tumble_deg"] and tilt[i] >= SETTINGS["soft_tilt_deg"]
+
+    # Merge overlapping two-second windows, including brief dips below threshold.
+    groups = []
+    for i in np.flatnonzero(hard | falling).tolist():
+        if groups and (i-groups[-1][-1])*STEP_MS <= WINDOW_MS:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
     out = []
-    for a, b in runs(rows[:, 1] >= SETTINGS["impact_shake_g"]):
-        part = rows[a:b]
-        turn = math.degrees(part[:, 2].max()*2)
-        out.append(dict(kind="impact", start_ms=max(0, round(part[0, 0])), end_ms=round(part[-1, 0]+2000),
-                        shake_g=round(float(part[:, 1].max()), 2), peak_g=round(float(part[:, 4].max()), 1),
+    for indices in groups:
+        part = rows[indices]
+        turn = float(turns[indices].max())
+        first = indices[0]*STEP_MS
+        last = min(len(load), indices[-1]*STEP_MS+WINDOW_MS)
+        peak = first + int(np.argmax(average(load[first:last], 40)))
+        # A camera set down abruptly can also turn through a large angle. Preserve
+        # the impact and flag the quiet aftermath for review.
+        q = indices[-1]+WINDOW_MS//STEP_MS
+        settled = bool(q < len(rows) and rows[q, 1] < .08 and rows[q, 2] < SETTINGS["still_rad_s"])
+        # A soft hit or a camera coming to complete rest needs a sustained
+        # compression as well. A short pole swing alone can mimic both signals.
+        compression = any(e["kind"] == "g_force" and s.t[first] <= e["peak_ms"] <= s.t[last-1]
+                          for e in forces_found)
+        strong = bool(hard[indices].any())
+        fall = bool(falling[indices].any() and (compression or (strong and not settled)))
+        if not (strong or fall):
+            continue
+        out.append(dict(kind="impact", start_ms=round(s.t[first]), end_ms=round(s.t[last-1])+1,
+                        peak_ms=round(s.t[peak]), tilt_deg=round(float(tilt[indices].max())),
+                        fall_candidate=fall, settled=settled, compression=compression,
+                        shake_g=round(float(part[:, 1].max()), 2), peak_g=round(float(load[first:last].max()), 1),
                         turn_deg=round(turn), tumble=turn >= SETTINGS["tumble_deg"],
                         score=round(float(part[:, 1].max())/SETTINGS["impact_shake_g"]+turn/360, 2)))
     return out
@@ -219,11 +279,13 @@ def still(rows):
             if rows[b-1, 0]-rows[a, 0]+2000 >= SETTINGS["still_ms"]]
 
 
-def level(s, seconds=4.):
+def level(s):
     """Separate gravity from movement at 50 Hz.
 
     The gyroscope carries the vertical direction and one horizontal reference through turns of the
-    camera. The accelerometer corrects slow drift while the load is close to 1 g.
+    camera. Use a scalar Kalman gain for the direction correction, assuming the
+    same uncertainty on both tilt axes. An accelerometer gives a much better
+    reference in quiet spans than in a turn. It gives none in free fall.
     Return the times, the vertical load and two horizontal components in a frame that does not turn.
     """
     n = len(s.t)//20*20
@@ -231,6 +293,11 @@ def level(s, seconds=4.):
     out = np.empty((len(accel), 3))
     if not len(out):
         return s.t[:0], out
+    quiet = ((average(np.linalg.norm(gyro, axis=1), 30) < SETTINGS["still_rad_s"]) &
+             (average((np.linalg.norm(accel, axis=1)-1)**2, 30) < SETTINGS["quiet_load_g"]**2))
+    variance = SETTINGS["tilt_noise"]**2
+    process = SETTINGS["gyro_step_noise"]**2
+    noise = np.where(quiet, SETTINGS["quiet_tilt_noise"]**2, SETTINGS["tilt_noise"]**2).tolist()
     rows, turns = accel.tolist(), (gyro*.02).tolist()
 
     def unit(x, y, z):
@@ -247,9 +314,13 @@ def level(s, seconds=4.):
         (ax, ay, az), (wx, wy, wz) = rows[i], (way*w for w in turns[i])
         u = (u[0]-wy*u[2]+wz*u[1], u[1]-wz*u[0]+wx*u[2], u[2]-wx*u[1]+wy*u[0])
         r = (r[0]-wy*r[2]+wz*r[1], r[1]-wz*r[0]+wx*r[2], r[2]-wx*r[1]+wy*r[0])
-        size = math.sqrt(ax*ax+ay*ay+az*az) or 1.
-        k = .02/seconds*max(0., 1-abs(size-1)/.5)
-        u = unit(u[0]+k*(ax/size-u[0]), u[1]+k*(ay/size-u[1]), u[2]+k*(az/size-u[2]))
+        size = math.sqrt(ax*ax+ay*ay+az*az)
+        variance += process
+        trust = max(0., 1-abs(size-1)/.5)
+        gain = trust*variance / (noise[i]+trust*variance)
+        variance *= 1-gain
+        size = size or 1.  # Zero load has zero gain and no measured direction.
+        u = unit(u[0]+gain*(ax/size-u[0]), u[1]+gain*(ay/size-u[1]), u[2]+gain*(az/size-u[2]))
         d = r[0]*u[0]+r[1]*u[1]+r[2]*u[2]
         r = unit(r[0]-d*u[0], r[1]-d*u[1], r[2]-d*u[2])
         q = (u[1]*r[2]-u[2]*r[1], u[2]*r[0]-u[0]*r[2], u[0]*r[1]-u[1]*r[0])
@@ -257,13 +328,13 @@ def level(s, seconds=4.):
     return s.t[:n:20], out
 
 
-def forces(s):
+def forces(s, levelled=None):
     """Find sustained load and strong horizontal acceleration. Vibration cancels out in both.
 
     A horizontal push can be a launch, braking or a corner. The sensor alone cannot tell which,
     because it has no direction of travel.
     """
-    t, parts = level(s)
+    t, parts = levelled if levelled is not None else level(s)
     if len(t) < 100:
         return []
     out = []
@@ -293,8 +364,105 @@ def forces(s):
     return out
 
 
-def detect(s):
+def _speed_context(event, series, before, after):
+    """Compare like measurements on either side. Never turn vector change into speed loss."""
+    pre = [r for r in series if before-1400 <= r["t_ms"] < before-200]
+    post = [r for r in series if after+200 <= r["t_ms"] < after+1400]
+    for key in ("flow_per_s", "imu_kmh"):
+        sides = [[r[key] for r in group if r.get(key) is not None] for group in (pre, post)]
+        if min(map(len, sides)) < 4:
+            continue
+        x, y = (float(np.median(v)) for v in sides)
+        optical = key == "flow_per_s"
+        unit = "flow_per_s" if optical else "kmh"
+        event["before_"+unit] = round(x, 2)
+        event["after_"+unit] = round(y, 2)
+        if not optical:
+            event["speed_delta_kmh"] = round(y-x, 1)
+            errors = [float(np.median([r.get("imu_error_kmh", 0) for r in group if r[key] is not None]))
+                      for group in (pre, post)]
+            event["delta_error_kmh"] = round(sum(errors), 1)
+            if sum(errors) > .5*x:
+                continue
+        if x < (1. if optical else SETTINGS["braking_kmh"]):
+            continue
+        if y >= x*SETTINGS["carry_fraction"]:
+            return "carried"
+        if y <= .5*x and (optical or x-y >= SETTINGS["braking_kmh"]):
+            return "slowed"
+    return "unknown"
+
+
+def _classify(levelled, air, hits, series, surroundings=None):
+    t, parts = levelled
+    for h in hits:
+        peak = h["peak_ms"]
+        trend = _speed_context(h, series, peak-500, peak+800)
+        if surroundings and trend == "unknown" and h["fall_candidate"]:
+            scene = surroundings(h)
+            if scene is not None:
+                before, after = scene
+                h.update(scene_before_px=before, scene_after_px=after)
+                if before >= 2. and after <= before*.35:
+                    trend = "scene_slowed"
+                elif before >= 2. and after >= before*.8:
+                    trend = "scene_carried"
+        h["speed_trend"] = trend
+        x, y = np.searchsorted(t, [peak-750, peak+750])
+        if y-x >= 74:
+            h["horizontal_dv_kmh"] = round(float(np.linalg.norm(parts[x:y, 1:].sum(0))*.02*G*3.6), 1)
+        # A substantial loss of speed can support a borderline change of posture.
+        # Continued travel weakens the same evidence. Keep every impact searchable.
+        if (trend == "slowed" and h["compression"] and h["tumble"] and h["tilt_deg"] >= 45):
+            h["fall_candidate"] = True
+        elif trend in ("carried", "scene_carried") and h["tilt_deg"] < SETTINGS["soft_tilt_deg"]:
+            h["fall_candidate"] = False
+        if h["fall_candidate"]:
+            weak = (trend in ("carried", "scene_carried") or h["settled"] or
+                    (h.get("horizontal_dv_kmh", 10) < 5 and h["tilt_deg"] < 90))
+            h["fall_support"] = ("weak" if weak else "strong" if trend in ("slowed", "scene_slowed")
+                                 else "possible")
+    for jump in air:
+        start, end = jump["start_ms"], jump["end_ms"]
+        jump["speed_trend"] = _speed_context(jump, series, start, jump["landing_ms"])
+        # Downward velocity gained in flight and regained upward on landing,
+        # along the gravity axis. A single high-g spike may have little impulse.
+        x, y, z = np.searchsorted(t, [start, end, end+650])
+        if y > x and z-y >= 25:
+            down = float((1-parts[x:y, 0]).sum()*.02*G)
+            up = float(np.max(np.cumsum(parts[y:z, 0]-1), initial=0)*.02*G)
+            jump.update(air_dv_m_s=round(down, 2), recovery_m_s=round(up, 2))
+            jump["recovery_supported"] = bool(down > 0 and up >= SETTINGS["recovery_fraction"]*down)
+        jump["near_fall"] = any(h["fall_candidate"] and h["start_ms"] <= jump["landing_ms"] < h["end_ms"]
+                                for h in hits)
+        jump["jump_supported"] = (jump["landing_supported"] and not jump["near_fall"]
+                                  and jump.get("recovery_supported", False) and jump["speed_trend"] != "slowed")
+
+
+def analyze(s, duration_ms=None, *, optical=None, surroundings=None):
+    # Some camera trailers run several seconds beyond the final usable picture.
+    start, stop = np.searchsorted(s.t, [0, duration_ms if duration_ms is not None else np.inf])
+    if start == stop:
+        return [], []
+    s = Samples(s.source, s.t[start:stop], s.accel[start:stop], s.gyro[start:stop])
     load = np.linalg.norm(s.accel, axis=1)
     rows = windows(s, load)
-    events = [*jumps(s, load), *impacts(rows), *action(rows), *still(rows), *forces(s)]
-    return sorted(events, key=lambda e: (e["start_ms"], e["kind"]))
+    levelled = level(s)
+    forces_found = forces(s, levelled)
+    hits = impacts(s, load, rows, forces_found)
+    for event in forces_found:
+        if event["kind"] == "surge":
+            event["impact_overlap"] = any(h["start_ms"] < event["end_ms"] and event["start_ms"] < h["end_ms"]
+                                          for h in hits)
+    air = jumps(s, load)
+    series = speed.estimate(s, load, air, hits, optical)
+    _classify(levelled, air, hits, series, surroundings)
+    coarse = rows[::500//STEP_MS]
+    events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]
+    for event in events:
+        event["end_ms"] = min(event["end_ms"], round(s.t[-1])+1)
+    return sorted(events, key=lambda e: (e["start_ms"], e["kind"])), series
+
+
+def detect(s, duration_ms=None):
+    return analyze(s, duration_ms)[0]

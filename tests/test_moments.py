@@ -5,7 +5,7 @@ import struct
 import numpy as np
 import pytest
 
-from sisucutai import adaptive, audio, camera, cli, moments, motion, published, recap, voices
+from sisucutai import adaptive, archive, audio, camera, cli, moments, motion, published, recap, voices
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, publish
 
 
@@ -63,6 +63,69 @@ def test_jump_uses_the_video_clock_and_estimates_air_time(tmp_path):
     assert jump["rise_m"] == pytest.approx(9.80665*jump["air_s"]**2/8, abs=.01)
     assert jump["drop_m"] == pytest.approx(4*jump["rise_m"], abs=.03) and jump["landing_g"] > 3
     assert not of("impact", events) and not of("surge", events)
+    assert jump["landing_supported"] and 5400 <= jump["landing_ms"] < 5520
+    assert not jump["near_fall"] and jump["low_fraction"] > .9
+
+
+def soft_impact(tilt, shift=0, axes=(0, 1, 2)):
+    """Same compression and spin, with or without a lasting change of posture."""
+    t = (np.arange(10000)-shift)/1000
+    angle = np.clip((t-4)/.6, 0, 1)*tilt
+    up = np.column_stack([np.sin(angle), np.cos(angle), 0*t])
+    gyro = np.column_stack([0*t, 0*t, np.gradient(angle)*1000])
+    gyro += up*np.where((t >= 4) & (t < 4.6), 7, 0)[:, None]
+    load = np.where((t >= 4.05) & (t < 4.55), 3., 1.)
+    load[4270+shift:4310+shift] = 4.
+    return motion.Samples("mock", np.arange(len(t)), (up*load[:, None])[:, axes], gyro[:, axes])
+
+
+@pytest.mark.parametrize("shift,axes", [(0, (0, 1, 2)), (227, (2, 0, 1)), (399, (1, 2, 0))])
+def test_soft_fall_needs_rotation_posture_and_load(shift, axes):
+    fall, = of("impact", motion.detect(soft_impact(np.pi/2, shift, axes)))
+    assert fall["shake_g"] < motion.SETTINGS["impact_shake_g"]
+    assert fall["fall_candidate"] and fall["compression"] and fall["tilt_deg"] == 90
+    assert abs(fall["peak_ms"]-shift-4290) <= 2
+    assert not of("impact", motion.detect(soft_impact(0, shift, axes)))
+    no_turn = soft_impact(np.pi/2, shift, axes)
+    no_turn.gyro[:] = 0
+    assert not of("impact", motion.detect(no_turn))
+
+
+def test_horizontal_spin_and_strong_hit_are_not_a_fall():
+    s = soft_impact(0)
+    s.accel[4050:4550] *= 2
+    hit, = of("impact", motion.detect(s))
+    assert hit["tumble"] and not hit["fall_candidate"] and hit["tilt_deg"] == 0
+
+
+def test_video_bounds_exclude_pre_roll_and_trailing_sensor_events():
+    t = np.arange(-5000, 10000)
+    a = np.zeros((len(t), 3))
+    a[:, 0] = 1
+    a[(t < 0) | (t >= 2300)] = 9
+    a[(t > 2090) & (t < 2300)] = 0  # No landing inside the video.
+    s = motion.Samples("mock", t, a, np.zeros_like(a))
+    events = motion.detect(s, 2300)
+    assert not of("impact", events) and not of("jump", events)
+    assert all(0 <= e["start_ms"] < e["end_ms"] <= 2300 for e in events)
+    assert motion.detect(s, 0) == []
+
+
+def test_quiet_tilt_correction_limits_drift_and_retains_brief_push():
+    t = np.arange(24000)
+    a = np.zeros((len(t), 3))
+    w = np.zeros_like(a)
+    a[:, 1] = 1.
+    w[:, 0] = .02  # Constant rate bias on a stationary camera.
+    a[16000:17000, 0] = .8
+    ts, parts = motion.level(motion.Samples("mock", t, a, w))
+
+    def delta(start, end):
+        return np.linalg.norm(parts[(ts >= start) & (ts < end), 1:].sum(axis=0))*.02*motion.G*3.6
+
+    assert delta(2000, 12000) < 2
+    assert delta(16000, 17000) == pytest.approx(.8*motion.G*3.6, abs=1.)
+    assert delta(19000, 23000) < 1
 
 
 def test_tumble_is_separate_from_vibration_and_stillness(tmp_path):
@@ -154,6 +217,17 @@ def test_sound_model_adds_laughter_and_supports_a_shout():
     assert joined[1]["model_score"] == .5
 
 
+def test_speech_windows_demote_only_unconfirmed_pitch_hits():
+    def shout(t):
+        return dict(kind="shout", start_ms=t, end_ms=t+400, score=4., evidence=["pitch"])
+    events = [shout(t) for t in (0, 1960, 3000)]
+    joined = voices.combine(events, [dict(kind="shout", start_ms=3000, end_ms=3900, model_score=.3)],
+                            speech=[200, 1000, 3000])
+    assert joined[0]["speech_overlap"] and not any(e.get("speech_overlap") for e in joined[1:])
+    assert sorted(joined, key=moments.priority) == joined[::-1]
+    assert "speech_overlap" not in voices.combine([shout(0)], [])[0]
+
+
 @pytest.fixture
 def library(tmp_path, monkeypatch):
     cfg = Config(ROOT/"settings.example.toml")
@@ -207,6 +281,67 @@ def test_results_keep_their_origin_and_are_shared_between_projects(library, monk
     assert moments.update(cat, "p", "x4-a")["computed"] == dict(motion=1)
     assert not moments.search(cat, "p", ["jump"])["items"]
     assert cat.db.execute("SELECT count(*) FROM detections WHERE detector='motion'").fetchone() == (2,)
+
+
+def test_speed_history_visual_refinement_and_range(library, monkeypatch):
+    from sisucutai import ground, speed
+    cat, a = library
+    moments.update(cat, "p", "x4-a")
+    first = speed.report(cat, "p", "x4-a")
+    assert len(first["items"]) == 55 and first["gps_comparison"] == {}
+    seen = []
+    def scan(cfg, media):
+        seen.append(media["asset_id"])
+        return {i: 2 for i in range(55)}
+    monkeypatch.setattr(ground, "scan", scan)
+    args = cli.parser().parse_args(["speed", "--project", "p", "--asset", "x4-a", "--visual", "--height-m", "2"])
+    result = cli.dispatch(cat, args)
+    assert result["run"] != first["run"] and result["items"][0]["speed_kmh"] == 14.4
+    assert result["items"][0]["source"] == "visual"
+    assert cat.get("speed", str(first["run"]))[0]["status"] == "stop"
+    assert moments.update(cat, "q", "x4-a")["computed"] == {}
+    second = speed.report(cat, "q", "x4-a", visual=True)
+    assert seen == ["x4-a"] and second["items"][0]["speed_kmh"] is None
+    monkeypatch.setattr(motion, "VERSION", "later")
+    assert moments.update(cat, "p", "x4-a")["computed"] == {"motion": 1}
+    revised = speed.report(cat, "p", "x4-a", visual=True)
+    assert len(seen) == 1 and revised["run"] != second["run"]
+    assert revised["items"] == second["items"]
+    inv = cat.get("manifest", "q")
+    inv["assets"]["x4-a"]["range"] = [1000, 2000]
+    cat.put("manifest", "q", inv)
+    assert len(speed.report(cat, "q", "x4-a")["items"]) == 5
+    rows = archive.query(cat.cfg, "SELECT run_id, flow_per_s, count(*) n FROM archive_speed "
+                                "WHERE project='q' GROUP BY run_id, flow_per_s")["items"]
+    assert rows == [dict(run_id=revised["run"], flow_per_s=2., n=5)]
+    with pytest.raises(ScoutError):
+        speed.report(cat, "p", "x4-a", height=-1.)
+
+
+def test_fall_search_cues_and_nearby_voice_use_the_same_peak(library):
+    cat, a = library
+    hit, = of("impact", motion.detect(soft_impact(np.pi/2)))
+    other = dict(kind="impact", start_ms=100, end_ms=2200, score=5., fall_candidate=False)
+    moments.save(cat, a, "motion", "sensor", [hit, other])
+    assert "nearby_voice" not in moments.search(cat, "p", ["fall"])["items"][0]
+    moments.save(cat, a, "voices", "sound", [
+        dict(kind="laughter", start_ms=6500, end_ms=7400, evidence=["sound_model"], score=1.),
+        dict(kind="shout", start_ms=8000, end_ms=8500, evidence=["sound_model"], score=1.)])
+    args = cli.parser().parse_args(["moments", "--project", "p", "--kind", "fall"])
+    result = cli.dispatch(cat, args)
+    assert result["counts"] == {"impact": 1} and result["items"][0]["nearby_voice"] == ["laughter"]
+    assert moments.requested("crash falls") == ["fall"]
+    assert len(moments.search(cat, "p", ["impact", "fall"])["items"]) == 2
+    assert hit["peak_ms"] in moments.cues(cat, a, limit=3)
+    rows = archive.query(cat.cfg, "SELECT peak_ms FROM archive_moments WHERE fall_candidate=1")["items"]
+    assert rows == [dict(peak_ms=hit["peak_ms"])]
+
+
+def test_jump_ranking_keeps_inconclusive_events():
+    good = dict(kind="jump", score=1.1, landing_supported=True)
+    weak = dict(good, score=1.9, landing_supported=False)
+    crash = dict(good, score=2.3, near_fall=True)
+    assert sorted([weak, crash, good], key=moments.priority) == [good, crash, weak]
 
 
 def test_broken_sound_model_keeps_pitch_and_retries_only_the_upgrade(library, monkeypatch):

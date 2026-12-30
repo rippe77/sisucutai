@@ -118,6 +118,8 @@ def parser():
             sub.add_argument("--clear", action="store_true", help="Remove a manual assignment, label or clock correction")
         if name == "moments":
             from .moments import KINDS
+            from .viewpoint import MOUNTS
+            sub.add_argument("--mount", choices=MOUNTS, help="Confirmed motion mount for --update --asset. Use unknown to reset.")
             sub.add_argument("--kind", choices=(*KINDS, "fall"), action="append", default=[],
                              help="Use fall for likely falls within impact results. Repeat for several kinds.")
             sub.add_argument("--asset", type=identifier)
@@ -266,7 +268,8 @@ def dispatch(cat, args):
         return feedback.command(cat, args)
     if cmd == "moments":
         from . import moments
-        done = dict(update=moments.update(cat, p, args.asset)) if args.update else {}
+        require(not args.mount or args.update, "Changing the motion mount requires --update and --asset.")
+        done = dict(update=moments.update(cat, p, args.asset, mount=args.mount)) if args.update else {}
         return done | moments.search(cat, p, args.kind, args.asset, args.limit)
     if cmd == "speed":
         from . import speed

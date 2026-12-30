@@ -37,21 +37,31 @@ def latest(cat, a, detector):
     return dict(zip(("id", "version", "input", "model", "settings", "computed"), row)) if row else None
 
 
-def current(cat, a, detector, model=""):
+def motion_mount(run):
+    return json.loads(run["settings"]).get("mount", "unknown") if run else "unknown"
+
+
+def _settings(code, mount):
+    return encode(dict(code.SETTINGS, mount=mount) if mount != "unknown" else code.SETTINGS)
+
+
+def current(cat, a, detector, model="", *, mount=None):
     run = latest(cat, a, detector)
     code = DETECTORS[detector]
     # Installing the sound model later adds laughter to earlier results.
-    return bool(run and run["version"] == code.VERSION and run["settings"] == encode(code.SETTINGS)
+    if mount is None:
+        mount = motion_mount(run) if detector == "motion" else "unknown"
+    return bool(run and run["version"] == code.VERSION and run["settings"] == _settings(code, mount)
                 and (run["model"] or not model))
 
 
-def save(cat, a, detector, signal, found, model="", span=None, series=None):
+def save(cat, a, detector, signal, found, model="", span=None, series=None, mount="unknown"):
     code = DETECTORS[detector]
     cat.db.execute("BEGIN IMMEDIATE")
     try:
         run = cat.db.execute(
             "INSERT INTO detections(content,detector,version,input,model,settings,start_ms,end_ms,computed) "
-            "VALUES(?,?,?,?,?,?,?,?,?)", (a["sha256"], detector, code.VERSION, signal, model, encode(code.SETTINGS),
+            "VALUES(?,?,?,?,?,?,?,?,?)", (a["sha256"], detector, code.VERSION, signal, model, _settings(code, mount),
                                           *(span or a["range"]), time.time())).lastrowid
         cat.db.executemany(
             "INSERT INTO moments(detection,kind,start_ms,end_ms,score,details) VALUES(?,?,?,?,?,?)",
@@ -74,12 +84,13 @@ def sound_model(cfg):
     return model, "yamnet "+file_hash(model.sounds/"yamnet.onnx")[:16]
 
 
-def _update_motion(cat, a, samples):
+def _update_motion(cat, a, samples, mount=None):
     """Reuse an earlier opt-in visual pass without opening the video again."""
     signal = f"{samples.source} motion sensor" if samples else "no motion sensor data"
     model = ""
     options = {}
     previous = latest(cat, a, "motion")
+    mount = mount or motion_mount(previous)
     if samples and previous and previous["model"] == "ground":
         from .speed import STEP
         trace = cat.get("speed", str(previous["id"]), [])
@@ -88,14 +99,16 @@ def _update_motion(cat, a, samples):
                   for e in events(cat, a) if "scene_before_px" in e}
         options = dict(optical=optical, surroundings=lambda h: scenes.get((h["start_ms"], h["end_ms"])))
         signal, model = previous["input"], previous["model"]
-    found, series = motion.analyze(samples, a["duration_ms"], **options) if samples else ([], [])
-    save(cat, a, "motion", signal, found, model, span=(0, a["duration_ms"]), series=series)
+    found, series = motion.analyze(samples, a["duration_ms"], mount=mount, **options) if samples else ([], [])
+    save(cat, a, "motion", signal, found, model, span=(0, a["duration_ms"]), series=series, mount=mount)
 
 
-def update(cat, project, asset=None, tick=None):
+def update(cat, project, asset=None, tick=None, *, mount=None):
     """Fill in missing results. A problem with one recording never blocks the others or an import."""
     inv = cat.get("manifest", project)
     require(inv and (not asset or asset in inv["assets"]), "Unknown recording or inventory.")
+    require(mount is None or asset and inv["assets"][asset]["kind"] in motion.READERS,
+            "Set a motion mount for one supported --asset at a time.")
     assets = [a for aid, a in inv["assets"].items() if asset in (None, aid)]
     computed, failed, unsupported = Counter(), [], 0
     online = {}
@@ -119,13 +132,13 @@ def update(cat, project, asset=None, tick=None):
             tick()
         if a["kind"] not in motion.READERS:
             unsupported += 1
-        elif not current(cat, a, "motion"):
+        elif not current(cat, a, "motion", mount=mount):
             if not available(a):
                 problem(a, "motion", ScoutError("OFFLINE", online[a["asset_id"]]))
                 continue
             try:
                 samples = motion.read(a, cat.cfg)
-                _update_motion(cat, a, samples)
+                _update_motion(cat, a, samples, mount)
                 computed["motion"] += 1
             except Exception as exc:  # An unknown trailer must not stop the import.
                 problem(a, "motion", exc)
@@ -175,6 +188,8 @@ def events(cat, a):
         if run:
             origin = dict(detector=detector, version=run["version"], input=run["input"], run=run["id"],
                           **({"model": run["model"]} if run["model"] else {}))
+            if detector == "motion":
+                origin["mount"] = motion_mount(run)
             out += [dict(json.loads(details), kind=kind, start_ms=start, end_ms=end, score=score, source=origin)
                     for kind, start, end, score, details in cat.db.execute(
                         "SELECT kind, start_ms, end_ms, score, details FROM moments "

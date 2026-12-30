@@ -217,7 +217,9 @@ def test_short_ground_matches_do_not_replace_speed_or_bridge_gaps():
     assert rows[6]["visual_kmh"] == pytest.approx(21.6)
     assert rows[6]["flow_supported"] is False and rows[12]["flow_supported"] is False
     assert rows[6]["source"] == "imu" and rows[6]["speed_kmh"] == rows[6]["imu_kmh"]
-    assert rows[25]["flow_supported"] is True and rows[25]["source"] == "visual"
+    assert rows[25]["flow_supported"] is True and rows[25]["source"] == "smoothed"
+    assert rows[25]["unsmoothed_kmh"] == rows[25]["visual_kmh"] == 21.6
+    assert rows[25]["speed_kmh"] > rows[25]["imu_kmh"]
     assert summary["visual"] == dict(samples=1, mae_kmh=21.6)
 
 
@@ -358,3 +360,27 @@ def test_peripheral_motion_is_relative_and_requires_a_visible_approach():
     assert stopped["fall_support"] == "strong" and "speed_delta_kmh" not in stopped
     assert not check(5, 5)["fall_candidate"]
     assert check(.2, .5)["speed_trend"] == "unknown"
+
+
+def test_pole_swing_is_not_ground_travel_or_a_brief_stop():
+    s = ride(9, 1.2)
+    s.gyro[4000:6200] = 0
+    flow = dict.fromkeys(range(18), 4.)
+    _, ordinary = motion.analyze(s, optical=flow)
+    _, pole = motion.analyze(s, optical=flow, mount="selfie")
+    assert ordinary[25]["status"] == "stop" and pole[25]["status"] != "stop"
+    speed.compare(pole, [], 1.5)
+    assert pole[4]["visual_kmh"] == 21.6 and pole[4]["source"] != "visual"
+    assert pole[4]["pole_swing"] and not pole[4]["flow_supported"]
+
+
+def test_visual_spikes_and_model_handoffs_keep_raw_evidence():
+    rows = [dict(t_ms=100+200*i, status="short", imu_kmh=12., flow_per_s=10., flow_supported=0<i<12)
+            for i in range(13)]
+    rows[6]["flow_per_s"] = 20.
+    speed.compare(rows, [(1300, 50.)], 1.)
+    assert rows[6]["visual_kmh"] == rows[6]["unsmoothed_kmh"] == 72.
+    assert rows[6]["gps_free_source"] == "smoothed" and rows[6]["speed_kmh"] == 50.
+    assert max(abs(np.diff([r["gps_free_kmh"] for r in rows]))) <= 5.
+    speed.compare(rows, [])
+    assert all("unsmoothed_kmh" not in r and r["speed_kmh"] == 12. for r in rows)

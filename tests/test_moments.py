@@ -482,3 +482,28 @@ def test_recap_search_adds_sensor_moments(library, monkeypatch):
     found = cli.dispatch(cat, options("recap", "--project", "p", "--query", "jump"))
     assert [e["kind"] for e in found["moments"]] == ["jump"]
     assert "moments" not in cli.dispatch(cat, options("recap", "--project", "p", "--query", "ridge"))
+
+
+def test_quiet_roll_needs_braking_and_is_separate_from_an_earlier_impact():
+    s = soft_impact(np.pi/2)
+    s.accel[:] /= np.linalg.norm(s.accel, axis=1)[:, None]
+    flow = {i: 4. if i < 21 else 0. for i in range(50)}
+    fall, = of("impact", motion.analyze(s, optical=flow)[0])
+    assert fall["soft_fall"] and fall["fall_candidate"] and fall["stopped_after"]
+    assert 3500 <= fall["fall_ms"] <= 5000 and fall["quiet_after_ms"] > fall["fall_ms"]
+    assert not of("impact", motion.analyze(s, optical=dict.fromkeys(flow, 4.))[0])
+    assert not of("impact", motion.analyze(s, optical=dict.fromkeys(flow, 0.))[0])
+    s.accel[1200:1300, 1] = 10
+    hit, = of("impact", motion.analyze(s, optical=flow)[0])
+    assert hit["peak_ms"] < 1400 and hit["fall_ms"] > 3500 and hit["fall_candidate"]
+    assert hit["end_ms"] > hit["fall_ms"] and not hit.get("soft_fall")
+
+
+def test_motion_mount_is_saved_by_content_and_can_be_reset(library):
+    cat, a = library
+    moments.update(cat, "p", "x4-a")
+    assert moments.update(cat, "p", "x4-a", mount="selfie")["computed"] == {"motion": 1}
+    assert moments.motion_mount(moments.latest(cat, a, "motion")) == "selfie"
+    assert moments.update(cat, "q", "x4-a")["computed"] == {}
+    assert moments.update(cat, "p", "x4-a", mount="unknown")["computed"] == {"motion": 1}
+    assert moments.motion_mount(moments.latest(cat, a, "motion")) == "unknown"

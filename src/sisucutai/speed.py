@@ -82,7 +82,7 @@ def _integrate(accel, gravity):
     return (horizontal.cumsum(axis=0)-.5*horizontal)*(G*3.6*STEP/1000)
 
 
-def _stops(a, rms, rate, blocked, flow):
+def _stops(a, rms, rate, blocked, flow, *, pole=False):
     from .motion import runs
     quiet = (rms < SETTINGS["stop_rms_g"]) & (rate < SETTINGS["stop_rad_s"]) & ~blocked
     # A horizontal push can have almost unit load. Split quiet runs at changes
@@ -98,6 +98,10 @@ def _stops(a, rms, rate, blocked, flow):
     result = []
     for i, j in runs(quiet):
         if (j-i)*STEP < SETTINGS["stop_ms"]:
+            continue
+        # A pole can be held steady mid-run. Require a longer quiet span
+        # unless at least one full stop interval has ground confirmation.
+        if pole and (j-i)*STEP < 2*SETTINGS["stop_ms"] and visible[i:j].sum()*STEP < SETTINGS["stop_ms"]:
             continue
         if result and not visible[i:j].any():
             # A push followed by a smooth glide looks quiet too. Keep integrating
@@ -249,7 +253,7 @@ def turns(series):
     return out
 
 
-def estimate(s, load, air, hits, optical=None):
+def estimate(s, load, air, hits, optical=None, *, pole=False):
     """One local estimate per 200 ms. Leave unsupported speeds unknown and retain the evidence."""
     from .motion import runs
     n = len(s.t)//STEP
@@ -269,10 +273,11 @@ def estimate(s, load, air, hits, optical=None):
     # Keep every measurement for inspection, but require sustained coverage
     # before preferring a height-based speed. Evaluate before range clipping.
     supported = np.zeros(n, bool)
-    for i, j in runs(np.isfinite(flow)):
+    swing = (rate > .8) & pole
+    for i, j in runs(np.isfinite(flow) & ~swing):
         if (j-i)*STEP >= SETTINGS["flow_support_ms"]:
             supported[i:j] = True
-    stops = _stops(accel, rms, rate, blocked | shock, flow)
+    stops = _stops(accel, rms, rate, blocked | shock, flow, pole=pole)
     status = np.full(n, "unknown", object)
     value = np.full(n, np.nan)
     edges = {}
@@ -321,6 +326,11 @@ def estimate(s, load, air, hits, optical=None):
         age[i:j][good] = distance[good]*STEP/1000
         status[i:j][good] = np.where(distance[good]*STEP <= SETTINGS["reliable_ms"], "short", "drift")
     error, angles = _extend(accel, axes, shock, status, value, age)
+    if pole:
+        # Heading fits assume that the camera follows the direction of travel.
+        # A hand can rotate independently and add tangential velocity.
+        angles[:] = 0.
+        error += 3.6*rate + np.where(np.isin(status, ["model", "carried", "drift"]), .5*value, 0.)
     rows = []
     for i, (ms, v, state, f) in enumerate(zip(t, value, status, flow)):
         imu = round(float(v), 1) if np.isfinite(v) else None
@@ -334,6 +344,8 @@ def estimate(s, load, air, hits, optical=None):
                 and imu is not None and imu >= max(6, .8*error[i])
                 and (abs(angles[i]) < 90 or imu >= 12)):
             row["heading_change_deg"] = round(float(angles[i]), 1)
+        if swing[i]:
+            row["pole_swing"] = True
         if np.isfinite(f):
             row["flow_per_s"] = round(float(f), 3)
             row["flow_supported"] = bool(supported[i])
@@ -366,6 +378,8 @@ def _fused_speed(rows, i, height):
             v = other["imu_kmh"]
             if v is None or v < moving or other["t_ms"] != row["t_ms"]+direction*step*STEP:
                 break
+            if other.get("pole_swing"):
+                break
             if "flow_per_s" not in other:
                 continue
             visual = other["flow_per_s"]*height*3.6
@@ -396,10 +410,36 @@ def _gps_free(rows, i, height):
             row["visual_kmh"] = round(row["flow_per_s"]*height*3.6, 1)
             if row.get("flow_supported"):
                 return row["visual_kmh"], "visual"
-        fused = _fused_speed(rows, i, height)
+        fused = None if row.get("pole_swing") else _fused_speed(rows, i, height)
         if fused is not None:
             return fused, "fused"
     return imu, "imu" if imu is not None else None
+
+
+def _continuous(rows, estimates):
+    """Limit unsupported jumps in ground estimates, preserving the raw measurements.
+
+    Work from both ends of each optical interval. An adjacent inertial sample
+    anchors the transition. A measured impulse may exceed the ordinary slew.
+    Never change an IMU-only estimate or bridge missing samples.
+    """
+    from .motion import runs
+    values = [v for v, _ in estimates]
+    for lo, hi in runs(np.array([src in ("visual", "fused") for _, src in estimates])):
+        # A single bad correspondence can spoil even a long textured run.
+        for i in range(lo+1, hi-1):
+            w = min(2, i-lo, hi-1-i)
+            if all(rows[j+1]["t_ms"]-rows[j]["t_ms"] == STEP for j in range(i-w, i+w)):
+                values[i] = median(v for v, _ in estimates[i-w:i+w+1])
+        for indices, step in ((range(lo, hi), 1), (range(hi-1, lo-1, -1), -1)):
+            for i in indices:
+                j = i-step
+                if not 0 <= j < len(rows) or values[j] is None or rows[i]["t_ms"]-rows[j]["t_ms"] != step*STEP:
+                    continue
+                a, b = rows[i]["imu_kmh"], rows[j]["imu_kmh"]
+                bound = max(5., abs(a-b) if None not in (a, b) else 0.)
+                values[i] = round(max(values[j]-bound, min(values[j]+bound, values[i])), 1)
+    return [(v, source if v == raw else "smoothed") for v, (raw, source) in zip(values, estimates)]
 
 
 def compare(rows, fixes, height=None, *, span=None):
@@ -411,13 +451,19 @@ def compare(rows, fixes, height=None, *, span=None):
     origin = rows[0]["t_ms"]-STEP//2
     for t, kmh in fixes:
         gps[(t-origin)//STEP].append(kmh)
+    for row in rows:
+        row.pop("visual_kmh", None)
+    estimates = [_gps_free(rows, i, height) for i in range(len(rows))]
+    continuous = _continuous(rows, estimates) if height is not None else estimates
     for i, row in enumerate(rows):
         if span is not None and not span[0] <= row["t_ms"] < span[1]:
             continue
         # A caller may compare the same trace again without fixes or height.
         row.pop("gps_kmh", None)
-        row.pop("visual_kmh", None)
-        value, source = _gps_free(rows, i, height)
+        value, source = continuous[i]
+        row.pop("unsmoothed_kmh", None)
+        if source == "smoothed":
+            row["unsmoothed_kmh"] = estimates[i][0]
         row.update(gps_free_kmh=value, gps_free_source=source)
         readings = gps.get((row["t_ms"]-origin)//STEP)
         if readings:
@@ -438,11 +484,12 @@ def _refine(cat, a, optical=None):
     require(samples is not None, "No supported motion samples on this recording.")
     if optical is None:
         optical = ground.scan(cat.cfg, a)
-    found, series = motion.analyze(samples, a["duration_ms"], optical=optical,
+    mount = moments.motion_mount(moments.latest(cat, a, "motion"))
+    found, series = motion.analyze(samples, a["duration_ms"], optical=optical, mount=mount,
                                    surroundings=lambda hit: ground.surroundings(cat.cfg, a, hit))
     require(optical or any("scene_before_px" in e for e in found), "No reliable image motion in this recording.")
     moments.save(cat, a, "motion", samples.source+" motion sensor and ground flow", found,
-                 model="ground", series=series)
+                 model="ground", series=series, mount=mount)
 
 
 def _assets(cat, project, ids, height):
@@ -523,7 +570,7 @@ def _trace(cat, project, a, height):
     # Use the same neighbours for a trim as for the full recording. Only
     # coincident GPS readings in the requested interval count in the report.
     comparison = compare(series, fixes, height, span=(lo, hi))
-    return dict(asset_id=asset, run=run["id"], input=run["input"], step_ms=STEP, height_m=height,
+    return dict(asset_id=asset, run=run["id"], input=run["input"], mount=moments.motion_mount(run), step_ms=STEP, height_m=height,
                 status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
                 note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "
                      "Deltas are signed changes of inertial speed. "

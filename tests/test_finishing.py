@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from sisucutai import audio, cutcheck, film, finish, grading, inventory, soundtrack
+from sisucutai import audio, camera, cutcheck, film, finish, follow, grading, inventory, soundtrack
 from sisucutai.core import Catalog, Config, ROOT, ScoutError, load
 
 
@@ -57,6 +57,80 @@ def test_fov_comparison_keeps_reviewed_camera(cfg, monkeypatch):
     out, = film.compare_angles(None, plan, cfg.root)
     assert Image.open(out).size == (4*416, 5*258)
     assert plan == before
+
+
+def test_reference_frames_are_opt_in_and_native_only():
+    shots = [dict(shot_id=f"s{i:02}", kind=kind, mode=mode) for i, (kind, mode) in enumerate(
+        [("x4", "keys"), ("gopro_max", "route"), ("equirect", "keys"), ("flat", "flat")], 1)]
+    before = deepcopy(shots)
+    film.reference_frames({}, shots)
+    assert shots == before
+    for bad in [None, ["fpv"], {"s03": "fpv"}, {"s04": "camera"}, {"s05": "world"},
+                {"s01": "helmet"}, {"s01": ["world"]}]:
+        with pytest.raises(ScoutError):
+            film.reference_frames({"shot_reference_frames": bad}, shots)
+    for bad in [{"s01": ["fpv"]}, {"s01": ["fpv","fpv"]}, {"s01": ["world","bad"]},
+                {"s02": ["fpv","camera"]}, {"s03": ["world","camera"]}]:
+        with pytest.raises(ScoutError):
+            film.reference_frames({"compare_reference_frames": bad}, shots)
+    film.reference_frames({"shot_reference_frames": {"s01":"camera_heading", "s02":"fpv"}}, shots)
+    assert [s.get("reference_frame") for s in shots] == ["camera_heading", "fpv", None, None]
+
+
+def test_reference_frame_comparison_reuses_only_matching_clips(cfg, monkeypatch):
+    cat = Catalog(cfg)
+    try:
+        asset = dict(asset_id="a", kind="x4", sha256="test", creation_time=None,
+                     mapping=dict(verified=True), range=[0,4000])
+        inv = dict(id="demo", assets={"a": asset})
+        cat.put("manifest", "p", inv)
+        monkeypatch.setattr(cat, "inventory", lambda p: inv)
+        monkeypatch.setattr(cfg, "render_id", lambda kind: "mock")
+        monkeypatch.setitem(film.SIZES, "16:9", (192,108))
+        sample = cfg.root/"test.mp4"
+        cfg.ff("-f", "lavfi", "-i", "testsrc2=s=192x108:r=30:d=1", "-c:v", "libx264", sample)
+        calls = []
+
+        def native(cfg, a, cmd, path, keys, **opts):
+            calls.append((opts["reference_frame"], opts["original"]))
+            path.write_bytes(sample.read_bytes())
+            return dict(reference_frame=opts["reference_frame"])
+
+        monkeypatch.setattr(camera, "native", native)
+        script = dict(aspect="16:9", manifest="demo",
+                      cuts=[[1,0,1,"keys",[[0,0,-12,120],[1,0,-12,120]],"Hold."]])
+        folder, default = film.plan(cat, "p", script, "movie", 1)
+        assert "reference_frame_previews" not in film.preview(cat, default, folder)["checks"]
+        world, = film.clips(cat, default)
+        assert calls == [("world", False)]
+        modes = ["world", "fpv", "camera_heading"]
+        script.update(shot_reference_frames={"s01":"fpv"}, compare_reference_frames={"s01":modes})
+        folder, plan = film.plan(cat, "p", script, "movie", 2)
+        before = deepcopy(plan)
+        checks = film.preview(cat, plan, folder)["checks"]
+        assert plan == before and checks["reference_frames"] == {"s01":"fpv"}
+        comparison = checks["reference_frame_previews"]["s01"]
+        assert Path(comparison["sheet"]).is_file()
+        assert comparison["clips"]["world"] == str(world)
+        assert len(set(comparison["clips"].values())) == 3
+        assert calls == [(mode,False) for mode in modes]
+        for data in (plan, default, plan):
+            film.clips(cat, data, original=True)
+        assert calls[3:] == [("fpv", True), ("world", True)]
+    finally:
+        cat.db.close()
+
+
+def test_tracking_never_borrows_a_world_box_or_path_for_fpv():
+    asset = dict(kind="x4", sha256="video")
+    world = dict(mode="route", source_in_ms=0, source_out_ms=1200)
+    assert film.path_for(asset, world) == film.path_for(asset, dict(world, reference_frame="world"))
+    assert film.path_for(asset, world) != film.path_for(asset, dict(world, reference_frame="fpv"))
+    shot = dict(world, mode="track", reference_frame="fpv", guide={"target":"rider"})
+    with pytest.raises(ScoutError, match="world coordinates"):
+        follow.anchors(None, asset, shot)
+    shot["guide"] = {"view":"down", "box":[100,200,300,450]}
+    assert follow.anchors(None, asset, shot)[0]["box"] == shot["guide"]["box"]
 
 
 def test_frontal_review_warns_about_requested_wide_angles(monkeypatch):

@@ -101,6 +101,31 @@ def test_max_last_second_uses_the_same_rational_clock(max_shot):
     assert args[args.index("--frames")+1] == "0,29"
 
 
+@pytest.mark.parametrize("kind", ["x4", "gopro_max"])
+@pytest.mark.parametrize("frame", camera.REFERENCE_FRAMES)
+def test_reference_frame_reaches_stills_preview_and_original(max_shot, kind, frame):
+    cfg, a, keys, result, calls = max_shot
+    cfg.renderer = cfg.renderer._replace(reference_frames=camera.REFERENCE_FRAMES)
+    if kind == "x4":
+        proxy = dict(path=str(cfg.root/"exact.lrv"), nominal_rate=a["nominal_rate"])
+        a.update(kind=kind, path=str(cfg.root/"full.insv"), mapping=dict(verified=True), proxy=proxy)
+        result.update(rendered_from=proxy["path"], source_quality="proxy")
+    for action, original in [("preview-reframe", False), ("reframe-clip", False), ("reframe-clip", True)]:
+        if original:
+            result.update(is_preview=False, rendered_from=a["path"], source_quality="original")
+        facts = camera.native(cfg, a, action, cfg.root/"out", keys, [0], size=(3840, 2160),
+                              original=original, reference_frame=frame)
+        assert calls[-1][1]["reference_frame"] == facts["reference_frame"] == frame
+        assert calls[-1][1]["yaw_deg"] == calls[0][1]["yaw_deg"]
+
+
+def test_missing_fpv_support_never_falls_back_to_world(max_shot):
+    cfg, a, keys, result, calls = max_shot
+    with pytest.raises(ScoutError, match="fpv support"):
+        camera.native(cfg, a, "reframe-clip", cfg.root/"out.mp4", keys, reference_frame="fpv")
+    assert not calls
+
+
 def test_max_pairs_and_world_curves_match_between_preview_and_export(max_shot):
     cfg, a, keys, result, calls = max_shot
     assert camera.probe_frames(cfg, a, 9960, 10010) == [[9977, 299 * 3003]]

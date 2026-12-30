@@ -8,7 +8,7 @@ description: Plan a virtual camera for X4 shots and safe framing for ordinary vi
 Read the selected shots and `examples/plan.example.json`. Inspect permitted evidence only.
 
 - Read the X4 setup recorded at import in the private project report. Carry confirmed profiles into `lens_profiles` for both native film scripts. For unknown setups, follow the comparison steps in `EDITING-TOOLS.md`.
-- For native X4 and MAX shots, read [the 360 camera modes](../../../EDITING.md#choose-a-camera-mode-for-360-video). Plan SisuCutAI shots in `world`. For a separate helmet FPV comparison, check both ski tips, the line ahead and the turn exit before adding any pan.
+- Keep native X4 and MAX shots in `world` by default. A helmet mount alone does not call for FPV. Use [another camera mode](../../../EDITING.md#choose-a-camera-mode-for-360-video) sparingly, for a specific movement or at the editor's request. Skip routine comparisons. If a change adds little or obscures the subject, keep the steady view.
 - For X4, compare at least two directions at the same instant. Check the horizon, stitch line, pole or hand, subject position and lead room. Prefer a held view when the action supplies enough movement. Preview the entry, keyframes, intermediate positions and exit.
 - Keep shot-relative offsets in the plan. Add source in-time once and convert to seconds for reframe360. The sample middle keyframe is 7.5 seconds on the recording clock. Test the short path across ±180° before accepting a pan.
 - For a flat shot, bypass the spherical adapter. Apply source orientation once. Compare fit with a crop that preserves the subject at all sampled times. Document intentional padding. Never stretch portrait video.

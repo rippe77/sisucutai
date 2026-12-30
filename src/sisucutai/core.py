@@ -16,6 +16,7 @@ from contextlib import contextmanager
 
 ROOT = Path(__file__).resolve().parents[2]
 SPHERICAL_KINDS = ("x4", "equirect", "gopro_max")
+REFERENCE_FRAMES = ("world", "camera_heading", "fpv", "camera")
 
 
 class ScoutError(Exception):
@@ -100,6 +101,7 @@ class Renderer(NamedTuple):
     nvdec: bool = False
     original_preview: bool = False
     preview_nvdec: bool = False
+    reference_frames: tuple[str, ...] = ()
 
 
 def renderer_support(exe):
@@ -113,7 +115,13 @@ def renderer_support(exe):
         export = run([exe, "clip", "export", "--help"], 10)
     except ScoutError:
         return Renderer()
-    return Renderer(shots=True, gopro_max=b"GoPro MAX" in init,
+    # Read the allowed values on the flag. The word "camera" elsewhere
+    # in the help text does not establish support for raw camera motion.
+    option = init.partition(b"--reference-frame")[2].partition(b"--")[0]
+    modes = re.search(rb"possible\s+values:\s*([^\]]+)\]", option)
+    names = {m.strip().replace(b"-", b"_") for m in modes[1].split(b",")} if modes else set()
+    frames = tuple(m for m in REFERENCE_FRAMES if m == "world" or m.encode() in names)
+    return Renderer(shots=True, gopro_max=b"GoPro MAX" in init, reference_frames=frames,
                     nvenc=all(b"--encoder" in h and b"nvenc" in h for h in (preview, export)),
                     nvdec=b"--decoder" in export and b"nvdec" in export,
                     original_preview=b"--original" in preview,

@@ -72,9 +72,9 @@ The JSON script binds a numbered source list to its manifest digest. Each cut gi
 | `flat` | Use FFmpeg with upright fit and deliberate padding. |
 | `track` | Follow the focal subject on spherical or ordinary footage. Supply a [target or manual box](EDITING-TOOLS.md#following-a-subject). Inspect the preview for gaps, identity changes and clipping. |
 
-X4 and [native GoPro MAX](GOPRO-MAX.md#native-gopro-max-56k) yaw use the world reference. A stitched MP4 uses the orientation of its exported panorama.
+X4 and [native GoPro MAX](GOPRO-MAX.md#native-gopro-max-56k) shots default to `world`. Leave this unchanged for routine edits. A stitched MP4 uses the orientation of its exported panorama.
 
-For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]` with an optional fourth value for maximum yaw deviation from the guide. Tracking still needs usable measurements. Inspect each preview before accepting the camera path. Both formats can share physical measurements for the same source interval and tracking method.
+For `route` and `selfie`, supply an empty guide or `[yaw, pitch, horizontal FOV]` with an optional fourth value for maximum yaw deviation from the guide. Tracking still needs usable measurements. Inspect each preview before accepting the camera path. Both formats can share measurements for the same source interval, reference frame and tracking method.
 
 Music cues contain timeline start, track start, duration, fade in and fade out in seconds. Use a music file inside the data root. Automation rows give time and gain in dB. Original camera audio is retained, high-pass filtered, levelled and faded at the cuts. Set `credit` and optional `credit_detail` for the screen and `license` for the file metadata. See [local speech and sound](EDITING-TOOLS.md#local-speech-and-sound) for subtitles and music automation during speech. The title uses local Windows fonts. Each version has independent timing, overlays and camera choices.
 
@@ -93,6 +93,7 @@ See [shot finishing](docs/FINISHING.md) for a script fragment, parameter ranges,
 | `sync_events`, `cut_offsets_ms` | Align a source event with a musical accent or deliberately advance or delay one cut. See [timing examples](docs/FINISHING.md#time-the-action). |
 | `framing_style`, `compare_fov` | Choose `natural` for more selective spherical framing or keep the `classic` default. Compare fixed angles by shot ID in preview. |
 | `shot_projections`, `compare_projections` | Choose a projection per spherical shot and compare selected lens and width combinations in the preview. |
+| `shot_reference_frames`, `compare_reference_frames` | [Change how a native 360° shot follows the camera](docs/FINISHING.md#camera-motion-on-native-360-shots). Compare modes only on selected `keys` shots. |
 | `colour_review`, `shot_grades` | Inspect the chosen crops and neighbouring shots. Apply explicit per-shot SDR corrections before the overall grade. |
 | `colour_intent`, `colour_reference`, `lut` | Describe the desired palette, compare against one shot anywhere in the film and optionally apply a local 3D .cube look before artwork. |
 | `audio_review`, `shot_audio` | Measure low-frequency energy and select local wind, speech, noise or natural sound treatment by shot ID. |
@@ -181,6 +182,7 @@ Paths are relative to the settings file. Keep the matching FFmpeg and FFprobe be
 Run `sisucutai --json doctor` to check the selected tools and codecs.
 
 - `x4_available` and `gopro_max_available` report which native inputs the installed tools support.
+- `reframe360_reference_frames` lists the camera modes advertised by the selected renderer. Choose the [default or an occasional alternative](EDITING.md#choose-a-camera-mode-for-360-video) for each shot.
 - `reframe360_nvenc` reports hardware encoding for MP4 previews and exports. `reframe360_preview_nvdec` and `reframe360_nvdec` report hardware decoding for video previews and original exports respectively. The checks use each command's advertised options and a one-frame FFmpeg test on this machine. Builds with export-only NVDEC still use software decoding for previews. Still sheets keep the renderer's default decoder. X4 lens profiles, camera curves, stabilisation and projection choices apply with either encoder.
 - `encoder` and `decoder` report the separate FFmpeg choices for ordinary clips and final assembly. The FFmpeg executable under `[tools]` can differ from the one used by reframe360.
 

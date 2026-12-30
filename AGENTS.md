@@ -24,6 +24,8 @@ Before selecting, framing, cutting or reviewing footage, read [EDITING.md](EDITI
 
 Choose the subject from the current activity and camera placement. Check the whole movement in each requested aspect ratio. Preserve previous cuts and their source observations. For an explicitly requested trip film use [TRIP-EDITS.md](TRIP-EDITS.md) for the production stages and optional NVDEC/NVENC settings. The 25-second draft instructions in the role files apply to the pilot.
 
+Keep the default `world` view for native 360° shots unless the brief or a specific movement justifies a [different camera mode](EDITING.md#choose-a-camera-mode-for-360-video). A helmet mount alone is insufficient reason to use FPV. Skip mode comparisons on routine shots. When in doubt, keep the steady view.
+
 On new trip films, the editor directing the cut chooses the [virtual lens and colour treatment](docs/FINISHING.md). Use the brief and the movement in the shot to choose a projection. Compare alternatives on representative shots at preview time. Recommend a film look in plain language, choose a reference shot, check continuity across cuts and preserve intentional changes of light. A creative LUT is optional. Record the chosen look and unusual lens choices in the script and report.
 
 When the editor requests an InQik look, check `looks/InQik/` under the configured data root first. If missing, [install the pack from InQik](docs/FINISHING.md#install-the-inqik-luts). Keep the ZIP and LUTs local. Never send footage or frames to the download page.

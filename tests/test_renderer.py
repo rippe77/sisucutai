@@ -40,6 +40,17 @@ def test_software_renderer_detects_max_independently(monkeypatch, max_support):
         assert err.value.code == "MAX_UNSUPPORTED"
 
 
+def test_reference_frames_come_from_the_selected_build(monkeypatch):
+    help_text = (b"Camera settings for shooting in fpv. --reference-frame <FRAME>\n"
+                 b"  [possible values: world, camera-heading,\n    camera]\n--projection <LENS>")
+    monkeypatch.setattr(core, "run", lambda *args: help_text)
+    assert core.renderer_support("older").reference_frames == ("world", "camera_heading", "camera")
+    help_text = help_text.replace(b"world,", b"world, fpv,")
+    assert core.renderer_support("current").reference_frames == core.REFERENCE_FRAMES
+    help_text = b"--reference-frame <FRAME>\n--unrelated [possible values: camera, fpv]"
+    assert core.renderer_support("legacy").reference_frames == ("world",)
+
+
 def test_legacy_renderer_has_no_shot_interface(monkeypatch):
     def unsupported(*args):
         raise core.ScoutError("TOOL_ERROR", "Unknown command")

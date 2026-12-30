@@ -41,20 +41,20 @@ When several rows apply, prioritise the action the shot is meant to explain. A h
 
 ## Choose a camera mode for 360 video
 
-Choose the subject and direction first. Then decide which movements the viewer should feel. A forward helmet shot can show the same ski tips and trail in all four modes. The difference becomes clear when the skier leans, looks down or checks over a shoulder.
+**Keep `world` as the default.** An entire film can stay in this mode. Preserve approved framing. Leave the mode fields out of routine edits and avoid rotating through modes for variety. Choose the subject and direction first. A helmet mount alone tells you little about which movements the viewer should feel.
 
-**SisuCutAI currently uses `world` for native Insta360 X4 and GoPro MAX shots.** Its film scripts have no mode selector. The other modes below are available directly in reframe360 0.6.7. For stitched 360° MP4s, SisuCutAI uses the orientation already rendered into the panorama.
+For native Insta360 X4 and GoPro MAX shots, [override the mode on an individual shot](docs/FINISHING.md#camera-motion-on-native-360-shots) when the editor asks or when a particular movement helps tell the story. For stitched 360° MP4s, SisuCutAI uses the orientation already rendered into the panorama.
 
 | reframe360 `reference_frame` | What the viewer sees | When to consider it |
 |---|---|---|
 | `world` | A level horizon and a direction fixed relative to the start of the recording. Use yaw keys to follow a bend. | A landscape, a rider seen from a pole or backpack, or a subject that should stay in view when the wearer turns away. |
 | `camera_heading` | The view turns smoothly with the front lens while the horizon stays level. | A forward route view when the camera points along the trail. Check for sideways glances or a swinging pole. |
 | `fpv` | Smoothed motion on all three axes. The view retains sustained lean and pitch. | A short helmet or body-mounted turn where the lean conveys speed. Check that the exit stays visible through the deepest lean and any head dip. |
-| `camera` | Every movement of the physical camera, including vibration. | A diagnostic comparison or a deliberately raw moment. Preview it at playback speed. |
+| `camera` | Every movement of the physical camera, including vibration. | Mainly for diagnosis. Reserve raw motion in a finished cut for an explicit creative request. |
 
-For a direct reframe360 comparison, use `shot init --reference-frame fpv` or set `"reference_frame": "fpv"` in a separate reframe360 shot file. The CLI spells `camera_heading` as `camera-heading`. Keep the trim, projection and field of view the same. Match the opening composition, then watch the entry, apex and exit in each requested aspect ratio.
+For example, one short FPV shot can convey the lean into a tight turn. Start with a held angle relative to the helmet. If the helmet turns 45° with the trail, replaying a 45° `world` pan in FPV can turn the view roughly 90°. Keep the ski tips, the line ahead and the exit readable.
 
-Start a helmet FPV test with a held angle relative to the mount. If the helmet turns 45° with the trail, replaying a 45° `world` pan in FPV can turn the view roughly 90°. Recheck the framing and rebuild any tracking in the chosen reference frame. Keep the original world-space keys and observations for the SisuCutAI edit.
+When the choice is genuinely uncertain, compare `world` with one alternative on a representative shot. Watch at normal speed with the adjacent cuts in mind. Check each requested aspect ratio for distracting head checks, a tilted horizon that carries into the cut or a lost subject. If the benefit is unclear, stay with `world`. Explain any deliberate change in the shot's editorial reason.
 
 ## Direct the camera through time
 

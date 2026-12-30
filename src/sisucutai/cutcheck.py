@@ -71,10 +71,12 @@ def summary(cat, data):
     share, run = cameras(names, shots)
     warnings = []
     rhythm = {}
-    angles, projections = {}, {}
+    angles, projections, frames = {}, {}, {}
     wide = 135 if data["script"].get("aspect") == "9:16" else 200
     for shot in shots:
         sid = shot["shot_id"]
+        if shot.get("kind") in ("x4", "gopro_max"):
+            frames[sid] = shot.get("reference_frame", "world")
         details = {k:shot[k] for k in ("speed_curve","frame_sampling","sync_event","cut_offset_ms","zoom_keys")
                    if k in shot}
         if details:
@@ -105,5 +107,5 @@ def summary(cat, data):
         if cue[2] != "end" and cue[0]+cue[2] > total+.001:
             warnings.append(dict(cue=i, issue="music_cue_too_long", seconds=round(cue[0]+cue[2]-total, 2)))
     return dict(seconds=total, cameras=share, longest_same_camera=run, warnings=warnings, horizontal_fov=angles,
-                projections=projections, rhythm=rhythm,
+                projections=projections, reference_frames=frames, rhythm=rhythm,
                 published=published.reuse(cat, inv["assets"], shots, data["edit"], data["project"]))

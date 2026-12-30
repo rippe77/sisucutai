@@ -12,9 +12,11 @@ from sisucutai.core import Catalog, Config, ROOT, ScoutError, load, publish
 
 def test_extend_holds_360_edges_and_keeps_source_keys_in_place():
     shot = dict(source_in_ms=500, source_out_ms=2000, timeline_in_ms=0, timeline_out_ms=2000,
+                reference_frame="fpv",
                 speed_curve=[[0,.5,0],[2000,1,1500]], audio_in_ms=450, audio_start_offset_ms=-100,
                 keyframes=[dict(offset_ms=0,yaw=45), dict(offset_ms=1500,yaw=90)])
     padded, head, length, count = timeline.extend(shot, (0, 4000), 60, -3, 60)
+    assert padded["reference_frame"] == "fpv"
     assert (head,length,count) == (30,60,150)
     assert padded["speed_curve"] == [[0,.5,0],[1000,.5,500],[3000,1,2000],[5000,1,4000]]
     assert [(k["offset_ms"],k["yaw"]) for k in padded["keyframes"]] == [

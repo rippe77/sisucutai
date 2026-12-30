@@ -229,6 +229,7 @@ def doctor(cfg):
                 tools=cfg.tools, versions=versions, audio=audio_status(cfg),
                 gopro_max_available=flat and bool(versions["reframe360"]) and cfg.renderer.gopro_max,
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and cfg.renderer.shots,
+                reframe360_reference_frames=list(cfg.renderer.reference_frames),
                 reframe360_nvenc=cfg.native_codecs.nvenc, reframe360_nvdec=cfg.native_codecs.nvdec,
                 reframe360_preview_nvdec=cfg.native_nvdec(original=False),
                 free_gib=free, space_ok=free >= cfg.settings["resources"]["min_free_gib"],

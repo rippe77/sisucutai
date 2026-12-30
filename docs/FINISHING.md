@@ -86,7 +86,7 @@ In a 360° `keys` shot, decrease horizontal FOV to push in or increase it to rev
 
 ## Frame the subject
 
-Check [how a 360° view follows the camera](../EDITING.md#choose-a-camera-mode-for-360-video) before planning a pan. SisuCutAI uses the levelled `world` view on X4 and MAX originals. Changing the projection changes the lens geometry and leaves stabilisation unchanged.
+Check [how a 360° view follows the camera](../EDITING.md#choose-a-camera-mode-for-360-video) before planning a pan. Changing the projection changes the lens geometry and leaves stabilisation unchanged.
 
 `framing_style` defaults to `classic` for compatibility. Try `natural` on new spherical footage. It reuses existing motion data. It affects unguided `selfie` and `route` moves and spherical `track` shots. Explicit camera guides and manual `keys` keep their angles. Earlier requests to widen a tracked shot still apply.
 
@@ -95,6 +95,26 @@ Check [how a 360° view follows the camera](../EDITING.md#choose-a-camera-mode-f
 - **Track** compares coverage and movement with less extra width. Review the tracking gap and clipping estimates. A nearby pole, occlusion or a second rider can confuse the tracker.
 
 Inspect `checks.horizontal_fov` and `wide_angle` warnings in the preview. At 200° in landscape or 135° in portrait the framing deserves a second look. These thresholds allow deliberate exceptions. The starting angles above assume stereographic projection. Use narrower views for a reaction, a distant subject or a landscape when the scene allows.
+
+### Camera motion on native 360 shots
+
+Leave both settings out for a normal cut. The default `world` keeps the horizon level. To convey the lean through one turn on a native X4 or GoPro MAX, a film script can override just that shot.
+
+```json
+{
+  "shot_reference_frames": {"s03": "fpv"}
+}
+```
+
+Choose `world`, `camera_heading`, `fpv` or `camera` per shot. Check `reframe360_reference_frames` in `doctor` for the installed build. An unsupported choice produces an error. Ordinary video and stitched MP4 panoramas have no native reference frame setting.
+
+- `keys` angles are relative to the selected frame. Start a helmet test with a held view, for example `[[0, 0, -15, 130], ["end", 0, -15, 130]]`. Check where the front lens actually points.
+- `route` and `selfie` measure the shot in its selected frame. A guide's yaw also uses that frame. Camera rotation can leave `route` without enough reliable motion to follow the trail. Keep the existing `world` shot in that case. If the brief specifically calls for FPV, try a held `keys` view and check it through the turn.
+- `track` can use saved subject observations in `world`. In other modes supply a [manual box](../EDITING-TOOLS.md#following-a-subject) measured in the selected frame. Library observations and ground speed analysis stay in `world`.
+
+For an occasional comparison on a `keys` shot, add `"compare_reference_frames": {"s03": ["world", "fpv"]}`. The preview accepts two to four distinct modes and replays the same numeric keys in each. The physical direction may differ. Open `checks.reference_frame_previews.s03.clips` for the videos and `.sheet` for five matching sample times. The comparison leaves the selected mode unchanged.
+
+Check `checks.reference_frames` for the modes used in the cut. Preview, final render and Resolve media use the same choice. Save a new revision to change it.
 
 ### Choose the projection at the first framing preview
 

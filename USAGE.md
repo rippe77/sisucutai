@@ -157,7 +157,7 @@ Invoke-SisuCutAIPilot -Arguments (@('qa') + $edit + $revision)
 
 To import a corrected plan, edit a copy of the JSON. Set `base_revision` to the current revision, increment `revision` by one and keep valid candidate IDs. Never overwrite the previous plan. Repeat preview, draft and QA with the returned revision. A shot marked `"locked": true` must stay unchanged in later revisions.
 
-For a reviewed upright crop, use `"framing": {"mode":"crop","rotation_applied":true,"rect":[0.05,0.1,0.9,0.8],"reviewed":true}`. Rectangle coordinates specify left, top, width and height in fractions of the upright picture. Fit and crop preserve display aspect ratio and may add padding. FFmpeg applies metadata rotation once. The native X4 path uses world mode and a Rec.709 proxy draft. X4 keyframe offsets are shot-relative. Native keyframe times include source in-time exactly once.
+For a reviewed upright crop, use `"framing": {"mode":"crop","rotation_applied":true,"rect":[0.05,0.1,0.9,0.8],"reviewed":true}`. Rectangle coordinates specify left, top, width and height in fractions of the upright picture. Fit and crop preserve display aspect ratio and may add padding. FFmpeg applies metadata rotation once. The X4 pilot uses world mode and a Rec.709 proxy draft. [Trip film scripts](docs/FINISHING.md#camera-motion-on-native-360-shots) also support per-shot reference frames. X4 keyframe offsets are shot-relative. Native keyframe times include source in-time exactly once.
 
 ```powershell
 $file = Read-Host 'Path to revised plan JSON'

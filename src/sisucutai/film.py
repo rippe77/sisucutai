@@ -26,6 +26,7 @@ def path_for(a, shot):
     """Share the exact measurement key with tracking-gap checks in cutcheck."""
     key = digest(a["sha256"], a.get("proxy", {}).get("sha256"), shot["source_in_ms"],
                  shot["source_out_ms"], shot["mode"], tracking.FOV, tracking.SIDE, "path1")
+    key = camera.reference_key(key, shot.get("reference_frame", "world"))
     return camera.preview_key(a, camera.projection_key(a, key))
 
 
@@ -41,7 +42,8 @@ def measure(cat, a, shot):
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             keys = [dict(t=t/1000, pitch=-90, yaw=0, fov=tracking.FOV) for t in (lo, hi)]
-            camera.native(cat.cfg, a, "reframe-clip", tmp, keys, size=(tracking.SIDE, tracking.SIDE))
+            camera.native(cat.cfg, a, "reframe-clip", tmp, keys, size=(tracking.SIDE, tracking.SIDE),
+                          reference_frame=shot.get("reference_frame", "world"))
             tmp.replace(path)
         raw = list(tracking.measurements(path, lo, hi, "flow" if mode == "route" else "skier"))
         points = tracking.smooth(raw, "helmet" if mode == "route" else "selfie")
@@ -231,7 +233,28 @@ def compile_shots(inv, script, *, cat=None, grid=None):
             shots[-1].update(source_project=script["sources"][n-1]["project"], sha256=a["sha256"])
         elapsed += length
     require(0 < elapsed <= 180000, "Trip edits must run for at most three minutes.")
+    reference_frames(script, shots)
     return shots
+
+
+def reference_frames(script, shots):
+    """Choose the coordinate system before measuring or authoring a move."""
+    native = {s["shot_id"]: s for s in shots if s["kind"] in ("x4", "gopro_max")}
+    choices = script.get("shot_reference_frames", {})
+    compare = script.get("compare_reference_frames", {})
+    for field, options in (("shot_reference_frames", choices), ("compare_reference_frames", compare)):
+        require(isinstance(options, dict) and options.keys() <= native.keys(),
+                f"Use native X4 or GoPro MAX shot IDs in {field}.")
+    for sid, frame in choices.items():
+        require(frame in camera.REFERENCE_FRAMES, f"{sid}: Choose world, camera_heading, fpv or camera.")
+        native[sid]["reference_frame"] = frame
+    for sid, options in compare.items():
+        require(native[sid]["mode"] == "keys",
+                f"{sid}: Compare reference frames on a keys shot with explicit camera angles.")
+        require(isinstance(options, list) and 2 <= len(options) <= 4
+                and all(frame in camera.REFERENCE_FRAMES for frame in options)
+                and len(set(options)) == len(options),
+                f"{sid}: Compare two to four distinct modes from world, camera_heading, fpv and camera.")
 
 
 def projection_choices(script, shots):
@@ -384,6 +407,8 @@ def clips(cat, data, original=False):
         # Keep old auto renders reusable. Corrected optics require different pixels in both stages.
         profile = shot.get("lens_profile", "auto")
         projection = shot.get("projection", camera.DEFAULT_PROJECTION)
+        frame = shot.get("reference_frame", "world")
+        key = camera.reference_key(key, frame)
         if projection != camera.DEFAULT_PROJECTION:
             key = digest(key, "film-projection-v1", projection)
         if profile != "auto":
@@ -418,7 +443,8 @@ def clips(cat, data, original=False):
                     keys.append(dict(keys[-1], t=(shot["source_out_ms"]+spare)/1000))
                 try:
                     facts = camera.native(cfg, a, "reframe-clip", native, keys,
-                                          size=size, original=original, lens_profile=profile, projection=projection)
+                                          size=size, original=original, lens_profile=profile, projection=projection,
+                                          reference_frame=frame)
                     if change:
                         stream = next(s for s in cfg.probe(native)["streams"] if s["codec_type"] == "video")
                         require(abs(float(stream["duration"])-source_length-spare/1000) < .09, "Wrong projection duration.")
@@ -485,26 +511,46 @@ def compare_angles(cat, data, folder, *, projections=False):
             (shot.get("projection", camera.DEFAULT_PROJECTION), f) for f in choices]
         variants = [dict(shot, projection=name, keyframes=[dict(k, fov=f) for k in shot["keyframes"]])
                     for name, f in options]
-        columns = []
-        for path in clips(cat, dict(data, shots=variants)):
-            with tracking.video(path) as cap:
-                n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-                frames = []
-                for i in np.linspace(0, n-1, 5).round().astype(int):
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
-                    ok, frame = cap.read()
-                    require(ok, "Missing angle comparison frame.")
-                    image = Image.fromarray(frame[:,:,::-1])
-                    image.thumbnail((480,480))
-                    frames.append(image)
-                columns.append(frames)
-        labels = [f"{sid} {name} {f:g}° {i*25}%" for i in range(5) for name,f in options]
         prefix = "projections" if projections else "angles"
-        out = folder/f"{prefix}-{sid}.jpg"
-        camera.mosaic([im for row in zip(*columns) for im in row], labels, len(options),
-                      (216,384) if portrait else (416,234)).save(out, quality=92)
-        paths.append(str(out))
+        labels = [f"{sid} {name} {f:g}°" for name,f in options]
+        paths.append(comparison_sheet(clips(cat, dict(data, shots=variants)), labels, portrait,
+                                      folder/f"{prefix}-{sid}.jpg"))
     return paths
+
+
+def comparison_sheet(paths, names, portrait, out):
+    """Align the same five output instants in every column."""
+    columns = []
+    for path in paths:
+        with tracking.video(path) as cap:
+            n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            frames = []
+            for i in np.linspace(0, n-1, 5).round().astype(int):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+                ok, frame = cap.read()
+                require(ok, "Missing camera comparison frame.")
+                image = Image.fromarray(frame[:,:,::-1])
+                image.thumbnail((480,480))
+                frames.append(image)
+            columns.append(frames)
+    labels = [f"{name} {i*25}%" for i in range(5) for name in names]
+    camera.mosaic([im for row in zip(*columns) for im in row], labels, len(names),
+                  (216,384) if portrait else (416,234)).save(out, quality=92)
+    return str(out)
+
+
+def compare_reference_frames(cat, data, folder):
+    """Replay the same explicit angles in each coordinate system for motion review."""
+    result = {}
+    shots = {s["shot_id"]: s for s in data["shots"]}
+    portrait = data["script"]["aspect"] == "9:16"
+    for sid, modes in data["script"]["compare_reference_frames"].items():
+        variants = [dict(shots[sid], reference_frame=mode) for mode in modes]
+        paths = clips(cat, dict(data, shots=variants))
+        labels = [f"{sid} {mode}" for mode in modes]
+        image = comparison_sheet(paths, labels, portrait, folder/f"reference-frames-{sid}.jpg")
+        result[sid] = dict(sheet=image, clips={m: str(p) for m,p in zip(modes, paths, strict=True)})
+    return result
 
 
 def preview(cat, data, folder):
@@ -547,6 +593,8 @@ def preview(cat, data, folder):
         checks["angle_sheets"] = compare_angles(cat, data, folder)
     if data["script"].get("compare_projections"):
         checks["projection_sheets"] = compare_angles(cat, data, folder, projections=True)
+    if data["script"].get("compare_reference_frames"):
+        checks["reference_frame_previews"] = compare_reference_frames(cat, data, folder)
     sources = {"max_source_quality": max_sources} if max_sources else {}
     publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks, **sources))
     return dict(previews=paths, checks=checks, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},

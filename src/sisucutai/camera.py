@@ -11,7 +11,7 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageOps
 
-from .core import SPHERICAL_KINDS, digest, fingerprint, publish, require, run
+from .core import REFERENCE_FRAMES, SPHERICAL_KINDS, digest, fingerprint, publish, require, run
 
 VIEWS = {f"v{i}": {"yaw": yaw, "pitch": -5, "roll": 0, "fov": 110}
          for i, yaw in enumerate((0, 90, 180, -90), 1)}
@@ -30,6 +30,11 @@ def check_projection(name, widths):
     require(all(type(f) in (float, int) and 5 <= f <= FOV_LIMITS[name] for f in widths),
             f"{name} requires horizontal angles from 5 to {FOV_LIMITS[name]} degrees.",
             "Adjust the shot guide or choose another projection.")
+
+
+def reference_key(key, frame):
+    """Keep existing world-space pixels and measurements reusable."""
+    return key if frame == "world" else digest(key, "reference-frame-v1", frame)
 
 
 def projection_key(asset, key):
@@ -171,8 +176,10 @@ def yaw_steps(shot):
 LENS_PROFILES = ("auto", "bare", "guard", "nd")
 
 
-def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
-    """Translate world-space keys into 0.6 output-frame curves at recording speed."""
+def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION,
+              reference_frame="world"):
+    """Translate keys in the selected reference frame into curves at recording speed."""
+    require(reference_frame in REFERENCE_FRAMES, "Unknown native camera reference frame.")
     require(lens_profile in LENS_PROFILES, "Unknown X4 lens profile.")
     check_projection(projection, (k["fov"] for k in keys))
     rate = Fraction(media["nominal_rate"])
@@ -187,7 +194,7 @@ def shot_spec(media, keys, size, original, *, lens_profile="auto", projection=DE
                 for k in keys]
 
     # Source time stays linear even when the camera rotation has smooth easing.
-    return dict(version=1, recording=str(media["path"]), reference_frame="world",
+    return dict(version=1, recording=str(media["path"]), reference_frame=reference_frame,
                 width=size[0], height=size[1], projection=projection, lens_profile=lens_profile,
                 frame_rate=dict(frames=rate.numerator, seconds=rate.denominator), duration_frames=count,
                 source_time_s=[dict(frame=i, value=start+i/fps, ease="linear") for i in (0, count)],
@@ -212,9 +219,11 @@ def verify_codecs(cfg, facts, original):
         require(facts.get("decoder") == "nvdec", "Unexpected native hardware decoder.")
 
 
-def x4_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION):
+def x4_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", projection=DEFAULT_PROJECTION,
+            reference_frame="world"):
     exe = cfg.native_tool("x4")
-    spec = shot_spec(media, keys, size, original, lens_profile=lens_profile, projection=projection)
+    spec = shot_spec(media, keys, size, original, lens_profile=lens_profile, projection=projection,
+                     reference_frame=reference_frame)
     with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
         shot = Path(tmp)/"shot.json"
         publish(shot, spec)
@@ -236,7 +245,7 @@ def x4_clip(cfg, media, path, keys, size, original, *, lens_profile="auto", proj
                 "Expected a proxy preview.")
     return dict(decoder=facts.get("decoder", "software"), encoder=facts.get("encoder", "libx264"),
                 verification=facts.get("verification"), is_preview=not original,
-                lens_profile=lens_profile, projection=projection)
+                lens_profile=lens_profile, projection=projection, reference_frame=reference_frame)
 
 
 def inspect_frames(exe, source, frames, path, *, max_original=False):
@@ -249,7 +258,7 @@ def inspect_frames(exe, source, frames, path, *, max_original=False):
     return {"shown_at": facts["shown_at_s"], "swings": facts.get("swings", [])}
 
 
-def x4_sheet(cfg, a, command, path, keys, times, size):
+def x4_sheet(cfg, a, command, path, keys, times, size, reference_frame):
     """Use the verified X4 proxy directly with the shared shot CLI."""
     exe = cfg.native_tool("x4")
     media = a["proxy"]
@@ -262,7 +271,7 @@ def x4_sheet(cfg, a, command, path, keys, times, size):
         return inspect_frames(exe, source, [int(t*fps/1000+.5) for t in times], path)
     require(command == "preview-reframe", "Unsupported X4 still operation.")
     require(all(0 <= t <= (keys[-1]["t"]-keys[0]["t"])*1000+.01 for t in times), "Invalid X4 preview times.")
-    spec = shot_spec(media, keys, size, False)
+    spec = shot_spec(media, keys, size, False, reference_frame=reference_frame)
     count = spec["duration_frames"]
     first = int(keys[0]["t"] * fps + .5)
     frames = [min(count-1, max(0, int((keys[0]["t"]+t/1000)*fps+.5)-first)) for t in times]
@@ -274,10 +283,10 @@ def x4_sheet(cfg, a, command, path, keys, times, size):
     require(facts.get("is_preview") and facts.get("source_quality") == "proxy"
             and Path(facts["rendered_from"]).resolve() == source.resolve() and facts["validation"]["valid"]
             and path.is_file() and path.stat().st_size, "Unexpected X4 preview source or output.")
-    return {"source_quality": "proxy", "reference_frame": "world"}
+    return {"source_quality": "proxy", "reference_frame": reference_frame}
 
 
-def max_native(cfg, a, command, path, keys, times, size, original, projection):
+def max_native(cfg, a, command, path, keys, times, size, original, projection, reference_frame):
     """Keep the original MAX clock and attitude even when reframe360 selects LRV pixels."""
     exe = cfg.native_tool("gopro_max")
     source = Path(a["path"])
@@ -291,7 +300,7 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
         return inspect_frames(exe, source, frames, path, max_original=True)
 
     require(command in ("preview-reframe", "reframe-clip"), "Unsupported MAX operation.")
-    spec = shot_spec(a, keys, size, original, projection=projection)
+    spec = shot_spec(a, keys, size, original, projection=projection, reference_frame=reference_frame)
     spec["sound"] = "none"  # SisuCutAI mixes the original stereo track separately.
     # Quantise the start once, on the same clock as reframe360's nearest_frame.
     first = int(keys[0]["t"] * fps + 0.5)
@@ -339,21 +348,28 @@ def max_native(cfg, a, command, path, keys, times, size, original, projection):
         require(facts.get("is_preview") and quality in ("original", "proxy")
                 and facts.get("start_frame") == 0 and facts.get("end_frame") == count,
                 "Expected a verified MAX preview.")
-    return dict(projection=projection, reference_frame="world", decoder=facts.get("decoder", "software"),
+    return dict(projection=projection, reference_frame=reference_frame, decoder=facts.get("decoder", "software"),
                 encoder=facts.get("encoder", "libx264" if command == "reframe-clip" else None), source_quality=quality,
                 verification=facts.get("verification"), is_preview=not original,
                 warnings=facts["validation"].get("warnings", []))
 
 
 def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=False, lens_profile="auto",
-           projection=DEFAULT_PROJECTION):
+           projection=DEFAULT_PROJECTION, reference_frame="world"):
     require(a["kind"] in SPHERICAL_KINDS and a["mapping"]["verified"], "Unverified spherical input.")
+    if reference_frame != "world":
+        require(a["kind"] in ("x4", "gopro_max") and command in ("preview-reframe", "reframe-clip"),
+                "Camera reference frames require a native X4 or GoPro MAX shot.")
+        require(reference_frame in REFERENCE_FRAMES, "Unknown native camera reference frame.")
+        require(reference_frame in cfg.renderer.reference_frames,
+                f"The selected reframe360 build does not advertise {reference_frame} support.",
+                "Check reframe360_reference_frames in doctor or install a compatible build.")
     if projection != DEFAULT_PROJECTION:
         require(command == "reframe-clip", "Choose alternative projections in a film preview or render.")
         check_projection(projection, (k["fov"] for k in keys))
     if a["kind"] == "gopro_max":
         require(lens_profile == "auto", "Explicit lens profiles apply only to X4 recordings.")
-        return max_native(cfg, a, command, path, keys, times, size, original, projection)
+        return max_native(cfg, a, command, path, keys, times, size, original, projection, reference_frame)
     if a["kind"] == "equirect":
         require(lens_profile == "auto", "Explicit lens profiles apply only to X4 recordings.")
         from . import equirect
@@ -371,8 +387,8 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
         return {"projection": "ffmpeg-v360"}
     if command == "reframe-clip":
         return x4_clip(cfg, a if original else a["proxy"], path, keys, size, original,
-                       lens_profile=lens_profile, projection=projection)
-    return x4_sheet(cfg, a, command, path, keys, times, size)
+                       lens_profile=lens_profile, projection=projection, reference_frame=reference_frame)
+    return x4_sheet(cfg, a, command, path, keys, times, size, reference_frame)
 
 
 def tiles(sheet, count):

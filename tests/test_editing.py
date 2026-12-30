@@ -228,6 +228,27 @@ def test_locked_shots_and_camera_feedback(project):
     assert "feedback_ids" not in shot and "framing_review" not in shot
 
 
+def test_tracking_reuses_only_measurements_in_the_same_reference_frame(project, monkeypatch):
+    cat, _ = project
+    asset = dict(kind="x4", sha256="test", range=[0,8000])
+    shot = dict(source_in_ms=500, source_out_ms=2000, mode="route")
+    renders = []
+
+    def native(cfg, a, cmd, path, keys, **options):
+        renders.append(options["reference_frame"])
+        path.touch()
+
+    monkeypatch.setattr(camera, "native", native)
+    monkeypatch.setattr(film.tracking, "measurements", lambda *args: [])
+    monkeypatch.setattr(follow, "frames", lambda *args: [])
+    monkeypatch.setattr(follow, "follow", lambda *args: [[500,80,80,12,12,1]])
+    for frame in ("world", "fpv", "world", "fpv"):
+        request = dict(shot, reference_frame=frame)
+        film.measure(cat, asset, request)
+        follow.measure(cat, asset, dict(request, mode="track"), [{"subject":"manual"}])
+    assert renders == ["world", "world", "fpv", "fpv"]
+
+
 def test_only_focal_subject_can_seed_tracking(project,monkeypatch):
     cat,a = project
     shot = dict(guide={"target":"blue jacket"},source_in_ms=0,source_out_ms=1300)

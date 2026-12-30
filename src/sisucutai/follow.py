@@ -22,6 +22,9 @@ def anchors(cat, asset, shot):
                 and (view in camera.view_map(asset) or view=="down" and asset["kind"] in SPHERICAL_KINDS),
                 "Invalid seed time, view or box in thousandths.")
         return [dict(t=t, view=view, box=guide["box"], confidence=1, visibility=1, subject="manual")]
+    require(shot.get("reference_frame", "world") == "world",
+            "Saved subject boxes use world coordinates.",
+            "Choose world or supply a manual tracking box in the selected reference frame.")
     terms = guide.get("target","").lower().replace("_"," ").split()
     def eligible(s):
         # A cue can mention other people. The box belongs to the focal subject only.
@@ -136,11 +139,11 @@ def track_forward(frames, seeds):
         yield [t,*map(float,center),*map(float,size),float(score)]
 
 
-def proxy(cat, asset, lo, hi):
+def proxy(cat, asset, lo, hi, reference_frame="world"):
     """Reuse the same local tracking video for new crops and alternative targets."""
     cfg = cat.cfg
     key = digest("follow-1",recap.visual_key(asset),lo,hi,SIDE,tracking.FOV)
-    key = camera.preview_key(asset, key)
+    key = camera.preview_key(asset, camera.reference_key(key, reference_frame))
     folder = cfg.root/"cache"/"follow"
     folder.mkdir(exist_ok=True,parents=True)
     path = folder/(key+".mp4")
@@ -149,7 +152,7 @@ def proxy(cat, asset, lo, hi):
     tmp = path.with_suffix(".partial.mp4")
     if asset["kind"] in SPHERICAL_KINDS:
         keys = [dict(t=t/1000,pitch=-90,yaw=0,fov=tracking.FOV) for t in (lo,hi)]
-        camera.native(cfg,asset,"reframe-clip",tmp,keys,size=(SIDE,SIDE))
+        camera.native(cfg,asset,"reframe-clip",tmp,keys,size=(SIDE,SIDE),reference_frame=reference_frame)
     else:
         width,height = camera.fit_size(*camera.size(asset),SIDE,SIDE)
         cfg.ff(*cfg.decode_args(),"-ss",lo/1000,"-i",asset["path"],"-t",(hi-lo)/1000,
@@ -187,11 +190,12 @@ def angles(hit):
 def measure(cat,asset,shot,seeds):
     lo,hi = shot["source_in_ms"],shot["source_out_ms"]
     key = digest("subject-2",recap.visual_key(asset),lo,hi,seeds)
-    key = camera.preview_key(asset, key)
+    reference_frame = shot.get("reference_frame", "world")
+    key = camera.preview_key(asset, camera.reference_key(key, reference_frame))
     saved = cat.get("follow_track",key)
     if saved is not None:
         return saved
-    path = proxy(cat,asset,lo,hi)
+    path = proxy(cat,asset,lo,hi,reference_frame)
     # Prefer the connected body over a partial horizon tile for close snow selfies.
     snow = asset["kind"] in SPHERICAL_KINDS and all(s.get("mount")=="selfie" and "skier" in s["subject"].lower() and
             ("ski" in s.get("activity","") or s.get("depth") or s.get("spray")) for s in seeds)

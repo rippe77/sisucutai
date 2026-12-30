@@ -9,8 +9,8 @@ from .core import ScoutError, require
 STEP = 200
 G = 9.80665
 SETTINGS = dict(speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
-                coast_kmh=6., max_drift_ms=12000, reliable_ms=6000, flow_stop=.18,
-                flow_support_ms=1600, turn_min_deg=15)
+                bias_pair_ms=3000, max_bias_deg_s=2., coast_kmh=6., max_drift_ms=12000,
+                reliable_ms=6000, flow_stop=.18, flow_support_ms=1600, turn_min_deg=15)
 
 
 def _world(s):
@@ -43,6 +43,36 @@ def _world(s):
     world = (rotations @ a[:, :, None])[:, :, 0]
     return (world[:n*size].reshape(n, size, 3).mean(axis=1),
             rotations[:n*size].reshape(n, size, 3, 3).mean(axis=1))
+
+
+def _gyro_bias(accel, axes, rms, rate, stops):
+    """Estimate a constant gyro offset from the apparent motion of gravity."""
+    # A small offset b turns the world frame by integral(R dt) @ b. In quiet
+    # spans the resulting change in gravity is that angle crossed with up.
+    # Work locally so an earlier shock cannot rotate a whole recording's fit.
+    gap = SETTINGS["bias_pair_ms"]//STEP
+    starts = [np.arange(i, j-gap) for i, j in stops if j-i > gap]
+    if sum(map(len, starts))*STEP < SETTINGS["stop_ms"]:
+        return np.zeros(3)
+    left = np.concatenate(starts)
+    right = left+gap
+    trust = 1/(1+(rms/SETTINGS["stop_rms_g"])**2+(rate/SETTINGS["stop_rad_s"])**2)
+    reach = (np.cumsum(axes, axis=0)-.5*axes)*(STEP/1000)
+    angle = reach[right]-reach[left]
+    up = .5*(accel[right]+accel[left])
+    design = np.cross(angle.transpose(0, 2, 1), up[:, None, :]).transpose(0, 2, 1)
+    delta = accel[right]-accel[left]
+    weight = trust[right]*trust[left]
+    bias = np.zeros(3)
+    # Downweight bumps inside a stop. A single pose cannot constrain
+    # rotation about gravity, so regularise unobserved components to zero.
+    for _ in range(3):
+        residual = delta-design@bias
+        w = weight/(1+np.sum(residual**2, axis=1)/.05**2)
+        weighted = (design*w[:, None, None]).reshape(-1, 3)
+        bias = np.linalg.solve(weighted.T@design.reshape(-1, 3)+np.eye(3), weighted.T@delta.ravel())
+    # Outside the small-angle regime the fit is unsafe to extrapolate.
+    return bias if np.linalg.norm(bias) <= np.radians(SETTINGS["max_bias_deg_s"]) else np.zeros(3)
 
 
 def _integrate(accel, gravity):
@@ -128,6 +158,45 @@ def _fit(a, axes, k):
             float(np.degrees(turn)) if observable and supported else 0.)
 
 
+def _nearest_ms(indices, known):
+    """Time to the nearest available measurement in either direction."""
+    pos = np.searchsorted(known, indices)
+    left = known[np.maximum(0, pos-1)]
+    right = known[np.minimum(len(known)-1, pos)]
+    return np.minimum(abs(left-indices), abs(right-indices))*STEP
+
+
+def _blend(accel, label, age, v, err, model, uncertainty):
+    """Fade between anchored velocity and local speed within one moving interval."""
+    good = np.flatnonzero(np.isfinite(model))
+    if not len(good):
+        return
+    # A shift of the fit window can imply a speed change larger than the
+    # entire measured impulse between bin centres. Soften only that excess.
+    bound = np.linalg.norm((accel[:-1]+accel[1:])*.5, axis=1)*(G*3.6*STEP/1000)
+    dv = np.diff(model)
+    excess = np.nan_to_num(dv-np.clip(dv, -bound, bound))
+    model[:-1] += .25*excess
+    model[1:] -= .25*excess
+
+    fit = np.isfinite(model) & (label == "unknown")
+    v[fit], err[fit], label[fit] = model[fit], uncertainty[fit], "model"
+    drift = np.flatnonzero(label == "drift")
+    if not len(drift):
+        return
+    # Use the same fit on both sides of the limit even when its uncertainty
+    # exceeds its speed. Fade its influence across missing observations too.
+    target = np.interp(drift, good, model[good])
+    gap = _nearest_ms(drift, good)
+    spread = np.interp(drift, good, uncertainty[good])+gap/1000
+    span = SETTINGS["max_drift_ms"]-SETTINGS["reliable_ms"]
+    elapsed = age[drift]*1000-SETTINGS["reliable_ms"]
+    weight = np.clip(np.minimum(elapsed, span-gap)/span, 0, 1)
+    diff = target-v[drift]
+    v[drift] += diff*weight
+    err[drift] += (spread-err[drift])*weight + abs(diff)*weight*(1-weight)
+
+
 def _extend(accel, axes, shock, status, value, age):
     """Continue through long gaps with local fits. Never integrate tilt error for a whole descent."""
     from .motion import runs
@@ -144,13 +213,11 @@ def _extend(accel, axes, shock, status, value, age):
                 model[i-lo], uncertainty[i-lo], angles[i] = _fit(accel[a:b], axes[a:b], i-a)
         section = slice(lo, hi)
         v, label, err = value[section], status[section], error[section]
-        # Fade out the one-sided integral as its drift builds up. A model
-        # without enough heading evidence must not displace a nearby anchor.
-        fit = np.isfinite(model) & ((label == "unknown") | ((label == "drift") & (model > uncertainty)))
-        weight = np.clip((age[section][fit]-6)/6, 0, 1)
-        v[fit] = np.nan_to_num(v[fit])*(1-weight)+model[fit]*weight
-        err[fit] = err[fit]*(1-weight)+uncertainty[fit]*weight
-        label[fit & (label == "unknown")] = "model"
+        # Never borrow a model across a stop or a shock.
+        for start, end in runs((label == "drift") | (label == "unknown")):
+            part = slice(start, end)
+            window = slice(lo+start, lo+end)
+            _blend(accel[window], label[part], age[window], v[part], err[part], model[part], uncertainty[part])
         known = np.flatnonzero(np.isfinite(v))
         missing = np.flatnonzero(~np.isfinite(v))
         if not len(missing) or not len(known):
@@ -158,10 +225,7 @@ def _extend(accel, axes, shock, status, value, age):
         v[missing] = np.interp(missing, known, v[known])
         # A long straight glide may offer no new constraint. Retain the
         # speed but increase its uncertainty with distance from a reference.
-        nearest = np.searchsorted(known, missing)
-        left = known[np.maximum(0, nearest-1)]
-        right = known[np.minimum(len(known)-1, nearest)]
-        gap = np.minimum(abs(left-missing), abs(right-missing))*STEP/1000
+        gap = _nearest_ms(missing, known)/1000
         err[missing] = np.interp(missing, known, err[known])+gap
         label[missing] = "carried"
     return error, angles
@@ -211,10 +275,18 @@ def estimate(s, load, air, hits, optical=None):
     stops = _stops(accel, rms, rate, blocked | shock, flow)
     status = np.full(n, "unknown", object)
     value = np.full(n, np.nan)
+    edges = {}
     for i, j in stops:
         value[i:j], status[i:j] = 0., "stop"
+        edges[i] = slice(i, min(i+10, j))
+        edges[j] = slice(max(i, j-10), j)
+    bias = _gyro_bias(accel, axes, rms, rate, stops)
+    # Correct only gravity leakage in the short integrals. Keep the
+    # attitude used for stop detection and heading fits unchanged.
+    rate_bias = axes@bias
+    reach = (np.cumsum(rate_bias, axis=0)-.5*rate_bias)*(STEP/1000)
     limit = SETTINGS["max_drift_ms"]//STEP
-    age = np.full(n, 12.)
+    age = np.full(n, SETTINGS["max_drift_ms"]/1000)
     age[status == "stop"] = 0.
     for i, j in runs(np.isnan(value) & ~shock):
         left = i > 0 and status[i-1] == "stop"
@@ -229,11 +301,13 @@ def estimate(s, load, air, hits, optical=None):
         for forward in (True, False):
             if not (left if forward else right):
                 continue
-            edge = slice(max(0, i-10), i) if forward else slice(j, j+10)
-            up = accel[edge][status[edge] == "stop"].mean(0)
+            edge = edges[i if forward else j]
+            up = accel[edge].mean(0)
             m = min(limit, j-i)
             dest = slice(0, m) if forward else slice(-m, None)
-            v = _integrate(accel[i:i+m] if forward else -accel[j-m:j][::-1], up)
+            part = slice(i, i+m) if forward else slice(j-m, j)
+            corrected = accel[part]-np.cross(reach[part]-reach[edge].mean(0), up)
+            v = _integrate(corrected if forward else -corrected[::-1], up)
             if not forward:
                 v = v[::-1]
             d = np.arange(1, m+1) if forward else np.arange(m, 0, -1)

@@ -28,6 +28,61 @@ def test_push_coast_brake_and_restart():
     assert trace[20]["imu_kmh"] == pytest.approx(1.1*.25*motion.G*3.6, abs=.2)
 
 
+@pytest.mark.parametrize("offset", [-1., 1.])
+def test_constant_gyro_offset_does_not_accelerate_a_straight_glide(offset):
+    s = ride(42)
+    s.gyro[:, 2] = np.radians(offset)
+    s.accel[6000:8000, 0] = .25
+    s.accel[34000:36000, 0] = -.25
+    # Movement vetoes a false stop, without supplying any metric speed.
+    _, rows = motion.analyze(s, optical={i: 2. for i in range(30, 180)})
+    glide = rows[40:170]
+    assert {r["status"] for r in glide} == {"short", "drift", "carried"}
+    assert max(abs(r["imu_kmh"]-.5*motion.G*3.6) for r in glide) < .3
+    assert rows[179]["imu_kmh"] < 1 and rows[-1]["status"] == "stop"
+
+
+def test_growing_acceleration_outside_stops_is_not_gyro_bias():
+    s = ride(17)
+    s.accel[6000:, 0] = np.linspace(0, .35, 11000)
+    _, rows = motion.analyze(s, optical={i: 2. for i in range(30, 85)})
+    # A linear ramp has half the final acceleration on average.
+    assert rows[55]["imu_kmh"] == pytest.approx(.5*.35/11*5.1**2*motion.G*3.6, abs=.2)
+
+
+@pytest.mark.parametrize("backward", [False, True])
+def test_weak_fit_is_continuous_across_integration_limit(monkeypatch, backward):
+    # Stop-relative integration and a poorly constrained local fit disagree.
+    # A brief loss of heading evidence must not switch back to the full integral.
+    n = 75
+    age = np.arange(1, n+1)*speed.STEP/1000
+    if backward:
+        age = age[::-1]
+    status = np.where(age <= 6, "short", np.where(age <= 12, "drift", "unknown")).astype(object)
+    v = np.where(age <= 12, 72., np.nan)
+    accel = np.zeros((n, 3))
+    accel[:, 1] = 1.
+    accel[:, 0] = (age == 10)
+    monkeypatch.setattr(speed, "_fit", lambda a, axes, k: (np.nan if a[k, 0] else 12., 17., 0.))
+    err, _ = speed._extend(accel, np.zeros((n, 3, 3)), np.zeros(n, bool), status, v, age)
+    assert np.all(v[age <= 6] == 72.)
+    assert np.allclose(v[age >= 12], 12.)
+    assert max(abs(np.diff(v))) < 3.
+    assert err[age == 9].item() > 17.  # Report disagreement during the handoff.
+    assert np.allclose(err[age >= 12], 17.)
+
+
+def test_fit_change_respects_a_measured_braking_impulse():
+    def fitted(load):
+        a = np.array([[load, 1., 0.], [load, 1., 0.]])
+        values = np.full(2, np.nan)
+        speed._blend(a, np.full(2, "unknown", object), np.zeros(2), values, np.zeros(2),
+                     np.array([30., 18.]), np.full(2, 8.))
+        return values[0]-values[1]
+    assert fitted(0) < 12.
+    assert fitted(-2.) == 12.
+
+
 def test_spinning_camera_during_constant_world_acceleration_and_long_coast():
     s = ride(22)
     s.gyro[3000:, 1] = 1.4

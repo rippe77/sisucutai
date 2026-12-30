@@ -13,7 +13,7 @@ import numpy as np
 from . import gpmf, speed
 from .core import require
 
-VERSION = "5"
+VERSION = "6"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(free_fall_g=.5, min_air_ms=180, merge_ms=60, impact_shake_g=1.5, tumble_deg=180,
                 action_energy=.25, still_rad_s=.08, still_ms=4000, g_force=1.8, surge_g=.6,

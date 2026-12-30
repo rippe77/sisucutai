@@ -89,17 +89,19 @@ Results belong to the content of the recording, so other projects and edits reus
 & $cut --json speed --project $projectId --visual --asset $firstId --asset $secondId
 ```
 
-Motion version 5 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
+Motion version 6 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. It recalculates the trace from the sensors and reuses ground motion and scene measurements from a previous visual pass. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. A violent spin or shock interrupts integration.
 
 A fall candidate can have `stopped_before` when a full stop immediately precedes the impact window. Picking up a camera can produce both high acceleration and large rotation. If the speed trend is unknown, this earlier stop weakens the fall ranking. The impact and fall candidate remain searchable. A fall from rest is still possible.
 
-The detector rotates acceleration into a common frame with the gyroscope. Nearby stops provide vertical references and provisional zero velocities. It integrates forward and backward and blends velocity vectors where estimates overlap. The estimate can continue for the whole recording.
+The detector rotates acceleration into a common frame with the gyroscope. Nearby stops provide vertical references and provisional zero velocities. When enough pairs of samples three seconds apart lie within stops, the detector estimates a small constant gyro offset from the apparent drift of gravity. This reduces the amount of gravity counted as horizontal acceleration. The detector integrates forward and backward and blends velocity vectors where estimates overlap.
+
+The 12 s limit applies to integration from each stop. From 6 to 12 s the estimate gradually shifts to a local fit, even when that fit is uncertain. Disagreement raises the reported uncertainty. Gaps in the fit reduce its weight. Without a local fit the detector can carry a speed forward or backward with increasing uncertainty. The trace can span the whole recording.
 
 | Status | Evidence |
 |---|---|
 | `stop` | Probable rest, including at the start if supported |
 | `short` | Inertial estimate within six seconds of a stop |
-| `drift` | 6–12 s from a stop, transitioning to a local fit when supported |
+| `drift` | 6–12 s from a stop, transitioning to a local fit when available |
 | `model` | Speed from the relationship between camera heading and horizontal acceleration over a moving window of up to 20 s |
 | `carried` | Interpolated between nearby estimates or held from the closest available one. Uncertainty grows with the gap |
 | `unknown` | Insufficient evidence to establish any velocity in the interval, or a severe shock. Speed is null |
@@ -131,7 +133,7 @@ Use `gps_free_kmh` to see the estimate even where the camera has GPS. Its `gps_f
 - The search extends up to 3.2 s in each direction and stops at a clock gap, unknown speed, motion below 10 km/h or conflicting evidence. Each visual estimate must agree with the corresponding inertial estimate to within its uncertainty and within 50% of its speed. Continuous ground matches remain eligible at any speed.
 - At least eight measurements must agree within 20% of the local visual median, including one within 1.6 s. The median must also pass the speed agreement check at the current time. Fusion gives the median more weight as inertial uncertainty increases. The 20% allowance and inertial uncertainty are heuristic.
 
-Both checks use the full recording before trimming. A fused estimate can span a brief gap in texture. `visual_kmh` and `flow_per_s` remain absent where there was no ground measurement. The choice is made when reading the report, so existing version 5 measurements can be reused. It leaves local stop and event checks and the inertial speed deltas unchanged. A wrong camera height can still bias the result.
+Both checks use the full recording before trimming. A fused estimate can span a brief gap in texture. `visual_kmh` and `flow_per_s` remain absent where there was no ground measurement. The choice is made when reading the report. It leaves local stop and event checks and the inertial speed deltas unchanged. A wrong camera height can still bias the result.
 
 `speed_kmh` still prefers a coincident GPS reading and otherwise uses `gps_free_kmh`. GPS comes from the current unambiguous MAX or GPX match, excludes reported DOP above 5 and never enters detection. `gps_comparison` gives the sample count and mean absolute error in km/h for each inertial status, all raw visual estimates and the GPS-free result on overlapping bins only. Inspect coverage alongside error. No coordinates are returned.
 

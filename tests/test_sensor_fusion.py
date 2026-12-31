@@ -160,6 +160,35 @@ def test_borderline_vertical_recovery_needs_both_impulses_and_little_rotation():
     assert not check()
 
 
+def test_slow_swing_of_a_known_pole_can_mimic_a_jump_and_recovery():
+    ticks = np.arange(0, 4000, 20)
+    parts = np.ones((len(ticks), 3))
+    parts[75:90, 0] = 0.
+    parts[90:100, 0] = 3.
+    rows = [dict(t_ms=100+200*i, status="short", imu_kmh=3., pole_swing=True) for i in range(20)]
+
+    def classify(samples, pole=True):
+        jump = dict(start_ms=1500, end_ms=1799, landing_ms=1950, turn_deg=20, landing_supported=True)
+        motion._classify((ticks, parts), [jump], [], samples, pole=pole)
+        return jump
+
+    jump = classify(rows)
+    assert jump["landing_supported"] and jump["recovery_supported"]
+    assert jump["pole_swing"] and jump["possible_handling"] and not jump["jump_supported"]
+    assert classify(rows, pole=False)["jump_supported"]
+    assert classify([dict(r, imu_kmh=18.) for r in rows])["jump_supported"]
+    for status in ("carried", "model", "drift"):
+        uncertain = classify([dict(r, status=status) for r in rows])
+        assert uncertain["pole_swing"] and uncertain["jump_supported"]
+        assert "possible_handling" not in uncertain
+    for change in (dict(pole_swing=False), dict(imu_kmh=None), dict(imu_kmh=14.)):
+        trace = [r.copy() for r in rows]
+        trace[8].update(change)
+        assert classify(trace)["jump_supported"]
+    assert classify(rows[:8]+rows[9:])["jump_supported"]
+    assert classify([])["jump_supported"]
+
+
 def test_established_fusion_stays_intact_and_can_bracket_a_short_dropout():
     rows = bracket()
     for r in rows:

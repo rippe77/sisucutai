@@ -13,7 +13,7 @@ import numpy as np
 from . import gpmf, maneuvers, riding, speed
 from .core import require
 
-VERSION = "12"
+VERSION = "13"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
                 drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,
@@ -570,6 +570,24 @@ def _jump_trend(jump, series, hits):
     return trend
 
 
+def _pole_swing(jump, series):
+    """Flag sustained rotation from apparent takeoff through landing on a known pole."""
+    start, landing = jump["start_ms"], jump["landing_ms"]
+    half = speed.STEP//2
+    span = [r for r in series if r["t_ms"]+half > start and r["t_ms"]-half <= landing]
+    if (len(span) < 2 or span[0]["t_ms"]-half > start or span[-1]["t_ms"]+half <= landing
+            or any(b["t_ms"]-a["t_ms"] != speed.STEP for a, b in zip(span, span[1:]))
+            or not all(r.get("pole_swing") for r in span)):
+        return
+    jump["pole_swing"] = True
+    # A speed carried through a gap can look slow throughout a descent.
+    # Only use a short integration anchored at a stop to weaken support.
+    if jump["speed_trend"] == "unknown" and all(
+            r["status"] == "short" and r["imu_kmh"] is not None and r["imu_kmh"] < SETTINGS["coast_kmh"]
+            for r in span):
+        jump["possible_handling"] = True
+
+
 def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
     t, parts = levelled
     for h in hits:
@@ -632,9 +650,13 @@ def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
                   and jump.get("landing_load_m_s", 0) >= .35*down
                   and jump.get("turn_deg", 360) <= 35)
         jump["paired_impulses"] = paired
+        # A swinging camera can unload and recover even while its wearer
+        # is walking. Preserve the measured impulses and searchable event.
+        if pole:
+            _pole_swing(jump, series)
         jump["jump_supported"] = (jump["landing_supported"] and not jump["near_fall"]
                                   and (jump.get("recovery_supported", False) or paired)
-                                  and jump["speed_trend"] != "slowed")
+                                  and jump["speed_trend"] != "slowed" and not jump.get("possible_handling"))
 
 
 def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unknown"):

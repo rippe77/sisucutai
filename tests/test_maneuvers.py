@@ -112,3 +112,28 @@ def test_quiet_stop_can_register_late_only_if_already_near_rest():
     for row in rows[5:8]:
         row["flow_per_s"] = 2.
     assert maneuvers._stop_after(rows, 0, 2., []) is None
+
+
+def test_slowing_ground_at_the_exit_of_a_braking_turn_can_lead_to_a_stop():
+    rows = [dict(t_ms=100+200*i, status="short", imu_kmh=v, flow_per_s=f)
+            for i, (v, f) in enumerate(zip([7., 6., 5.7, 5.3, 5., 4., 2., 0.],
+                                           [1.8, 1.6, 1.4, 1.2, 1.05, .8, .4, .1]))]
+    rows[-1]["status"] = "stop"
+    assert maneuvers._stop_after(rows, 0, 7., []) == 1500
+    assert maneuvers._stop_after(rows[:-1], 0, 7., []) is None
+    for change in (dict(flow_per_s=2.), dict(flow_per_s=.2), dict(height_uncertain=True),
+                   dict(flow_per_s=1.4), dict(disrupted=True), dict(t_ms=900)):
+        trace = [r.copy() for r in rows]
+        trace[1].update(change)
+        assert maneuvers._stop_after(trace, 0, 7., []) is None
+
+
+@pytest.mark.parametrize("flow", [[1.8, 1.6, 1.4, 1.4, 1.4], [1.8, 1.6, 1.2, 1.3, 1.5],
+                                  [1.8, 1.6, 1.3, 1.29, 1.28], [1.8, None, 1.4, 1.2, 1.]])
+def test_stable_or_resumed_ground_motion_separates_a_later_stop(flow):
+    rows = [dict(t_ms=100+200*i, status="short", imu_kmh=7.-.75*i) for i in range(len(flow))]
+    for row, value in zip(rows, flow):
+        if value is not None:
+            row["flow_per_s"] = value
+    rows.append(dict(t_ms=1100, status="stop", imu_kmh=0.))
+    assert maneuvers._stop_after(rows, 0, 7., []) is None

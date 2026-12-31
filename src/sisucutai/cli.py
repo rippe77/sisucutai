@@ -262,7 +262,7 @@ def parser():
 
 
 def doctor(cfg, *, deep=False, updates=False):
-    from . import components, maintenance
+    from . import components, maintenance, sisu360_adapter
     from .audio import status as audio_status
     from .vision import model, usage
     versions = {}
@@ -296,6 +296,7 @@ def doctor(cfg, *, deep=False, updates=False):
                 workers=cfg.vision["workers"], allow_codex_images=cfg.settings["privacy"]["allow_codex_images"],
                 model_available=bool(model_id), resources=usage(cfg, bool(model_id)),
                 encoder=cfg.encode_args()[1], decoder="nvdec" if cfg.codecs.nvdec else "software")
+    status["native_inspection"] = sisu360_adapter.diagnostics(cfg)
     status["components"] = components.report(cfg, status, deep)
     if updates:
         status["updates"] = maintenance.check(cfg, status["components"], versions)

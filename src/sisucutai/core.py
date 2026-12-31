@@ -188,6 +188,9 @@ class Config:
             else:
                 self.settings[k] = v
         self.root = (base / self.settings["data_root"]).resolve()
+        self.native_inspector = self.settings.get("native_inspector", "legacy")
+        require(self.native_inspector in ("legacy", "sisu360"),
+                "Unknown native_inspector. Choose legacy or sisu360.")
         layout = self.settings.get("storage_layout", "classic")
         require(layout in ("classic", "split"), "Unknown storage_layout. Choose classic or split.")
         self.split = layout == "split"

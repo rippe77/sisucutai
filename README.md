@@ -203,6 +203,24 @@ From a configured checkout with FFmpeg and FFprobe on `PATH`, run the offline ch
 
 The CLI test uses generated clips and a mock model. Hardware decoding, native X4 projections and hosted models require separate checks.
 
+### Experimental Sisu360 inventory checks
+
+Use an isolated development environment and a temporary catalogue. Install a trusted local
+Sisu360 0.1 wheel for the matching Python ABI. On Windows, point `FFMPEG_ROOT` at the matching
+shared FFmpeg distribution containing `bin`. FFmpeg and FFprobe commands remain necessary for
+stream inspection and clock alignment. The default installation and lockfile do not require Sisu360.
+
+Set `native_inspector = "sisu360"` at the top level of the local TOML configuration, before
+any table headers. Run `sisucutai --json doctor` and check `native_inspection`. Availability
+means the package loaded. Inspection starts no projection or GPU work and does not qualify
+stabilization. The existing camera availability fields still describe legacy rendering.
+
+Only the experimental X4 camera profile is eligible. Import still needs a matching LRV,
+verified clock alignment and the usual lens question. MAX inspection cannot establish the
+last oriented frame, so select legacy for MAX. A failed Sisu360 inspection never retries via
+the legacy renderer. Sampling, previews and exports still require the legacy renderer.
+Remove the setting or set it to `"legacy"` to restore the normal import path.
+
 ## Licence
 
 SisuCutAI is released under the [MIT License](LICENSE). See [third-party components and licences](THIRD_PARTY.md) for separate terms. The linked film has its own rights.

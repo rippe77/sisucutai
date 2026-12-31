@@ -191,6 +191,8 @@ If the agent cannot access the package cache or a signed-in GitHub session, [run
 
 ## Development
 
+See [development ideas](docs/IDEAS.md) for experiments to revisit when a future edit calls for them.
+
 From a configured checkout with FFmpeg and FFprobe on `PATH`, run the offline checks before changing code.
 
 ```powershell

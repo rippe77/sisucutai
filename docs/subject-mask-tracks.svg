@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="528" viewBox="0 0 1200 528" role="img" aria-labelledby="title description">
+  <title id="title">Two ways to export the same title to Resolve</title>
+  <desc id="description">On the left, the masked title occupies V2 above the picture. On the right, the intact title is on V2 and transparent cutouts A and B occupy V3 and V4. All three layers share the same start and duration. Both exports retain the original picture track.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #10273d }
+      .head { font-size: 23px; font-weight: 700 }
+      .label { font-size: 15px; font-weight: 700; letter-spacing: 1.6px; fill: #096960 }
+      .code { font: bold 17px Consolas, monospace; fill: #096960 }
+      .desc { font-size: 18px; fill: #314961 }
+      .row { font: bold 17px Consolas, monospace; fill: #e7f2fe }
+      .clip { font-weight: 700; font-size: 17px; text-anchor: middle }
+      .foot { font-size: 18px; fill: #e7f2fe }
+    </style>
+    <g id="timeline">
+      <rect width="550" height="230" rx="10" fill="#10273d"/>
+      <path d="M56 18V212 M16 66H534 M16 115H534 M16 164H534" stroke="#37536c" stroke-width="1.5"/>
+      <text x="17" y="146" class="row">V2</text>
+      <text x="17" y="195" class="row">V1</text>
+      <rect x="68" y="171" width="466" height="36" rx="5" fill="#acc9e6"/>
+      <text x="301" y="195" class="clip">Picture</text>
+      <path d="M130 12V215 M472 12V215" stroke="#d7efff" stroke-dasharray="4 5" stroke-width="1.5" opacity=".8"/>
+      <rect x="130" y="122" width="342" height="36" rx="5" fill="#f3f8ff"/>
+    </g>
+  </defs>
+  <rect width="1200" height="528" rx="18" fill="#f4f8fc"/>
+  <text x="34" y="48" font-size="31" font-weight="700">Two skiers, two ways to finish in Resolve</text>
+  <text x="1166" y="45" class="label" text-anchor="end">TITLE EXCERPT   /   30 FPS</text>
+  <g transform="translate(34 0)">
+    <text class="head" y="96">One graphics track</text>
+    <text class="code" y="127">export-timeline --overlay</text>
+    <g transform="translate(0 150)">
+      <use href="#timeline"/>
+      <text x="301" y="48" class="row" text-anchor="middle">M = max(A, B)</text>
+      <text x="301" y="97" class="row" text-anchor="middle">Title alpha × (1 − M)</text>
+      <text x="301" y="146" class="clip">Masked title</text>
+    </g>
+    <text class="desc" y="416">The title is transparent over both skiers.</text>
+    <text class="desc" y="444">V1 supplies the visible picture through those gaps.</text>
+  </g>
+  <g transform="translate(616 0)">
+    <text class="head" y="96">Separate layers on request</text>
+    <text class="code" y="127">graphics --split-layers → export-timeline --overlay</text>
+    <g transform="translate(0 150)">
+      <use href="#timeline"/>
+      <text x="17" y="48" class="row">V4</text>
+      <text x="17" y="97" class="row">V3</text>
+      <rect x="130" y="24" width="342" height="36" rx="5" fill="#ffb05b"/>
+      <rect x="130" y="73" width="342" height="36" rx="5" fill="#67eed1"/>
+      <text x="301" y="48" class="clip">Skier B · cutout</text>
+      <text x="301" y="97" class="clip">Skier A · cutout</text>
+      <text x="301" y="146" class="clip">Intact title</text>
+    </g>
+    <text class="desc" y="416">Each cutout carries its own alpha channel.</text>
+    <text class="desc" y="444">Swap V2 and V3 to put the title between the skiers.</text>
+  </g>
+  <rect x="34" y="466" width="1132" height="46" rx="8" fill="#10273d"/>
+  <text x="600" y="495" text-anchor="middle" class="foot">Both exports keep V1 intact. All title layers start together. The split export omits the combined copy.</text>
+</svg>

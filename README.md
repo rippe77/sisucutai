@@ -30,6 +30,8 @@ The video is linked externally. The source recordings, sample frames and analysi
 
 Create [optional HyperFrames graphics](docs/GRAPHICS.md) with local HTML, CSS, SVG, Canvas, GSAP and Three.js. [Attach a label](docs/GRAPHICS.md#follow-a-subject) to a skier, vehicle or landmark. Local motion tracking moves and scales the artwork with the subject without per-frame AI calls. Render transparent artwork for either film shape and reuse the frames in a master or a separate Resolve graphics track.
 
+To put a title behind [one or more objects](docs/GRAPHICS.md#select-objects-and-regions), isolate a subject or adjust a background, optionally install Meta’s **SAM 2.1 Hiera Large** with `.\scripts\setup.ps1 -Masks`. The [masking pipeline diagram](docs/SUBJECT-MASKING.md#data-flow-and-feedback) shows how each selection guides its next crop and how the masks combine into one graphic or [separate Resolve layers](docs/SUBJECT-MASKING.md#resolve-track-layout).
+
 Want **over-the-top graphics**? Let the AI director design the effects or describe the look yourself in a single prompt.
 
 > Turn this jump into a comic book panel. Pop an “AIR!” burst beside the skier, send 3D ice crystals spinning past the camera and keep the skier in view.

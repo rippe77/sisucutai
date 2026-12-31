@@ -160,10 +160,25 @@ def graphics(cfg, data, work, dest, total):
     size = film.output_size(data)
     seconds = data["shots"][-1]["timeline_out_ms"]/1000
     cards = finish.cards(cfg, data["script"], size, work.parent, seconds)
-    layers = []
-    for name, card in zip(("title.mov", "credit.mov"), cards, strict=True):
-        first, count = render_card(cfg, card, work/name, size, total)
-        layers.append((first, count, clip(dest/name, 0, count, count)))
+    layers, labels = [], []
+    for kind, (path, start, end) in zip(("title", "credit"), cards, strict=True):
+        label = "Graphics" if kind == "title" else "Credits"
+        parts = [(label, path)]
+        meta = path/"graphics.json"
+        if path.is_dir() and meta.is_file():
+            require(meta.resolve().parent == path, "Unsafe graphics metadata.")
+            info = load(meta)
+            if isinstance(info, dict) and "split_layers" in info:
+                from .object_layers import split_paths
+                count = len(list(path.glob("*.png")))
+                require(count > 0 and count == info.get("frames"), "Incomplete split artwork.")
+                parts = [(f"{label} / {name}", folder) for name, folder in
+                         split_paths(path, size, count, info["split_layers"])]
+        for i, (name, folder) in enumerate(parts):
+            filename = f"{kind}.mov" if folder == path else f"{kind}-{i+1:02d}.mov"
+            first, count = render_card(cfg, (folder, start, end), work/filename, size, total)
+            layers.append((first, count, clip(dest/filename, 0, count, count)))
+            labels.append(name)
 
     def row(label, items):
         children, cursor = [], 0
@@ -177,6 +192,8 @@ def graphics(cfg, data, work, dest, total):
         return track(label, "Video", children)
 
     # Overlapping titles and credits need separate layers. Credits composite last in the master.
+    if labels != ["Graphics", "Credits"]:
+        return [row(label, [item]) for label, item in zip(labels, layers, strict=True)]
     title, credit = layers
     if title[0] < credit[0]+credit[1] and credit[0] < title[0]+title[1]:
         return [row("Graphics", [title]), row("Credits", [credit])]

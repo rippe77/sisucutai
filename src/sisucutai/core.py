@@ -49,6 +49,18 @@ def digest(*values):
     return hashlib.sha256(encode(values).encode()).hexdigest()
 
 
+def promote_folder(stage, dest):
+    """Retry a brief Windows sharing denial without replacing an existing folder."""
+    for pause in (.05, .15, .4, None):
+        try:
+            stage.rename(dest)
+            return
+        except PermissionError as exc:
+            if pause is None or getattr(exc, "winerror", None) not in (5, 32) or dest.exists():
+                raise
+            time.sleep(pause)
+
+
 def publish(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".partial")

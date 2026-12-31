@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1586" height="1290" viewBox="0 0 1586 1290" role="img" aria-labelledby="title description">
+  <title id="title">Object segmentation, crop feedback and layer export</title>
+  <desc id="description">Each selection ID runs a SAM session. Raw scores steer that ID’s next crop. The compositor maps cached masks to the same frame and combines them for a title or a source cutout. Optional Resolve tracks retain separate layers.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #10273d }
+      .title { font-size: 34px; font-weight: 700 }
+      .section { font-size: 17px; font-weight: 700; letter-spacing: 1.65px }
+      .head { font-size: 23px; font-weight: 700 }
+      .body { font-size: 19px; fill: #314961 }
+      .mono { font: 18px Consolas, monospace; fill: #1a4766 }
+      .white { fill: white }
+      .ice { fill: #ccf9f2 }
+      .ochre { fill: #844209 }
+      .teal { fill: #02695e }
+      .blue { fill: #1b5794 }
+      .link { fill: none; stroke-width: 3; stroke-linejoin: round }
+    </style>
+    <marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#08786e"/></marker>
+    <marker id="ochre" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#b56011"/></marker>
+    <marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#25659e"/></marker>
+  </defs>
+  <rect width="1586" height="1290" rx="18" fill="#f7fafc"/>
+  <text x="46" y="57" class="title">SisuCutAI   /   Object segmentation</text>
+  <text x="1206" y="54" class="section teal">SAM 2.1 HIERA LARGE</text>
+  <rect x="20" y="88" width="1546" height="300" rx="12" fill="#e1f3f0" stroke="none" stroke-width="2"/>
+  <rect x="20" y="412" width="1546" height="274" rx="12" fill="#fff1dd" stroke="none" stroke-width="2"/>
+  <rect x="20" y="710" width="1546" height="266" rx="12" fill="#e6f0fa" stroke="none" stroke-width="2"/>
+  <text x="46" y="128" class="section teal">01   /   VIDEO INFERENCE PER ID   ·   sam_worker.py</text>
+  <text x="1205" y="128" class="section teal">FRAME  n</text>
+  <rect x="46" y="151" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="64" y="186" class="head">Select an object or region</text>
+  <text x="64" y="221" class="body">Flat video at 30 fps</text>
+  <text x="64" y="250" class="body">Shared or separate boxes</text>
+  <text x="64" y="283" class="mono teal">video[track_start + n]</text>
+  <rect x="432" y="151" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="450" y="186" class="head">Crop and resize · CPU</text>
+  <text x="450" y="221" class="body">Read source rectangle R[n]</text>
+  <text x="450" y="250" class="body">OpenCV INTER_AREA → RGB</text>
+  <text x="450" y="283" class="mono teal">1024 × 1024 × 3</text>
+  <rect x="818" y="151" width="336" height="154" rx="12" fill="#08786e" stroke="#08786e" stroke-width="2"/>
+  <text x="836" y="186" class="head white">One SAM session per ID</text>
+  <text x="836" y="221" class="body white">CUDA or CPU inference</text>
+  <text x="836" y="250" class="body white">One crop and history per ID</text>
+  <text x="836" y="283" class="mono ice">1 ID = object or group</text>
+  <rect x="1204" y="151" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="1222" y="186" class="head">Model outputs</text>
+  <text x="1222" y="221" class="body">Pixel logits L[n] · 256 × 256</text>
+  <text x="1222" y="250" class="body">Presence logit → sigmoid</text>
+  <text x="1222" y="283" class="mono teal">P[n] in [0, 1]</text>
+  <path class="link" d="M383 227h45" stroke="#08786e" marker-end="url(#teal)"/>
+  <path class="link" d="M769 227h45" stroke="#08786e" marker-end="url(#teal)"/>
+  <path class="link" d="M1155 227h45" stroke="#08786e" marker-end="url(#teal)"/>
+  <text x="46" y="348" class="body">Use +/− points to select or exclude regions.</text>
+  <text x="704" y="348" class="body">A new box resets its ID’s session.</text>
+  <path class="link" d="M1324 306V475" stroke="#b56011" marker-end="url(#ochre)"/>
+  <path class="link" d="M1488 306V349H1554V749H1458V775" stroke="#25659e" marker-end="url(#blue)"/>
+  <text x="46" y="452" class="section ochre">02   /   MOVING CROP</text>
+  <text x="823" y="452" class="section ochre">SOURCE COORDINATES</text>
+  <rect x="1204" y="478" width="336" height="154" rx="12" fill="#fff" stroke="#e1b580" stroke-width="2"/>
+  <text x="1222" y="513" class="head">Connected regions</text>
+  <text x="1222" y="548" class="body">Default · largest region</text>
+  <text x="1222" y="577" class="body">--mask-group · regions ≥ 64 cells</text>
+  <text x="1222" y="610" class="mono ochre">L[n] &gt; 0</text>
+  <rect x="818" y="478" width="336" height="154" rx="12" fill="#fff" stroke="#e1b580" stroke-width="2"/>
+  <text x="836" y="513" class="head">Steering gate</text>
+  <text x="836" y="548" class="body">Compare with initial area</text>
+  <text x="836" y="577" class="body">Reject tiny or oversized regions</text>
+  <text x="836" y="610" class="mono ochre">A[n] ≥ 0.20 × A[seed]</text>
+  <rect x="432" y="478" width="336" height="154" rx="12" fill="#fff" stroke="#e1b580" stroke-width="2"/>
+  <text x="450" y="513" class="head">Recent bounds</text>
+  <text x="450" y="548" class="body">Last 8 accepted bounds</text>
+  <text x="450" y="577" class="body">Clear history on rejection</text>
+  <text x="450" y="610" class="mono ochre">gain 0.5 · margin 10%</text>
+  <rect x="46" y="478" width="336" height="154" rx="12" fill="#fff" stroke="#e1b580" stroke-width="2"/>
+  <text x="64" y="513" class="head">Next crop R[n + 1]</text>
+  <text x="64" y="548" class="body">Translate, grow or shrink</text>
+  <text x="64" y="577" class="body">Clamp to source boundaries</text>
+  <text x="64" y="610" class="mono ochre">min side 1024 px*</text>
+  <path class="link" d="M431 555h-45" stroke="#b56011" marker-end="url(#ochre)"/>
+  <path class="link" d="M817 555h-45" stroke="#b56011" marker-end="url(#ochre)"/>
+  <path class="link" d="M1203 555h-45" stroke="#b56011" marker-end="url(#ochre)"/>
+  <path class="link" d="M333 477V398H600V308" stroke="#b56011" marker-end="url(#ochre)"/>
+  <text x="355" y="386" class="mono ochre">R[n + 1]</text>
+  <text x="46" y="665" class="body">* Limited by available pixels. A failed gate holds the crop. A visible fragment can still cut the current artwork.</text>
+  <text x="46" y="750" class="section blue">03   /   MASK PER ID   ·   foreground.py</text>
+  <text x="1000" y="750" class="section blue">FRAME  n</text>
+  <rect x="1204" y="778" width="336" height="154" rx="12" fill="#fff" stroke="#aac8e1" stroke-width="2"/>
+  <text x="1222" y="813" class="head">Per-ID score cache</text>
+  <text x="1222" y="848" class="body">scores.bin · float16 logits</text>
+  <text x="1222" y="877" class="body">result.json · R[n] and P[n]</text>
+  <text x="1222" y="910" class="mono blue">128 KiB per score grid</text>
+  <rect x="818" y="778" width="336" height="154" rx="12" fill="#fff" stroke="#aac8e1" stroke-width="2"/>
+  <text x="836" y="813" class="head">Presence gate</text>
+  <text x="836" y="848" class="body">Use mask if P[n] ≥ 0.50</text>
+  <text x="836" y="877" class="body">Missing mask policy</text>
+  <text x="836" y="910" class="mono blue">hide | show | error</text>
+  <rect x="432" y="778" width="336" height="154" rx="12" fill="#fff" stroke="#aac8e1" stroke-width="2"/>
+  <text x="450" y="813" class="head">Soft mask M[n]</text>
+  <text x="450" y="848" class="body">Bilinear logits → 1024²</text>
+  <text x="450" y="877" class="body">Cutoff 0.45 · softness 0.65</text>
+  <text x="450" y="910" class="mono blue">feather σ = 0.65 px</text>
+  <rect x="46" y="778" width="336" height="154" rx="12" fill="#25659e" stroke="#25659e" stroke-width="2"/>
+  <text x="64" y="813" class="head white">Map to output frame</text>
+  <text x="64" y="848" class="body white">Resize mask to R[n]</text>
+  <text x="64" y="877" class="body white">Zero outside that rectangle</text>
+  <text x="64" y="910" class="mono ice">M[id, n] · HD or 4K</text>
+  <path class="link" d="M431 855h-45" stroke="#25659e" marker-end="url(#blue)"/>
+  <path class="link" d="M817 855h-45" stroke="#25659e" marker-end="url(#blue)"/>
+  <path class="link" d="M1203 855h-45" stroke="#25659e" marker-end="url(#blue)"/>
+  <rect x="20" y="1000" width="1546" height="264" rx="12" fill="#e1f3f0"/>
+  <text x="46" y="1040" class="section teal">04   /   LAYERS   ·   object_layers.py</text>
+  <text x="1204" y="1040" class="section teal">OUTPUT AT 30 FPS</text>
+  <path class="link" d="M369 933V1063" stroke="#25659e" marker-end="url(#blue)"/>
+  <rect x="46" y="1067" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="64" y="1102" class="head">Combine aligned masks</text>
+  <text x="64" y="1137" class="body">Default · union of selected IDs</text>
+  <text x="64" y="1166" class="body">Also intersect or subtract</text>
+  <text x="64" y="1199" class="mono teal">M = max(M[A], M[B])</text>
+  <rect x="432" y="1067" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="450" y="1102" class="head">Build each layer</text>
+  <text x="450" y="1137" class="body">Title · HyperFrames or PNG</text>
+  <text x="450" y="1166" class="body">Cutout · source RGB + mask</text>
+  <text x="450" y="1199" class="mono teal">α_title = α_art × (1 − M)</text>
+  <rect x="818" y="1067" width="336" height="154" rx="12" fill="#08786e" stroke="#08786e" stroke-width="2"/>
+  <text x="836" y="1102" class="head white">Composite for the film</text>
+  <text x="836" y="1137" class="body white">Blend layers bottom to top</text>
+  <text x="836" y="1166" class="body white">One RGBA sequence</text>
+  <text x="836" y="1199" class="mono ice">0000.png + graphics.json</text>
+  <rect x="1204" y="1067" width="336" height="154" rx="12" fill="#fff" stroke="#9ccfc8" stroke-width="2"/>
+  <text x="1222" y="1102" class="head">Optional Resolve export</text>
+  <text x="1222" y="1137" class="body">Use --overlay for graphics</text>
+  <text x="1222" y="1166" class="body">ProRes 4444 with straight alpha</text>
+  <text x="1222" y="1199" class="mono teal">Optional --split-layers</text>
+  <path class="link" d="M383 1143h45" stroke="#08786e" marker-end="url(#teal)"/>
+  <path class="link" d="M769 1143h45" stroke="#08786e" marker-end="url(#teal)"/>
+  <path class="link" d="M1155 1143h45" stroke="#08786e" marker-end="url(#teal)"/>
+</svg>

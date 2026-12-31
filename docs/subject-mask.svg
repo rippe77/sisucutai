@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="652" viewBox="0 0 1200 652" role="img" aria-labelledby="title description">
+  <title id="title">Two skiers, one title</title>
+  <desc id="description">One box covers both skiers. Each labelled point selects an independent mask. The maximum of the two masks makes the same title transparent behind both skiers. A shared ID can instead guide a single group mask.</desc>
+  <defs>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #10273d }
+      .label { font-size: 15px; font-weight: 700; letter-spacing: 1.5px; fill: #096960 }
+      .head { font-size: 23px; font-weight: 700 }
+      .body { font-size: 18px; fill: #314961 }
+      .caption { font-size: 18px; fill: #e7f2fe }
+      .code { font: bold 18px Consolas, monospace; fill: #8df1dd }
+      .id { font: bold 15px Arial, sans-serif; text-anchor: middle }
+    </style>
+    <path id="poles" fill="none" stroke="currentColor" stroke-width="2.5" d="M116 57 95 141 M253 84 233 149"/>
+    <g id="landscape">
+      <path fill="#bcdce9" d="M0 0H342V192H0Z"/>
+      <path fill="#f3f8ff" d="M0 89 58 37 85 60 136 15 180 53 205 35 278 89 313 65 342 81V192H0Z"/>
+      <path fill="#a2c2d5" d="M0 89 58 37 41 74 61 66 44 100ZM75 71 136 15 117 54 129 51 84 101ZM165 74 205 35 196 58 208 57 170 101ZM258 102 313 65 288 104Z"/>
+      <path fill="#83a6bf" d="M0 89 50 98 89 85 162 106 237 91 302 99 342 88V192H0Z"/>
+      <path fill="#e1eff8" d="M0 98Q160 155 342 95V192H0Z"/>
+      <path fill="#fff" d="M0 156Q77 121 171 136T342 114V192H0Z"/>
+      <path fill="none" stroke="#cfdfeb" stroke-width="4" d="M49 192 Q68 163 167 152 M86 192Q98 171 168 160"/>
+    </g>
+    <!-- These paths are shared between the coloured subject and the matte. -->
+    <g id="boots" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke-width="5" d="M127 146Q155 157 215 147L225 143 M140 159Q173 172 219 160L228 155"/>
+      <path stroke-width="16" d="M166 107 148 127 182 148 M183 105 170 136 190 161"/>
+    </g>
+    <path id="torso" fill="currentColor" d="M177 56Q192 53 207 67L191 99 195 111 157 120 153 97 164 83Z"/>
+    <path id="arms" fill="none" stroke="currentColor" stroke-width="13" stroke-linejoin="round" stroke-linecap="round" d="M177 67 149 77 118 63 M197 71 217 98 248 91"/>
+    <circle id="head" cx="197" cy="45" r="15" fill="currentColor"/>
+    <g id="hands" fill="currentColor">
+      <circle cx="116" cy="62" r="7"/><circle cx="250" cy="90" r="7"/>
+    </g>
+    <g id="silhouette">
+      <use href="#poles"/><use href="#boots"/><use href="#torso"/><use href="#arms"/><use href="#head"/><use href="#hands"/>
+    </g>
+    <g id="skier">
+      <use href="#poles" color="#304958"/>
+      <use href="#boots" color="#21384e"/>
+      <use href="#torso"/><use href="#arms"/>
+      <use href="#head" color="#10273d"/><use href="#hands" color="#10273d"/>
+      <path fill="#fdb447" d="M192 43H212L209 51H194Z"/>
+      <path fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="3" d="M193 62 171 107"/>
+    </g>
+    <g id="scene">
+      <use href="#landscape"/>
+      <use href="#skier" transform="translate(-59 -7) scale(.86)" color="#08786e"/>
+      <use href="#skier" transform="translate(409 15) scale(-.96 .96)" color="#b6530a"/>
+    </g>
+    <g id="a"><use href="#silhouette" transform="translate(-59 -7) scale(.86)"/></g>
+    <g id="b"><use href="#silhouette" transform="translate(409 15) scale(-.96 .96)"/></g>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="342" height="192">
+      <rect width="342" height="192" fill="white"/>
+      <use href="#a" color="black"/><use href="#b" color="black"/>
+    </mask>
+    <g id="arrow" fill="none" stroke="#176e69" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0H22M14 -8 22 0 14 8"/>
+    </g>
+    <g id="id-a">
+      <circle r="13" fill="#67eed1" stroke="#10273d" stroke-width="2"/>
+      <text class="id" y="5">A</text>
+    </g>
+    <g id="id-b">
+      <circle r="13" fill="#ffb05b" stroke="#10273d" stroke-width="2"/>
+      <text class="id" y="5">B</text>
+    </g>
+  </defs>
+  <rect width="1200" height="652" rx="18" fill="#f4f8fc"/>
+  <text x="34" y="49" font-size="31" font-weight="700">Two skiers, one title</text>
+  <text x="1166" y="46" text-anchor="end" class="label">SAM 2.1 HIERA LARGE</text>
+  <g transform="translate(34 0)">
+    <text class="label" y="92">01   /   SHARED BOX</text>
+    <g transform="translate(0 110)">
+      <use href="#scene"/>
+      <rect x="14" y="10" width="313" height="174" stroke="#10273d" stroke-dasharray="7 4" stroke-width="2.5" fill="none"/>
+      <use href="#id-a" x="94" y="66"/><use href="#id-b" x="238" y="97"/>
+    </g>
+    <text class="head" y="340">Point to each skier</text>
+    <text class="body" y="372">Draw one box around the pair.</text>
+    <text class="body" y="398">Give each point a different ID.</text>
+  </g>
+  <use href="#arrow" x="388" y="207"/>
+  <g transform="translate(429 0)">
+    <text class="label" y="92">02   /   INDEPENDENT MASKS</text>
+    <g transform="translate(0 110)">
+      <rect width="342" height="192" fill="#10273d"/>
+      <use href="#a" color="#67eed1"/><use href="#b" color="#ffb05b"/>
+      <text class="id" x="94" y="71">A</text>
+      <text class="id" x="238" y="102">B</text>
+    </g>
+    <text class="head" y="340">Track A and B separately</text>
+    <text class="body" y="372">Each ID has its own moving crop.</text>
+    <text class="body" y="398">Map both masks to the full frame.</text>
+  </g>
+  <use href="#arrow" x="783" y="207"/>
+  <g transform="translate(824 0)">
+    <text class="label" y="92">03   /   COMBINED OVERLAY</text>
+    <g transform="translate(0 110)">
+      <use href="#scene"/>
+      <g mask="url(#cut)">
+        <text x="171" y="131" text-anchor="middle" font-size="106" font-weight="900" textLength="328" lengthAdjust="spacingAndGlyphs" style="fill:#d41d40">SNOW</text>
+      </g>
+    </g>
+    <text class="head" y="340">Hide the title behind both</text>
+    <text class="body" y="372">Use the higher opacity at each pixel.</text>
+    <text class="body" y="398">One graphics track covers the pair.</text>
+  </g>
+  <rect x="34" y="430" width="1132" height="192" rx="12" fill="#10273d"/>
+  <path d="M600 454V598" stroke="#416077" stroke-width="2"/>
+  <g transform="translate(60 0)">
+    <text class="code" y="468">ONE ID   /   ONE GROUP MASK</text>
+    <text class="caption" y="501">Give both points the same ID for a single SAM pass.</text>
+    <text class="caption" y="529">With --mask-group, both regions can steer one crop.</text>
+    <rect y="552" width="205" height="42" rx="7" fill="#67eed1"/>
+    <text x="102" y="580" class="id">Pair</text>
+    <path d="M218 573h34m-8 -7 8 7 -8 7" fill="none" stroke="#8df1dd" stroke-width="2.5"/>
+    <text x="269" y="580" class="caption">One shared crop</text>
+  </g>
+  <g transform="translate(630 0)">
+    <text class="code" y="468">TWO IDs   /   TWO MASKS</text>
+    <text class="caption" y="501">Keep the masks separate for individual adjustments.</text>
+    <text class="caption" y="529">Combine for one title or export layers to Resolve.</text>
+    <rect y="552" width="75" height="42" rx="7" fill="#67eed1"/>
+    <rect x="85" y="552" width="75" height="42" rx="7" fill="#ffb05b"/>
+    <text x="37" y="580" class="id">A</text><text x="122" y="580" class="id">B</text>
+    <path d="M175 573h34m-8 -7 8 7 -8 7" fill="none" stroke="#8df1dd" stroke-width="2.5"/>
+    <text x="226" y="580" class="caption">One or more tracks</text>
+  </g>
+</svg>

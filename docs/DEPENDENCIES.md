@@ -9,11 +9,12 @@ Use PowerShell from the checkout with other jobs stopped. Follow [Start on Windo
 | Python environment only | `.\scripts\setup.ps1 -Core` |
 | Python plus selected features | `.\scripts\setup.ps1 -Audio -Graphics` |
 | Managed Windows camera tools only, plus Python | `.\scripts\setup.ps1 -Native` |
+| Optional [SAM 2.1 Large masks](GRAPHICS.md#behind-one-person-experimental) and graphics | `.\scripts\setup.ps1 -Masks` |
 | Offline inventory | `.\.venv\Scripts\sisucutai.exe doctor` |
 | Local browser and 3D rendering proof | `.\.venv\Scripts\sisucutai.exe doctor --deep` |
 | Online release comparison | `.\.venv\Scripts\sisucutai.exe doctor --updates` |
 
-With no feature switches, setup includes audio, graphics and native tools. `-All` requests the same set. A narrower setup preserves other installed features. The upgrade wrapper runs full setup and then performs the [backed-up catalogue migration](DATABASE.md#update-an-existing-installation). Use `-Core` on the wrapper to skip optional installations or the CLI `upgrade` command for just the migration. A pull alone only updates tracked files.
+With no feature switches, setup includes audio, graphics and native tools. `-All` requests the same set. Use `-Masks` explicitly to install or refresh the separate, multi-GB segmentation environment. A narrower setup preserves other installed features. The upgrade wrapper runs full setup and then performs the [backed-up catalogue migration](DATABASE.md#update-an-existing-installation). Use `-Core` on the wrapper to skip optional installations or the CLI `upgrade` command for just the migration. A pull alone only updates tracked files.
 
 Both scripts accept `-Config PATH`, `-Offline` and `-ReframeArchive PATH`. Offline mode skips release checks and uses locally cached packages, installed models and a supplied or previously installed native bundle. Missing inputs can still prevent installation. Stop and resolve installation errors before migrating. Setup never changes camera originals, service accounts or global settings.
 

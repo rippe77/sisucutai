@@ -144,12 +144,46 @@ def parser():
             heights.add_argument("--height-at", nargs=2, type=float, action="append", metavar=("SECONDS", "METRES"),
                                  help="Repeat for measured heights on one recording's original clock")
         if name == "graphics":
-            sub.add_argument("--html", required=True, help="Trusted inline HTML inside the data root")
+            sub.add_argument("--html", help="Trusted inline HTML inside the data root")
+            sub.add_argument("--objects", help="JSON object prompts and optional layers for a local --track-video")
+            sub.add_argument("--split-layers", action="store_true",
+                             help="Keep RGBA layers for Resolve with --objects or --mask-select")
             sub.add_argument("--aspect", choices=("16:9", "9:16"), required=True)
             sub.add_argument("--frames", type=int, required=True, help="Number of frames at 30 fps")
             sub.add_argument("--hd", action="store_true", help="Render at 1080p instead of 4K")
             sub.add_argument("--three", action="store_true", help="Load local Three.js and check WebGL 2")
             sub.add_argument("--track-video", help="Local 30 fps flat shot or proof with matching framing")
+            sub.add_argument("--behind-object", "--behind-person", dest="behind_person", action="store_true",
+                             help="Mask artwork behind a prompted object or region with local SAM 2.1 Large")
+            sub.add_argument("--mask-select", nargs=3, action="append", metavar=("ID", "X", "Y"),
+                             help="Select objects or regions by point inside one shared --mask-box. Repeat for more points")
+            sub.add_argument("--mask-box", type=int, nargs=5, action="append", metavar=("FRAME", "L", "T", "R", "B"),
+                             help="Full subject box in thousandths. Repeat to reset SAM. Defaults to --track-box")
+            sub.add_argument("--mask-point", type=int, nargs=4, action="append", metavar=("FRAME", "X", "Y", "LABEL"),
+                             help="Guide SAM on a box frame in thousandths. Repeat with 1 to include or 0 to exclude")
+            sub.add_argument("--mask-group", action="store_true", default=None,
+                             help="Follow all substantial regions of a shared mask together")
+            sub.add_argument("--mask-device", choices=("auto", "cpu", "cuda"), help="SAM inference device (default auto)")
+            sub.add_argument("--mask-follow", type=float, help="Recenter using the previous mask (0 fixed to 1, default 0.5)")
+            sub.add_argument("--mask-margin", type=float, help="Safety margin per side, 0 to 0.25 (default 0.10, zero disables growth)")
+            sub.add_argument("--mask-min-area", type=float, help="Minimum visible fraction of initial mask for following (0 to 1, default 0.20)")
+            sub.add_argument("--mask-buffer", type=int, help="Recent frames to keep inside the crop (1 to 60, default 8)")
+            sub.add_argument("--mask-min-size", type=int, help="Minimum crop side in source pixels (default 1024)")
+            sub.add_argument("--mask-resize", choices=("area", "cubic"), help="SAM input interpolation (default area for all crop sizes)")
+            region = sub.add_mutually_exclusive_group()
+            region.add_argument("--mask-crop", type=int, nargs=4, metavar=("L", "T", "R", "B"),
+                                help="Fixed source crop in thousandths covering all mask boxes")
+            region.add_argument("--mask-full-frame", dest="mask_crop", action="store_const", const=[0, 0, 1000, 1000],
+                                help="Use the entire frame for SAM instead of a moving crop")
+            region.add_argument("--mask-padding", type=float, help="Crop side in prompt lengths (1 to 5, default 1.33)")
+            sub.add_argument("--mask-softness", type=float, help="Edge transition half-width in logits (0 to 8, default 0.65)")
+            sub.add_argument("--mask-expand", type=int, help="Grow or shrink in mask pixels (-24 to 24, default 0)")
+            sub.add_argument("--mask-feather", type=float, help="Edge blur sigma in mask pixels (0 to 12, default 0.65)")
+            sub.add_argument("--mask-threshold", type=float, help="Pixel cutoff (0 to 1 exclusive, lower includes more, default 0.45)")
+            sub.add_argument("--mask-presence", type=float, help="SAM subject presence cutoff (0.5 to <1, default 0.5)")
+            sub.add_argument("--mask-smoothing", type=float, help="Weight of motion-aligned previous mask (0–0.9, default 0)")
+            sub.add_argument("--mask-on-lost", choices=("hide", "show", "error"),
+                             help="Hide the overlay, keep it unmasked or fail on a missing mask (default hide)")
             sub.add_argument("--track-start", type=int, default=0, help="Video frame at overlay frame zero")
             sub.add_argument("--track-box", type=int, nargs=5, action="append",
                              metavar=("FRAME", "LEFT", "TOP", "RIGHT", "BOTTOM"),
@@ -279,7 +313,10 @@ def dispatch(cat, args):
         from . import graphics
         require(cat.get("manifest", p), "Choose an indexed project.")
         return graphics.render(cat.cfg, p, args.html, args.aspect, args.frames, args.hd,
-                               three=args.three, video=args.track_video, start=args.track_start, boxes=args.track_box)
+                               three=args.three, video=args.track_video, start=args.track_start, boxes=args.track_box,
+                               behind_person=args.behind_person, objects=args.objects, split_layers=args.split_layers,
+                               mask_options={k.removeprefix("mask_"): v for k, v in vars(args).items()
+                                             if k.startswith("mask_") and v is not None})
     if cmd == "index":
         auto = providers.resolve(cat, p)
         result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection,

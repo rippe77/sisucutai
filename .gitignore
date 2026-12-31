@@ -77,6 +77,10 @@ node_modules/
 *.gif
 *.jpg
 !docs/hyperframes-showcase.jpg
+!docs/subject-mask-zoom.jpg
+!docs/subject-mask-hold.jpg
+!docs/subject-mask-return.jpg
+!docs/subject-mask-composite.jpg
 *.jpeg
 *.png
 *.bmp

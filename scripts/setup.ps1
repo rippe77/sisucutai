@@ -1,13 +1,13 @@
 # By default install the complete local toolchain. Explicit feature switches narrow the scope.
 param(
-    [switch]$Core, [switch]$Audio, [switch]$Graphics, [switch]$Native, [switch]$All,
+    [switch]$Core, [switch]$Audio, [switch]$Graphics, [switch]$Masks, [switch]$Native, [switch]$All,
     [switch]$Offline, [string]$Config, [string]$ReframeArchive
 )
 $ErrorActionPreference = 'Stop'
 if ($Config) { $Config = (Resolve-Path -LiteralPath $Config).Path }
 if ($ReframeArchive) { $ReframeArchive = (Resolve-Path -LiteralPath $ReframeArchive).Path }
-$full = $All -or -not ($Core -or $Audio -or $Graphics -or $Native)
-if ($Core -and ($Audio -or $Graphics -or $Native -or $All -or $ReframeArchive)) {
+$full = $All -or -not ($Core -or $Audio -or $Graphics -or $Masks -or $Native)
+if ($Core -and ($Audio -or $Graphics -or $Masks -or $Native -or $All -or $ReframeArchive)) {
     throw 'Use -Core alone to install only the Python core.'
 }
 Push-Location (Split-Path -Parent $PSScriptRoot)
@@ -26,7 +26,8 @@ try {
     if ($full -or $Audio) { $sync += @('--extra', 'audio') }
     if ($full) { $features += '--all' }
     if ($Audio) { $features += '--audio' }
-    if ($Graphics) { $features += '--graphics' }
+    if ($Graphics -or $Masks) { $features += '--graphics' }
+    if ($Masks) { $features += '--masks' }
     if ($Native -or $ReframeArchive) { $features += '--native' }
     if ($ReframeArchive) { $features += @('--archive', $ReframeArchive) }
     & uv @sync

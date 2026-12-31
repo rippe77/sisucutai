@@ -154,6 +154,8 @@ Each export creates a new folder under `projects/<project>/exports/`. Keep the `
 
 The export leaves shot colour corrections, the creative LUT and the final picture fade for finishing in Resolve. Check the final mix and loudness there too.
 
+[Object selections](docs/GRAPHICS.md#select-objects-and-regions) normally share one graphic. [Compare the two track layouts](docs/SUBJECT-MASKING.md#resolve-track-layout). If the editor requests independent tracks, generate the artwork with `graphics --split-layers` and export with `--overlay`. Resolve receives one named track per saved layer in bottom-to-top order, aligned to the card start, without a duplicate composite. The picture track remains intact. A cutout includes the original visible pixels. Hiding it reveals the underlying shot. Changing only V1's grade can expose the cutout boundary.
+
 With `--overlay`, FFmpeg's `prores_ks` encoder writes ProRes 4444 clips with straight alpha. Static cards use the film's fades. Animated PNG sequences play once with their own transparency and timing. For a wording change, replace the rendered graphic or update the script or artwork and export a new revision. Use the **Normal** composite mode. If edges look wrong, check **Clip Attributes → Alpha Mode → Straight**.
 
 [See a 34-shot timeline imported into Resolve 21](README.md#finish-a-cut-in-davinci-resolve).

@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 from . import audio, graphics
 from .components import NATIVE, TOOLS
-from .core import Config, ScoutError, publish, renderer_support, require, run
+from .core import Config, ScoutError, promote_folder, publish, renderer_support, require, run
 
 
 @contextmanager
@@ -48,7 +48,7 @@ def graphics_install(cfg, offline=False):
             args.append("--offline")
         subprocess.run(args, cwd=stage, check=True)
         require(graphics.installed(stage) == graphics.PACKAGES, "Unexpected graphics package versions.")
-        stage.rename(target)
+        promote_folder(stage, target)
     return "installed"
 
 
@@ -105,7 +105,7 @@ def native_install(cfg, archive=None, offline=False):
                                    timeout=300)
             folder = unpack(Path(archive), stage)
             check_bundle(folder)
-            folder.rename(target)
+            promote_folder(folder, target)
     else:
         check_bundle(target)
     publish(base/"active.json", dict(commit=commit))
@@ -136,19 +136,24 @@ def audio_install(cfg, offline=False):
                 with urllib.request.urlopen(url, timeout=180) as src, (stage/filename).open("xb") as file:
                     shutil.copyfileobj(src, file)
             require(model_matches(stage, model), f"Model checksum mismatch for {name}.")
-            stage.rename(dest)
+            promote_folder(stage, dest)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config")
+    parser.add_argument("--masks", action="store_true", help="Install the optional SAM 2.1 Large environment")
     parser.add_argument("--archive", type=Path)
     for name in ("audio", "graphics", "native", "offline", "all"):
         parser.add_argument("--"+name, action="store_true")
     args = parser.parse_args()
     cfg = Config(args.config)
     failed = False
-    for name, install in (("audio", audio_install), ("graphics", graphics_install), ("native", native_install)):
+    installs = [("audio", audio_install), ("graphics", graphics_install), ("native", native_install)]
+    if args.masks:
+        from . import mask_runtime
+        installs.append(("masks", mask_runtime.install))
+    for name, install in installs:
         if not (args.all or getattr(args, name)):
             continue
         try:

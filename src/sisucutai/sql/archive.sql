@@ -165,7 +165,10 @@ SELECT project,asset_id,sha256,kind,start_ms,end_ms,score,
        details ->> 'direction' direction, details ->> 'heading_change_deg' heading_change_deg,
        details ->> 'fall_ms' fall_ms, details ->> 'down_pose_ms' down_pose_ms,
        details ->> 'pose_return_ms' pose_return_ms, details ->> 'travel_after_ms' travel_after_ms,
-       details ->> 'launch_load_m_s' launch_load_m_s, details ->> 'landing_load_m_s' landing_load_m_s
+       details ->> 'launch_load_m_s' launch_load_m_s, details ->> 'landing_load_m_s' landing_load_m_s,
+       details ->> 'local_dv_kmh' local_dv_kmh, details ->> 'local_dv_error_kmh' local_dv_error_kmh,
+       details ->> 'local_dv_ms' local_dv_ms, details ->> 'rapid_braking' rapid_braking,
+       details ->> 'stopped_after' stopped_after, details ->> 'stop_ms' stop_ms
 FROM candidates WHERE rn=1;
 
 -- Each trace belongs to one motion run. Project ranges share the original clock.

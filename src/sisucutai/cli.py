@@ -121,8 +121,8 @@ def parser():
             from .moments import KINDS
             from .viewpoint import MOUNTS
             sub.add_argument("--mount", choices=MOUNTS, help="Confirmed motion mount for --update --asset. Use unknown to reset.")
-            sub.add_argument("--kind", choices=(*KINDS, "fall"), action="append", default=[],
-                             help="Use fall for likely falls within impact results. Repeat for several kinds.")
+            sub.add_argument("--kind", choices=(*KINDS, "fall", "stop_turn"), action="append", default=[],
+                             help="Use fall for likely falls within impacts or stop_turn for braking turns ending in a probable stop. Repeat for several kinds.")
             sub.add_argument("--asset", type=identifier)
             sub.add_argument("--limit", type=int, default=20)
             sub.add_argument("--update", action="store_true",

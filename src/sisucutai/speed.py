@@ -109,11 +109,15 @@ def _stops(a, rms, rate, blocked, flow, *, pole=False):
             last, end = result[-1]
             if (i-end)*STEP <= SETTINGS["max_drift_ms"] and not blocked[end:i].any():
                 gravity = a[max(last, end-10):end].mean(0)
-                if np.linalg.norm(a[i:min(j, i+4)].mean(0)-gravity) > SETTINGS["stop_step_g"]:
+                mismatch = np.linalg.norm(a[i:min(j, i+4)].mean(0)-gravity)
+                if mismatch > SETTINGS["stop_step_g"]:
                     continue
                 v = _integrate(a[end:i], gravity)
                 speed = np.linalg.norm(v, axis=1)
-                if speed[-1] > SETTINGS["coast_kmh"] and speed[-1] > .75*speed.max():
+                # A rider can brake hard and still glide. Trust the remaining
+                # velocity only for a short integral with stable gravity.
+                short = (i-end)*STEP <= SETTINGS["reliable_ms"] and mismatch < .025
+                if speed[-1] > SETTINGS["coast_kmh"] and (short or speed[-1] > .75*speed.max()):
                     continue
         result.append((i, j))
     return result
@@ -253,14 +257,14 @@ def turns(series):
     return out
 
 
-def estimate(s, load, air, hits, optical=None, *, pole=False):
+def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
     """One local estimate per 200 ms. Leave unsupported speeds unknown and retain the evidence."""
     from .motion import runs
     n = len(s.t)//STEP
     if not n:
         return []
     t = s.t[:n*STEP:STEP].astype(int)+STEP//2
-    accel, axes = _world(s)
+    accel, axes = _world(s) if world is None else world
     rms = np.sqrt(((load[:n*STEP]-1)**2).reshape(n, STEP).mean(axis=1))
     rate = np.linalg.norm(s.gyro[:n*STEP], axis=1).reshape(n, STEP).mean(axis=1)
     blocked = np.zeros(n, bool)

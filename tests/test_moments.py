@@ -557,3 +557,18 @@ def test_measured_height_curve_is_read_only_on_the_source_clock(library):
                  ["--height-at", "1", "1", "--height-at", "12", "2"], ["--asset", "flat-b", "--height-at", "1", "1"]):
         with pytest.raises(ScoutError):
             report(*args)
+
+
+def test_stop_turn_filter_returns_the_subset_without_duplicating_moments(library):
+    cat, a = library
+    turn = dict(kind="braking_turn", start_ms=3300, end_ms=5300, score=2., local_dv_kmh=17.,
+                rapid_braking=True, stopped_after=False, speed_delta_kmh=-14.)
+    stop = dict(turn, start_ms=6500, end_ms=8500, stopped_after=True, stop_ms=9100)
+    moments.save(cat, a, "motion", "synthetic", [turn, stop])
+    args = cli.parser().parse_args(["moments", "--project", "p", "--kind", "stop_turn"])
+    result = cli.dispatch(cat, args)
+    assert result["counts"] == {"braking_turn": 1} and result["items"][0]["stop_ms"] == 9100
+    assert len(moments.search(cat, "p", ["braking_turn", "stop_turn"])["items"]) == 2
+    assert archive.query(cat.cfg, "SELECT stop_ms, local_dv_kmh FROM archive_moments "
+                                  "WHERE kind='braking_turn' AND stopped_after AND rapid_braking")["items"] == [
+        dict(stop_ms=9100, local_dv_kmh=17.)]

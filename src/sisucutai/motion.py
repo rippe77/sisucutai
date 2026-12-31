@@ -10,10 +10,10 @@ import struct
 
 import numpy as np
 
-from . import gpmf, speed
+from . import gpmf, maneuvers, speed
 from .core import require
 
-VERSION = "8"
+VERSION = "9"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
                 drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,
@@ -22,7 +22,7 @@ SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.5
                 fall_tilt_deg=60, fall_turn_deg=150, soft_shake_g=.9, soft_tilt_deg=75,
                 landing_g=1.5, low_fraction=.75, gyro_step_noise=.0005, tilt_noise=.1,
                 quiet_tilt_noise=.004, quiet_load_g=.04, recovery_fraction=.35,
-                braking_kmh=6., carry_fraction=.65, **speed.SETTINGS)
+                braking_kmh=6., carry_fraction=.65, **speed.SETTINGS, **maneuvers.SETTINGS)
 RATE = 1000
 STEP_MS = 100
 WINDOW_MS = 2000
@@ -397,7 +397,7 @@ def _speed_context(event, series, before, after):
     return "unknown"
 
 
-def _fall_sequences(s, load, series, hits, pole):
+def _fall_sequences(s, load, series, hits, pole, levelled=None):
     """Find a lasting change of posture followed by quiet, even without a hard hit."""
     n = len(series)
     if n < 20:
@@ -459,11 +459,14 @@ def _fall_sequences(s, load, series, hits, pole):
         # Require travel and corroborated braking through the change of posture.
         evidence = {}
         trend = _speed_context(evidence, series, ms-800, ms+900)
+        if trend == "unknown" and not pole and levelled is not None:
+            evidence["peak_ms"] = ms
+            trend = maneuvers.impact(evidence, levelled, series, trend, pole)
         if trend != "slowed" or evidence.get("before_flow_per_s", 1.) < 1.:
             continue
         # Picking up or lowering a pole at walking pace can produce a
         # plausible short integral. Require a faster approach without flow.
-        if evidence.get("before_kmh", np.inf) < SETTINGS["soft_approach_kmh"]:
+        if evidence.get("braking_before_kmh", evidence.get("before_kmh", np.inf)) < SETTINGS["soft_approach_kmh"]:
             continue
         stopped = any(r["status"] == "stop" for r in series[j+4:j+21])
         if not stopped and "after_flow_per_s" not in evidence:
@@ -583,6 +586,7 @@ def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
                     trend = "scene_slowed"
                 elif before >= 2. and after >= before*.8:
                     trend = "scene_carried"
+        trend = maneuvers.impact(h, levelled, series, trend, pole)
         h["speed_trend"] = trend
         x, y = np.searchsorted(t, [peak-750, peak+750])
         if y-x >= 74:
@@ -602,12 +606,13 @@ def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
                                    and all(r["status"] == "stop" for r in approach))
             weak = (h.get("marginal_quiet") or (pole and trend not in ("slowed", "scene_slowed")) or trend in ("carried", "scene_carried") or h["settled"] or
                     (h["stopped_before"] and trend == "unknown") or
-                    (h.get("horizontal_dv_kmh", 10) < 5 and h["tilt_deg"] < 90))
+                    (not h.get("rapid_braking") and h.get("horizontal_dv_kmh", 10) < 5 and h["tilt_deg"] < 90))
             h["fall_support"] = ("weak" if weak else "strong" if trend in ("slowed", "scene_slowed")
                                  else "possible")
     for jump in air:
         start, end = jump["start_ms"], jump["end_ms"]
         jump["speed_trend"] = _jump_trend(jump, series, hits)
+        maneuvers.flight(jump, levelled, series, hits, pole)
         # Downward velocity gained in flight and regained upward on landing,
         # along the gravity axis. A single high-g spike may have little impulse.
         x, y, z = np.searchsorted(t, [start, end, end+650])
@@ -645,8 +650,9 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     hits = impacts(s, load, rows, forces_found)
     air = jumps(s, load)
     pole = mount == "selfie"
-    series = speed.estimate(s, load, air, hits, optical, pole=pole)
-    _fall_sequences(s, load, series, hits, pole)
+    world = speed._world(s) if len(s.t) >= speed.STEP else None
+    series = speed.estimate(s, load, air, hits, optical, pole=pole, world=world)
+    _fall_sequences(s, load, series, hits, pole, levelled)
     for event in forces_found:
         if event["kind"] == "surge":
             event["impact_overlap"] = any(h["start_ms"] < event["end_ms"] and event["start_ms"] < h["end_ms"]
@@ -656,6 +662,8 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     _recovery(s, series, hits, pole)
     coarse = rows[::500//STEP_MS]
     events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]
+    if world is not None and not pole:
+        events.extend(maneuvers.braking_turns(series, world, levelled, air+hits))
     for event in events:
         event["end_ms"] = min(event["end_ms"], round(s.t[-1])+1)
     return sorted(events, key=lambda e: (e["start_ms"], e["kind"])), series

@@ -7,6 +7,7 @@ project and edit shares them. Older results stay as history when a detector chan
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 import time
 
 import numpy as np
@@ -15,12 +16,13 @@ from . import audio, motion, published, voices
 from .core import ScoutError, encode, require
 from .inventory import file_hash
 
-KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter", "turn")
+KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter", "turn", "braking_turn")
 WORDS = {"jump": "jump", "jumps": "jump", "jumping": "jump", "airborne": "jump",
          "fall": "fall", "falls": "fall", "crash": "fall", "crashes": "fall", "impact": "impact",
          "shout": "shout", "shouting": "shout", "whoop": "shout", "scream": "shout", "yell": "shout",
          "laugh": "laughter", "laughing": "laughter", "laughter": "laughter",
          "braking": "surge", "brake": "surge", "acceleration": "surge", "deceleration": "surge",
+         "braking_turn": "braking_turn", "stop_turn": "stop_turn",
          "compression": "g_force", "turn": "turn", "turns": "turn", "turning": "turn"}
 WORKERS = 4
 MIN_CUE_GAP_MS = 450
@@ -227,6 +229,8 @@ def priority(event):
             return 2, score
         if event.get("speed_trend") == "carried" or event.get("contact_audio"):
             return 0, score
+        if event.get("speed_trend") == "small_change":
+            return .5, score
     if event["kind"] == "shout" and "pitch" in evidence:
         if "sound_model" in evidence:
             return 0, score
@@ -252,7 +256,8 @@ def search(cat, project, kinds=(), asset=None, limit=20):
         pending += (a["kind"] in motion.READERS and not current(cat, a, "motion") or
                     bool(a.get("audio")) and not current(cat, a, "voices", installed))
         for e in events(cat, a):
-            if not kinds or e["kind"] in kinds or ("fall" in kinds and e.get("fall_candidate")):
+            if (not kinds or e["kind"] in kinds or ("fall" in kinds and e.get("fall_candidate"))
+                    or ("stop_turn" in kinds and e["kind"] == "braking_turn" and e.get("stopped_after"))):
                 names = published.names(used, a, e["start_ms"], e["end_ms"])
                 rows.append(dict(e, asset_id=a["asset_id"], number=number,
                                  **({"published_in": names} if names else {})))
@@ -268,7 +273,9 @@ def search(cat, project, kinds=(), asset=None, limit=20):
 
 def requested(query):
     """Map ordinary search words to detector kinds."""
-    return sorted({WORDS[w] for w in query.lower().replace("_", " ").split() if w in WORDS})
+    words = query.lower().replace("_", " ").replace("-", " ")
+    words = re.sub(r"\b(braking|stop)\s+turns?\b", r"\1_turn", words)
+    return sorted({WORDS[w] for w in words.split() if w in WORDS})
 
 
 def cues(cat, a, limit=2):

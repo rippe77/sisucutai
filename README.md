@@ -66,9 +66,11 @@ The CLI coordinates one local media job at a time. Up to four workers can analys
 
 ## Start on Windows
 
-Already using SisuCutAI? After updating, run `.\scripts\upgrade.ps1` from the checkout to back up the catalogue and fill in recording metadata. See [upgrade and recovery](docs/DATABASE.md#update-an-existing-installation). If you use X4 or GoPro MAX originals, also [check for reframe360 updates](USAGE.md#check-for-reframe360-updates).
+Already using SisuCutAI? After updating, run `.\scripts\upgrade.ps1` from the checkout to back up the catalogue and fill in recording metadata. See [upgrade and recovery](docs/DATABASE.md#update-an-existing-installation). The same script synchronizes the tested dependencies, including a managed [reframe360 build](USAGE.md#check-for-reframe360-updates).
 
-Install Git, [uv](https://docs.astral.sh/uv/), Python 3.11 or newer, and [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put the FFmpeg tools on `PATH` for the offline checks.
+Install Git, [uv](https://docs.astral.sh/uv/) and Python 3.11 or newer. Full setup also needs Node.js 24 with npm, Chrome or Edge and a signed-in [GitHub CLI](https://cli.github.com/) for the managed Windows x64 camera bundle. You can also supply the [tested Actions ZIP or an external build](USAGE.md#set-up-reframe360-on-windows). The camera bundle includes FFmpeg and FFprobe. For a minimal installation provide [FFmpeg and FFprobe](https://ffmpeg.org/download.html) with H.264 and AAC support. Put these tools on `PATH` for the offline development checks.
+
+**Full setup is the default.** It installs the Python environment, two local audio models, the locked graphics packages including Three.js, and the managed native tools unless you configured an external renderer. The first run downloads large files. Use `.\scripts\setup.ps1 -Core` for a smaller installation. See [component maintenance](docs/DEPENDENCIES.md) for individual features, offline use and periodic update checks.
 
 **For a new installation, keep a private workspace beside the Git checkout.** This keeps project files, settings and exports out of Git and lets you back them up together. Keep camera originals in their own folders.
 
@@ -108,7 +110,8 @@ Edit `..\sisucutai-data\settings.local.toml` for tool paths and privacy settings
 | GoPro MAX 5.6K originals | [Use the same build as X4](GOPRO-MAX.md#native-gopro-max-56k) and check `gopro_max_available` in `doctor`. Keep the optional matching `.LRV` beside the `.360` for analysis and previews. The original supplies telemetry, audio and final video. |
 | 360° MP4 footage | A stitched, monoscopic 2:1 equirectangular panorama and FFmpeg with the `v360` filter. Examples include full-sphere GoPro MAX and Insta360 Studio exports. |
 | Adaptive visual analysis | Codex CLI with ChatGPT sign-in, or Claude Code with claude.ai sign-in, and [explicit opt-in](USAGE.md#cloud-analysis). Model availability and usage limits depend on your account. |
-| Local transcription and sound events | Run `.\scripts\setup.ps1 -Audio` to download the optional dependencies and model files. |
+| Local transcription and sound events | Included by default. Use `.\scripts\setup.ps1 -Audio` to install this feature separately. |
+| Local HTML and Three.js graphics | Included by default. Run `sisucutai doctor --deep` for an offline [WebGL proof](docs/GRAPHICS.md). |
 | Optional colour looks | [Install the 26 InQik LUTs](docs/FINISHING.md#install-the-inqik-luts) for Rec.709 footage from the publisher's ZIP. |
 | NVIDIA acceleration | [Automatically detected](TRIP-EDITS.md#optional-nvidia-rendering) with a compatible GPU, drivers and FFmpeg. Software encoding is used when NVENC is unavailable. |
 
@@ -182,6 +185,8 @@ Back up the private workspace and camera originals. Running setup without a sett
 | Prepare a script and render 4K versions | [Film workflow](TRIP-EDITS.md) |
 | Finish a cut in DaVinci Resolve | [Export an OTIO timeline, individual MP4 clips and optional title and credit overlays](TRIP-EDITS.md#davinci-resolve-export) |
 
+If the agent cannot access the package cache or a signed-in GitHub session, [run setup from your own PowerShell window](docs/DEPENDENCIES.md#when-an-agent-cannot-run-setup). The agent can check the result afterwards.
+
 ## Development
 
 From a configured checkout with FFmpeg and FFprobe on `PATH`, run the offline checks before changing code.
@@ -196,4 +201,4 @@ The CLI test uses generated clips and a mock model. Hardware decoding, native X4
 
 ## Licence
 
-SisuCutAI is released under the [MIT License](LICENSE). External tools, models and the linked film have their own terms.
+SisuCutAI is released under the [MIT License](LICENSE). See [third-party components and licences](THIRD_PARTY.md) for separate terms. The linked film has its own rights.

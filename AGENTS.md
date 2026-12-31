@@ -2,6 +2,14 @@
 
 Read `README.md` first. Use the agent and CLI as the interface. Read `LIBRARY.md` for folder analysis and reuse across edits. Preserve existing project code and settings on subsequent runs. Keep documentation, prompts, examples, reports, CLI help and comments in English. Reply to the editor in their preferred language.
 
+## Component maintenance
+
+At the first project or status check of a session, read `maintenance.due`. When due and online, run `sisucutai --json doctor --updates` once before starting a media job. Respect offline requests. Mention newly available updates once, separate compatibility concerns and avoid repeating unchanged notices in each editing turn. Give priority to native camera changes and report an inconclusive check honestly. No service or background task is required.
+
+Use [full setup and upgrade](docs/DEPENDENCIES.md) by default. A release check only reports candidates. For an approved dependency update, review the upstream changes, update the relevant lock or pin, run the offline suite and feature checks, and keep private tools and assets outside Git. When releasing SisuCutAI, compare the renderer pin with the fork and refresh the tested artifact after validation.
+
+If the agent cannot install or update because its sandbox lacks access, use the [manual fallback](docs/DEPENDENCIES.md#when-an-agent-cannot-run-setup). Identify the blocked step and provide one ready-to-run PowerShell command with the actual absolute paths and selected flags. Ask the user to run it in their own ordinary terminal. Keep credentials and sign-in in that terminal. Do not request elevated rights by default. After the user reports completion, verify with local doctor and check any remaining failures. Do not repeat a completed catalogue migration solely for verification.
+
 ## Native renderer setup and updates
 
 For X4 and GoPro MAX, prefer [`rippe77/reframe360` on `local-render-speed`](USAGE.md#set-up-reframe360-on-windows) when choosing a package or building from source. At setup and on each SisuCutAI upgrade with a native renderer, [check the fork for updates](USAGE.md#check-for-reframe360-updates). Compare the installed build commit with the remote branch tip and report any relevant changes or missing information. Leave the installed renderer and its checkout unchanged during the check.

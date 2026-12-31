@@ -48,6 +48,9 @@ settings*.toml
 
 # Generated analysis, shot lists and reports can contain source paths and identities.
 *.json
+!tools/hyperframes/package.json
+!tools/hyperframes/package-lock.json
+node_modules/
 !briefs/*.json
 !profiles/*.json
 !templates/observation.schema.json

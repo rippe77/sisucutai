@@ -1045,6 +1045,45 @@ wheels = [
 ]
 
 [[package]]
+name = "sisucutai"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "jsonschema" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "opencv-python-headless" },
+    { name = "packaging" },
+    { name = "pillow" },
+]
+
+[package.optional-dependencies]
+audio = [
+    { name = "faster-whisper" },
+    { name = "onnxruntime" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "faster-whisper", marker = "extra == 'audio'", specifier = ">=1.2,<2" },
+    { name = "jsonschema", specifier = ">=4.22" },
+    { name = "numpy", specifier = ">=2.1" },
+    { name = "onnxruntime", marker = "extra == 'audio'", specifier = ">=1.20,<2" },
+    { name = "opencv-python-headless", specifier = ">=4.10,<5" },
+    { name = "packaging", specifier = ">=24" },
+    { name = "pillow", specifier = ">=11" },
+]
+provides-extras = ["audio"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8" }]
+
+[[package]]
 name = "tokenizers"
 version = "0.23.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1107,40 +1146,3 @@ sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
 ]
-
-[[package]]
-name = "sisucutai"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "jsonschema" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "opencv-python-headless" },
-    { name = "pillow" },
-]
-
-[package.optional-dependencies]
-audio = [
-    { name = "faster-whisper" },
-    { name = "onnxruntime" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "faster-whisper", marker = "extra == 'audio'", specifier = ">=1.2,<2" },
-    { name = "jsonschema", specifier = ">=4.22" },
-    { name = "numpy", specifier = ">=2.1" },
-    { name = "onnxruntime", marker = "extra == 'audio'", specifier = ">=1.20,<2" },
-    { name = "opencv-python-headless", specifier = ">=4.10,<5" },
-    { name = "pillow", specifier = ">=11" },
-]
-provides-extras = ["audio"]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]

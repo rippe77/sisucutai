@@ -1,6 +1,7 @@
-# Run from the checkout after updating. Upgrade the configured private catalogue only.
-param([string] $Config)
+# Synchronize the tested dependencies before the backed-up catalogue migration.
+param([string]$Config, [switch]$Offline, [switch]$Core, [string]$ReframeArchive)
 $ErrorActionPreference = 'Stop'
+& (Join-Path $PSScriptRoot 'setup.ps1') @PSBoundParameters
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root '.venv\Scripts\python.exe'
 $options = @('--json')

@@ -11,15 +11,27 @@ RATE = 16000
 WINDOW_MS = 60000
 
 
-def locations(cfg):
+def model_folder(cfg, name):
+    from .components import TOOLS
     options = cfg.settings.get("audio", {})
-    return tuple(cfg.root/options.get(k, f"models/{k}") for k in ("whisper-small", "yamnet"))
+    if name in options:
+        return cfg.root/options[name]
+    return cfg.root/"models"/name/TOOLS["models"][name]["revision"]
+
+
+def locations(cfg):
+    def locate(name):
+        folder = model_folder(cfg, name)
+        if name in cfg.settings.get("audio", {}) or folder.is_dir():
+            return folder
+        return cfg.root/"models"/name
+    return locate("whisper-small"), locate("yamnet")
 
 
 def status(cfg):
     speech, sounds = locations(cfg)
     return dict(whisper=bool(find_spec("faster_whisper") and (speech/"model.bin").is_file()
-                             and (speech/"tokenizer.json").is_file()),
+                             and (speech/"tokenizer.json").is_file() and (speech/"config.json").is_file()),
                 yamnet=bool(find_spec("onnxruntime") and (sounds/"yamnet.onnx").is_file()
                             and (sounds/"yamnet_class_map.csv").is_file()))
 

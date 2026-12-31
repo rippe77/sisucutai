@@ -6,26 +6,51 @@ from uuid import uuid4
 
 from PIL import Image
 
-from .core import ScoutError, digest, fingerprint, load, publish, require, run
+from .core import ROOT, ScoutError, digest, fingerprint, load, publish, require, run
 
-VERSIONS = {"hyperframes": "0.10.83", "gsap": "3.14.2", "puppeteer-core": "25.19.0"}
-THREE = {"three": "0.180.0"}
+MANIFEST = ROOT/"tools"/"hyperframes"
+PACKAGES = load(MANIFEST/"package.json")["dependencies"]
+VERSIONS = {k: v for k, v in PACKAGES.items() if k != "three"}
+THREE = {"three": PACKAGES["three"]}
 BRIDGE = Path(__file__).with_name("graphics.mjs")
 
 
-def dependencies(cfg, versions=VERSIONS):
-    tools = cfg.root/"tools"/"hyperframes"
-    node = shutil.which("node")
-    for package, version in versions.items():
-        manifest = tools/"node_modules"/package/"package.json"
-        require(node and manifest.is_file() and load(manifest)["version"] == version,
-                "Missing or incompatible local animation tools.", "See docs/GRAPHICS.md for setup.")
+def lock_id():
+    return digest(PACKAGES, load(MANIFEST/"package-lock.json"))[:20]
+
+
+def location(cfg):
+    legacy = cfg.root/"tools"/"hyperframes"
+    managed = legacy/"managed"/lock_id()
+    return managed if managed.is_dir() else legacy
+
+
+def installed(folder):
+    result = {}
+    for package in PACKAGES:
+        try:
+            result[package] = load(folder/"node_modules"/package/"package.json")["version"]
+        except (OSError, ValueError, TypeError, KeyError):
+            result[package] = None
+    return result
+
+
+def browser_path():
     browsers = [os.getenv("HYPERFRAMES_BROWSER_PATH")]
     for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
         if base := os.getenv(key):
             browsers.extend([Path(base)/"Google/Chrome/Application/chrome.exe",
                              Path(base)/"Microsoft/Edge/Application/msedge.exe"])
-    browser = next((Path(p) for p in browsers if p and Path(p).is_file()), None)
+    return next((Path(p) for p in browsers if p and Path(p).is_file()), None)
+
+
+def dependencies(cfg, versions=VERSIONS):
+    tools = location(cfg)
+    node = shutil.which("node")
+    found = installed(tools)
+    require(node and all(found[k] == v for k, v in versions.items()),
+            "Missing or incompatible local animation tools.", r"Run .\scripts\setup.ps1 -Graphics.")
+    browser = browser_path()
     require(browser, "Set HYPERFRAMES_BROWSER_PATH to a local Chrome or Edge executable.")
     return node, tools, browser
 
@@ -79,7 +104,7 @@ def render(cfg, project, html, aspect, frames, hd=False, *, three=False, video=N
     versions = VERSIONS | THREE if three else VERSIONS
     path, seeds = tracking_input(cfg.root, video, start, boxes, frames)
     track_key = digest("overlay-1", fingerprint(path), start, frames, seeds, aspect) if path else None
-    key = digest(text, size, frames, versions, track_key, BRIDGE.read_text(encoding="utf-8"))
+    key = digest(text, size, frames, versions, lock_id(), track_key, BRIDGE.read_text(encoding="utf-8"))
     parent = (cfg.analysis_dir(project)/"graphics").resolve()
     dest = parent/key
     require(parent.is_relative_to(cfg.root) and dest.resolve() == dest, "Invalid graphics folder.")

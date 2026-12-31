@@ -189,10 +189,24 @@ class Config:
             require(type(self.vision["workers"]) is int and 1 <= self.vision["workers"] <= 4,
                     "Choose between one and four analysis workers.")
         names = ("ffmpeg", "ffprobe", "reframe360")
-        configured = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if k in names and v}
+        custom = {k: (base / v).resolve() for k, v in self.settings["tools"].items() if k in names and v}
+        self.custom_renderer = "reframe360" in custom
+        bundle = self.root / "tools" / "reframe360"
+        active = bundle / "active.json"
+        self.managed_renderer = None
+        if not self.custom_renderer and active.is_file():
+            revision = load(active)["commit"]
+            require(re.fullmatch("[0-9a-f]{40}", revision), "Invalid managed renderer revision.")
+            self.managed_renderer = revision
+            custom = {**{k: bundle / revision / (k + ".exe") for k in names}, **custom}
+        configured = {k: custom.get(k, (base / "../reframe360/dist" / (k + ".exe")).resolve()) for k in names}
+        if self.custom_renderer:
+            for name in ("ffmpeg", "ffprobe"):
+                if name not in custom:
+                    configured[name] = custom["reframe360"].with_name(name + ".exe")
         self.tools = {}
         for name in names:
-            if name == "reframe360" and local.get("tools", {}).get(name):
+            if name == "reframe360" and name in custom:
                 # Never substitute a different build for an explicitly selected renderer.
                 found = configured[name] if configured[name].is_file() else None
             else:

@@ -5,10 +5,10 @@ data_root = '.vs-data'
 profiles_dir = 'profiles'
 
 [tools]
-# One 0.6 executable for X4 and optional native GoPro MAX. Hardware acceleration is detected.
-reframe360 = '..\reframe360\dist\reframe360.exe'
-ffmpeg = '..\reframe360\dist\ffmpeg.exe'
-ffprobe = '..\reframe360\dist\ffprobe.exe'
+# Full setup manages one native bundle. Uncomment paths to manage your own tools.
+# reframe360 = '..\reframe360\dist\reframe360.exe'
+# ffmpeg = '..\reframe360\dist\ffmpeg.exe'
+# ffprobe = '..\reframe360\dist\ffprobe.exe'
 
 [vision]
 # auto uses the signed-in service. With both, the agent asks once per project when Claude Code directs.

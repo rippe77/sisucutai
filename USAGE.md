@@ -4,20 +4,21 @@
 
 For a new installation, follow [Start on Windows](README.md#start-on-windows) to create a private workspace beside the checkout. Run the pilot commands from the checkout. Repeating `.\scripts\setup.ps1` preserves the local settings and catalogue.
 
-The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. An explicit `tools.reframe360` path selects that build exclusively. Other lookups try configured executables, neighbouring tools and PATH. The default installation expects the Windows build at `..\reframe360\dist`.
+The CLI checks `--config PATH`, then `SISUCUTAI_CONFIG`, then the installation's `settings.local.toml`. Relative settings are based on the TOML location. Explicit command arguments are relative to the working directory. An explicit `tools.reframe360` path selects that build exclusively. Other lookups try configured executables, neighbouring tools and PATH. A managed installation selects the verified build under the private data root. The default lookup also recognises `..\reframe360\dist` when no managed build is active.
 
 ### Set up reframe360 on Windows
 
 For native Insta360 X4 and GoPro MAX footage, prefer the [`local-render-speed` branch of `rippe77/reframe360`](https://github.com/rippe77/reframe360/tree/local-render-speed) for both downloads and source builds. The upstream release ZIP follows a separate build process.
 
-- **Prebuilt.** Open the fork's [Windows build runs](https://github.com/rippe77/reframe360/actions/workflows/build.yml?query=branch%3Alocal-render-speed). Choose a successful run on `local-render-speed`, download the `reframe360-windows-x86_64` artifact and extract the Windows ZIP inside it.
+- **Managed, recommended.** Leave `tools.reframe360` unset. Full setup and upgrade use a signed-in GitHub CLI to download the exact Windows x64 artifact in [dependencies.toml](dependencies.toml). The installer verifies the complete download, tests the executables and activates the new folder alongside older builds. To supply the outer ZIP from that run yourself use `.\scripts\setup.ps1 -ReframeArchive PATH`. Keep the ZIP intact. See [installation and recovery](docs/DEPENDENCIES.md).
+- **External prebuilt.** Open the fork's [Windows build runs](https://github.com/rippe77/reframe360/actions/workflows/build.yml?query=branch%3Alocal-render-speed). Choose a successful run on `local-render-speed`, download the `reframe360-windows-x86_64` artifact and extract the Windows ZIP inside it.
 - **From source.** For a new checkout, run `git clone --branch local-render-speed https://github.com/rippe77/reframe360.git` from the parent directory. Follow [Build this fork on Windows](https://github.com/rippe77/reframe360/tree/local-render-speed#build-this-fork-on-windows). Run `pwsh -NoProfile -File .\build-windows.ps1` from that checkout to build into `dist/windows/`.
 
-Keep the matching FFmpeg and FFprobe beside the executable. Point [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) at that one executable for both cameras. Record the full commit ID from the build run or from `git rev-parse HEAD` in the clean source checkout at build time. Keep it with the installed package so you can identify the binary after the checkout moves.
+For an external installation keep the matching FFmpeg and FFprobe beside the executable. Point [`tools.reframe360`](TRIP-EDITS.md#optional-nvidia-rendering) at that one executable for both cameras. Record the full commit ID from the build run or from `git rev-parse HEAD` in the clean source checkout at build time. Save that single full hash as `reframe360.commit` next to the executable. Doctor also recognises an unambiguous fork commit URL in `KAYTTO.txt`.
 
 ### Check for reframe360 updates
 
-At native camera setup and when updating SisuCutAI, run the following from the SisuCutAI checkout. If you use a custom workspace, add `--config PATH` before `--json`. The first command identifies the active executable and version. The Git query reads the fork's current branch tip without changing either checkout.
+Full setup and upgrade include a release check. To check between upgrades use `sisucutai --json doctor --updates`. Compare `components.reframe360.installed_commit`, `tested_commit` and `updates.components.reframe360.latest`. For a manual check use the following commands in the checkout. Add `--config PATH` before `--json` for another workspace.
 
 ```powershell
 $result = .\.venv\Scripts\sisucutai.exe --json doctor | ConvertFrom-Json

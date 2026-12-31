@@ -64,6 +64,9 @@ def parser():
         sub = subs.add_parser(name, help=help_text, description=help_text)
         if name not in ("doctor", "projects", "query", "upgrade"):
             sub.add_argument("--project", required=True, type=identifier)
+        if name == "doctor":
+            sub.add_argument("--updates", action="store_true", help="Check public releases and the native fork online")
+            sub.add_argument("--deep", action="store_true", help="Render and verify a local Three.js sample")
         if name == "query":
             sub.add_argument("--sql-file", type=Path, help="UTF-8 SELECT file. Default reads standard input")
             sub.add_argument("--limit", type=int, default=100, help="Output row limit, from 1 to 1000")
@@ -224,7 +227,8 @@ def parser():
     return p
 
 
-def doctor(cfg):
+def doctor(cfg, *, deep=False, updates=False):
+    from . import components, maintenance
     from .audio import status as audio_status
     from .vision import model, usage
     versions = {}
@@ -246,7 +250,7 @@ def doctor(cfg):
         name = model_id if backend == "auto" else providers.SERVICES[backend].model
     else:
         name, model_id = cfg.vision["model"], model(cfg)
-    return dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
+    status = dict(config=str(cfg.path), data_root=str(cfg.root), database_dir=str(cfg.database_dir),
                 tools=cfg.tools, versions=versions, audio=audio_status(cfg),
                 gopro_max_available=flat and bool(versions["reframe360"]) and cfg.renderer.gopro_max,
                 flat_available=flat, x4_available=flat and bool(versions["reframe360"]) and cfg.renderer.shots,
@@ -258,13 +262,19 @@ def doctor(cfg):
                 workers=cfg.vision["workers"], allow_codex_images=cfg.settings["privacy"]["allow_codex_images"],
                 model_available=bool(model_id), resources=usage(cfg, bool(model_id)),
                 encoder=cfg.encode_args()[1], decoder="nvdec" if cfg.codecs.nvdec else "software")
+    status["components"] = components.report(cfg, status, deep)
+    if updates:
+        status["updates"] = maintenance.check(cfg, status["components"], versions)
+    status["maintenance"] = maintenance.reminder(cfg)
+    return status
 
 
 def dispatch(cat, args):
     from . import inventory, library, scout
     cmd, p, e = args.command, getattr(args, "project", None), getattr(args, "edit", None)
     if cmd == "projects":
-        return library.projects(cat)
+        from .maintenance import reminder
+        return library.projects(cat) | dict(maintenance=reminder(cat.cfg))
     if cmd == "graphics":
         from . import graphics
         require(cat.get("manifest", p), "Choose an indexed project.")
@@ -354,7 +364,9 @@ def dispatch(cat, args):
             return finish.render(cat, data, folder)
         return finish.qa(cat, data, folder)
     if cmd == "status":
+        from .maintenance import reminder
         result = library.status(cat, p)
+        result["maintenance"] = reminder(cat.cfg)
         if progress := cat.get("recap_progress", p):
             from .recap import report, overview
             result["recap"] = dict(**overview(report(cat, p)), last_run=progress)
@@ -440,7 +452,7 @@ def dispatch(cat, args):
 def execute(args):
     cfg = Config(args.config)
     if args.command == "doctor":
-        return doctor(cfg)
+        return doctor(cfg, deep=args.deep, updates=args.updates)
     if args.command == "upgrade":
         from .upgrade import upgrade
         return upgrade(cfg)

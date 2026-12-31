@@ -1,0 +1,30 @@
+# Validated toolchain. Pin the full GitHub Actions artifact, including the outer ZIP.
+[reframe360]
+repository = "rippe77/reframe360"
+branch = "local-render-speed"
+tested_version = "0.6.8"
+tested_commit = "969555648c4b95d203faa097dd96c83dc4bc9333"
+run = 52915593891
+artifact = 18309313280
+sha256 = "5c7abeda60d5af20b5503d4251fef6342ff3c2769b1e9d924d9c882b48d335e6"
+
+[ffmpeg]
+tested_version = "9.1"
+
+[node]
+tested_major = 24
+
+[maintenance]
+interval_days = 14
+
+[models.whisper-small]
+repository = "Systran/faster-whisper-small"
+revision = "536b0662742c02347bc0e980a01041f333bce120"
+files = ["config.json", "tokenizer.json", "vocabulary.txt", "model.bin"]
+sha256 = "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"
+
+[models.yamnet]
+repository = "mydubber-org/yamnet-onnx"
+revision = "fc1697c7001385c7aead5a7411cf0474a4812a5d"
+files = ["LICENSE", "yamnet_class_map.csv", "yamnet.onnx"]
+sha256 = "844ee869ca5426d12c6aa1876280c40099487bda74827da1ccbeeaffbe7143dd"

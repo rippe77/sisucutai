@@ -30,6 +30,12 @@ The video is linked externally. The source recordings, sample frames and analysi
 
 Create [optional HyperFrames graphics](docs/GRAPHICS.md) with local HTML, CSS, SVG, Canvas and GSAP. Render transparent artwork for either film shape and reuse the frames in a master or a separate Resolve graphics track.
 
+Want **over-the-top graphics**? Let the AI director design the effects or describe the look yourself in a single prompt.
+
+> Turn this jump into a comic book panel. Pop an “AIR!” burst beside the skier, send 3D ice crystals spinning past the camera and keep the skier in view.
+
+[![A frame from the POW! Hokkaido showcase with a skier in deep powder, a yellow AIR! burst, blue ice crystals and comic book speed lines.](docs/hyperframes-showcase.jpg)](docs/hyperframes-showcase.jpg)
+
 ## Finish a cut in DaVinci Resolve
 
 Ask your agent to export a reviewed cut as an **OpenTimelineIO (OTIO) timeline**. You can trim individual shots in Resolve, move the titles, grade the footage and mix the camera sound separately from the music.

@@ -13,7 +13,7 @@ import numpy as np
 from . import gpmf, maneuvers, riding, speed
 from .core import require
 
-VERSION = "10"
+VERSION = "11"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
                 drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,

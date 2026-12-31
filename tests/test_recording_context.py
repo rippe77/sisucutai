@@ -245,3 +245,15 @@ def test_hint_used_in_all_visual_stages_and_not_forced():
                                     SimpleNamespace(invoke=invoke,visual_model=luna.MODEL),profile)
             assert result["items"][0]["mount"]=="helmet"
             assert result["usage"]["effort"]==("high" if stage in tiered.EFFORT else "medium")
+
+
+def test_short_mount_outlier_does_not_change_profile_guidance():
+    rows = [dict(sample(i+1, mount="selfie" if i == 2 else "helmet"), t=2000*i) for i in range(5)]
+    profile = dict(samples=rows, changes=ctx.changes(rows))
+    corrected = ctx.contextual(profile)
+    assert len(profile["changes"]) == 2 and not corrected["changes"]
+    assert corrected["samples"][2]["observed_mount"] == rows[2]["mount"] == "selfie"
+    hints = json.loads(ctx.guidance(corrected, [4000]).splitlines()[-1])
+    assert hints["groups"][0]["hints"]["mount"][0] == "helmet"
+    rows[2]["changed"] = ["mount"]
+    assert ctx.contextual(profile)["changes"]

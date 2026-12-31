@@ -107,3 +107,71 @@ def test_calibration_excludes_aliases_and_wrong_mounts():
     groups = speed._validate_scale(rows, 1.2)
     assert groups["30_plus"] == dict(samples=16, baseline_mae_kmh=7.2, calibrated_mae_kmh=0.)
     assert rows[0]["gps_free_kmh"] == 36
+
+
+def test_radius_from_yaw_and_acceleration_with_uncertain_trace():
+    t = np.arange(45000)
+    gyro = np.zeros((len(t), 3))
+    accel = gyro.copy()
+    gyro[:, 2] = .45*np.sin(t/1200)
+    accel[:, 2] = 1
+    accel[:, 1] = gyro[:, 2]*8/speed.G
+    samples = motion.Samples("mock", t, accel, gyro)
+    _, rows = motion.analyze(samples)
+    for r in rows:
+        r.update(imu_error_kmh=40., imu_kmh=12.)
+    events = speed.turns(rows)
+    riding.describe(samples, rows, events, speed._world(samples), motion.level(samples), "helmet")
+    fitted = [e for e in events if e.get("radius_source") == "yaw_accel"]
+    assert len(fitted) >= 10 and {e["direction"] for e in fitted} == {"left", "right"}
+    assert all(20 < e["radius_m"] < 35 and abs(e["arc_kmh"]-28.8) < 3 for e in fitted)
+    assert all(r["imu_kmh"] == 12. for r in rows)
+    # Panning and steady yaw with no change in rate lack evidence.
+    assert riding._curve_fit(np.full(20, 4.), np.zeros((20, 2)), 3, 14) is None
+    assert riding._curve_fit(np.full(20, 4.), np.ones((20, 2)), 3, 14) is None
+
+
+def test_bright_snow_requires_consecutive_faint_veil_bins():
+    surface = {i: [(175., 13.)] for i in range(25)}
+    surface[12] = [(183., 5.)]
+    result = {}
+    ground._whiteouts(surface, result)
+    assert not result
+    surface[13] = [(182., 6.)]
+    ground._whiteouts(surface, result)
+    assert set(result) == {12, 13}
+    assert all("flow_per_s" not in v for v in result.values())
+
+
+def test_long_gap_requires_steady_direct_anchors():
+    rows = tail()[:45]
+    for i, row in enumerate(rows):
+        if 10 <= i < 35:
+            row.pop("flow_per_s", None)
+            row.pop("flow_supported", None)
+        else:
+            row.update(flow_per_s=10., flow_supported=True)
+    speed.compare(rows, [], 1.)
+    assert rows[22]["gps_free_source"] == "rts" and 34 < rows[22]["speed_kmh"] <= 36
+    for change in (dict(flow_per_s=20.), dict(pole_swing=True), dict(height_uncertain=True),
+                   dict(t_ms=1234), dict(disrupted=True)):
+        copy = [r.copy() for r in rows]
+        copy[5].update(change)
+        speed.compare(copy, [], 1.)
+        assert "rts_error_kmh" not in copy[22]
+    rows[23]["phase"] = "braking"
+    speed.compare(rows, [], 1.)
+    assert "rts_error_kmh" not in rows[22]
+
+
+def test_nearly_vertical_pole_with_large_pose_changes():
+    t = np.arange(24000)
+    gyro = .65*np.sin(t[:, None]*np.array([.02, .014, .011]))
+    acc = np.cross(np.gradient(gyro, .001, axis=0), [0., 0., .6])/speed.G
+    # A long upright mount is plausible when the attitude stays fixed.
+    assert riding.mount_estimate(motion.Samples("mock", t, acc+[0., 0., 1.], gyro))["hint"] == "backpack"
+    # Sustained changes in the gravity direction suggest a moving pole.
+    angle = .85+1.25*np.sin(t*np.pi/4000)
+    gravity = np.stack((np.sin(angle), np.zeros_like(angle), np.cos(angle)), axis=1)
+    estimate = riding.mount_estimate(motion.Samples("mock", t, acc+gravity, gyro))
+    assert estimate["pose_spread_deg"] > 45 and estimate["hint"] == "selfie"

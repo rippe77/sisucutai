@@ -75,7 +75,7 @@ def saved(cat, a):
     for service in providers.SERVICES.values():
         profile_key = key(a, service.profile_model)
         if profile := cat.get("recording_profile", profile_key):
-            return profile_key, profile
+            return profile_key, contextual(profile)
     return None, None
 
 
@@ -108,6 +108,14 @@ def changes(rows):
             if value:
                 last = row
     return [dict(after_ms=a, by_ms=b, fields=fields) for (a,b),fields in sorted(gaps.items())]
+
+
+def contextual(profile):
+    """Derive guidance from the timeline. Keep stored independent estimates intact."""
+    if not profile.get("samples"):
+        return profile
+    rows = viewpoint.stable_mounts(profile["samples"])
+    return dict(profile, samples=rows, changes=changes(rows))
 
 
 def assess(client, images, kind, times, model=luna_worker.ASTRA):

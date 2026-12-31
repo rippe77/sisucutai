@@ -47,17 +47,24 @@ def mount_estimate(s):
     vertical = abs(arm@up)/max(length*np.linalg.norm(up), .001)
     if error > .32*length or not .07 < length < 1.3:
         return None
+    # A pole held upright can resemble a backpack. Look for large changes
+    # of attitude across two-second blocks before trusting the median pose.
+    poses = acc.reshape(-1, 100, 3).mean(1)
+    poses /= np.maximum(.001, np.linalg.norm(poses, axis=1, keepdims=True))
+    centre = np.median(poses, axis=0)
+    centre /= max(.001, np.linalg.norm(centre))
+    spread = float(np.percentile(np.degrees(np.arccos(np.clip(poses@centre, -1, 1))), 90))
     hint = None
     if length < .2:
         hint = "chest"
     elif .28 < length < .46:
         hint = "helmet"
     elif length > .5 and median(fits) >= .65:
-        if vertical >= .82:
+        if vertical >= .75 and spread <= (30 if vertical >= .88 else 20):
             hint = "backpack"
-        elif vertical <= .65:
+        elif vertical <= .65 or (vertical < .85 and spread >= 45):
             hint = "selfie"
-    return dict(hint=hint, windows=len(fits), effective_lever_m=round(float(length), 3),
+    return dict(hint=hint, pose_spread_deg=round(spread, 1), windows=len(fits), effective_lever_m=round(float(length), 3),
                 scatter_m=round(float(error), 3), vertical_fraction=round(float(vertical), 2),
                 fit=round(float(median(fits)), 2))
 
@@ -76,7 +83,39 @@ def _yaw(world):
     return np.convolve(np.pad(degrees, 2), [.125, .375, .375, .125], mode="valid")
 
 
-def _arcs(rows, turns, world):
+def _curve_fit(yaw, xy, i, j):
+    """Estimate speed from horizontal acceleration and yaw rate over an arc.
+
+    For uniform travel, acceleration is tangential to the changing heading
+    vector. A complex coefficient absorbs the unknown camera mounting angle.
+    Include both shoulders and remove a constant gravity leakage term.
+    """
+    if j-i+1 < 5 or abs(yaw[i:j+1].sum()) < 23:
+        return None
+    lo, hi = max(0, i-3), min(len(yaw), j+4)
+    rad = np.deg2rad(yaw[lo:hi])
+    heading = rad.cumsum()-.5*rad
+    curve = rad*(1000/STEP)*np.exp(1j*heading)
+    accel = (xy[lo:hi, 0]+1j*xy[lo:hi, 1])*G
+
+    def smooth(signal):
+        return .25*(signal[:-2]+2*signal[1:-1]+signal[2:])
+
+    x, y = smooth(curve), smooth(accel)
+    x, y = x-x.mean(), y-y.mean()
+    power, energy = np.vdot(x, x).real, np.vdot(y, y).real
+    if power < .01*len(x) or energy < .1*len(y):
+        return None
+    coefficient = np.vdot(x, y)/power
+    residual = y-coefficient*x
+    quality = float(1-np.vdot(residual, residual).real/energy)
+    v = float(abs(coefficient))
+    if quality < .65 or not 2 <= v <= 30:
+        return None
+    return v, quality
+
+
+def _arcs(rows, turns, world, xy):
     """Extend supported peaks only while gyro direction agrees."""
     yaw = _yaw(world)
     indices = [(e["peak_ms"]-rows[0]["t_ms"])//STEP for e in turns]
@@ -110,10 +149,24 @@ def _arcs(rows, turns, world):
         span = rows[i:j+1]
         if all(r["imu_kmh"] and r["imu_kmh"] >= max(6, 4*r["imu_error_kmh"]) for r in span):
             v = median(r["imu_kmh"] for r in span)/3.6
-            radius = v*duration/1000/abs(math.radians(angle))
-            lateral = v*v/(radius*G)
-            if .02 < lateral < 2 and .4 <= lateral/median(max(.01, r["horizontal_g"]) for r in span) <= 2.5:
-                e.update(radius_m=round(radius, 1), lateral_g=round(lateral, 2))
+            source = "trace"
+        else:
+            window = rows[max(0, i-3):j+4]
+            if any(r.get("disrupted") or r["status"] == "stop" or
+                   abs(r.get("delta_1s_kmh", 0)) > 8 for r in window):
+                continue
+            fit = _curve_fit(yaw, xy, i, j)
+            if not fit:
+                continue
+            v, quality = fit
+            source = "yaw_accel"
+        radius = v*duration/1000/abs(math.radians(angle))
+        lateral = v*v/(radius*G)
+        observed = median(max(.01, r["horizontal_g"]) for r in span)
+        if .02 < lateral < 2 and .4 <= lateral/observed <= 2.5:
+            e.update(radius_m=round(radius, 1), lateral_g=round(lateral, 2), radius_source=source)
+            if source == "yaw_accel":
+                e.update(arc_fit=round(quality, 3), arc_kmh=round(3.6*v, 1))
 
 
 def _spray(rows, turns):
@@ -215,11 +268,12 @@ def describe(s, rows, events, world, levelled, mount):
         if estimate:
             rows[0]["mount_estimate"] = estimate
     parts = levelled[1][:10*len(rows), 1:].reshape(-1, 10, 2)
-    for r, g in zip(rows, np.linalg.norm(parts.mean(1), axis=1)):
+    xy = parts.mean(1)
+    for r, g in zip(rows, np.linalg.norm(xy, axis=1)):
         r["horizontal_g"] = round(float(g), 3)
     turns = sorted((e for e in events if e["kind"] == "turn"), key=lambda e: e["peak_ms"])
     if turns:
-        _arcs(rows, turns, world)
+        _arcs(rows, turns, world, xy)
     _phases(rows, events)
     events.extend(_spray(rows, turns))
     events.extend(_sequences(rows, turns))

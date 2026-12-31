@@ -173,3 +173,42 @@ def test_completed_activity_batches_survive_interruption(monkeypatch, tmp_path):
         assert len(calls) == 3
     finally:
         cat.db.close()
+
+
+def test_brief_mount_error_spans_batches_without_mutating_observations():
+    samples = [sample(t, mount="selfie" if t in (4000, 5000) else "helmet") for t in range(0, 10000, 1000)]
+    batches = [dict(items=samples[5:]), dict(items=samples[:5])]
+    fixed = viewpoint.stable_batches(batches)
+    assert [b["items"][0]["t"] for b in fixed] == [5000, 0]
+    assert all(r["mount"] == "helmet" for b in fixed for r in b["items"])
+    assert fixed[0]["items"][0]["observed_mount"] == "selfie"
+    assert samples[4]["mount"] == samples[5]["mount"] == "selfie"
+    asset = dict(range=[0, 10000], kind="x4")
+    segment, = tracking.split(asset, samples, "auto")
+    assert segment["mount"] == "helmet" and segment["samples"][5]["inferred_mount"] == "selfie"
+    forced, = tracking.split(asset, samples, "backpack")
+    assert forced["mount"] == "backpack" and forced["samples"][5]["overridden"]
+
+
+@pytest.mark.parametrize("change", [dict(changed=["mount"]), dict(activity="adjusting_camera"),
+                                    dict(correction={"turn": 3}), dict(overridden=True), dict(mount="handheld")])
+def test_protected_mount_changes_are_retained(change):
+    rows = [sample(i*1000) for i in range(5)]
+    rows[2].update(mount="helmet")
+    rows[2].update(change)
+    assert viewpoint.stable_mounts(rows) == rows
+
+
+def test_mount_filter_respects_time_and_real_changes():
+    long = [sample(i*4000, mount="selfie" if i in (2, 3, 4) else "helmet") for i in range(7)]
+    assert viewpoint.stable_mounts(long) == long
+    assert viewpoint.stable_mounts(long[:4]) == long[:4]
+    sparse = [sample(1000), sample(13000, mount="selfie", mount_confidence=.75), sample(24000)]
+    assert viewpoint.stable_mounts(sparse) == sparse
+
+
+def test_quick_return_to_trusted_placement_and_legacy_gap():
+    rows = [sample(1000), sample(3000, mount="selfie"), sample(5000)]
+    assert viewpoint.stable_mounts(rows)[1]["mount"] == "chest"
+    rows[1] = dict(t=3000)
+    assert viewpoint.stable_mounts(rows) == rows

@@ -8,7 +8,7 @@ from .core import ScoutError, require
 
 STEP = 200
 G = 9.80665
-SETTINGS = dict(gap_ms=4000, forecast_ms=6000, speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
+SETTINGS = dict(gap_ms=4000, anchored_gap_ms=6000, forecast_ms=6000, speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
                 bias_pair_ms=3000, max_bias_deg_s=2., coast_kmh=6., max_drift_ms=12000,
                 reliable_ms=6000, flow_stop=.18, flow_support_ms=1600, turn_min_deg=15)
 
@@ -561,7 +561,7 @@ def _bridge(rows, estimates):
             (5, [src == "imu" for _, src in original]))
     for width, missing in gaps:
         for i, j in runs(np.array(missing)):
-            if (i < width or len(rows)-j < width or (j-i)*STEP > SETTINGS["gap_ms"]
+            if (i < width or len(rows)-j < width or (j-i)*STEP > SETTINGS["anchored_gap_ms"]
                     or not any(src == "imu" for _, src in estimates[i:j])):
                 continue
             anchors = []
@@ -591,16 +591,33 @@ def _repair(rows, estimates, window, i, j, left, right):
            or abs(r.get("heading_change_deg", 0)) >= 45 for r in window):
         return
     block = rows[i:j]
+    # Only two stable, directly measured shoulders justify a longer gap
+    # or a less certain local speed fit. Do not extrapolate these rules.
+    sides = (rows[max(0, i-6):i], rows[j:j+6])
+    anchored = (not any("visual_kmh" in r for r in block)
+                and all(len(side) == 6 and all(r.get("flow_supported")
+                        and abs(r["visual_kmh"]-centre) <= .2*centre
+                        and not r.get("disrupted") and not r.get("height_uncertain")
+                        and not r.get("pole_swing") and r["status"] != "stop" for r in side)
+                        for side, centre in zip(sides, (left, right)))
+                and all(r["t_ms"] == rows[i]["t_ms"]+(k-i)*STEP for k, r in
+                        enumerate(rows[i-6:j+6], i-6)))
+    if not anchored and (j-i)*STEP > SETTINGS["gap_ms"]:
+        return
     if any(r["status"] not in ("model", "drift", "carried") or r["imu_kmh"] is None
-           or r["imu_kmh"] < 10 or (r.get("imu_error_kmh") or 0) < .25*r["imu_kmh"]
+           or r["imu_kmh"] < (6 if anchored else 10) or (r.get("imu_error_kmh") or 0) < .25*r["imu_kmh"]
+           or r.get("phase") in ("braking", "possible_fall")
            or abs(r.get("delta_1s_kmh", 0)) > 10
            or "visual_kmh" in r and not .7*low < r["visual_kmh"] < 1.3*high for r in block):
         return
     fit = list(_smooth_gap(block, left, right))
-    if any(abs(v-r["imu_kmh"]) > r["imu_error_kmh"] for r, (v, _) in zip(block, fit)):
+    if any(abs(v-r["imu_kmh"]) > (1.5 if anchored else 1)*r["imu_error_kmh"] for r, (v, _) in zip(block, fit)):
         return
     for k, (v, var) in enumerate(fit, i):
-        rows[k]["rts_error_kmh"] = round((var+(.15*v)**2)**.5, 1)
+        # Repeated IMU fits share data. Include model disagreement in the
+        # uncertainty, especially when both anchors differ from the trace.
+        disagreement = abs(v-rows[k]["imu_kmh"])
+        rows[k]["rts_error_kmh"] = round((var+(.15*v)**2+(.5*disagreement)**2)**.5, 1)
         rows[k]["before_rts_kmh"] = estimates[k][0]
         estimates[k] = (round(v, 1), "rts")
 

@@ -1,5 +1,6 @@
 """Sample placement, action and target independently of the original event labels."""
 from functools import partial
+from itertools import groupby
 import math
 
 from PIL import Image
@@ -108,14 +109,68 @@ TRAVEL = {"helmet": "route", "chest": "route", "handlebar": "route", "vehicle": 
           "ski": "equipment", "backpack": "follow", "selfie": "full_body"}
 
 
+def _handling(row):
+    words = set(row.get("activity", "").lower().replace("-", "_").replace(" ", "_").split("_"))
+    return bool(words & {"handoff", "handling", "remounting"} or
+                (words & {"adjusting", "positioning", "mounting", "removing", "repositioning", "passing"}
+                 and words & {"helmet", "camera", "lens", "mount"}))
+
+
+def stable_mounts(rows):
+    """Resolve brief contradictions on one recording clock without changing source rows."""
+    if len(rows) < 3:
+        return rows
+    ordered = sorted(rows, key=lambda row: row["t"])
+    groups = [list(g) for _, g in groupby(ordered, key=lambda r: r.get("mount"))]
+    replacements = {}
+
+    def trusted(row):
+        return row.get("mount_confidence", row.get("framing_confidence", row.get("confidence", 0))) >= .7
+
+    for left, middle, right in zip(groups, groups[1:], groups[2:]):
+        a, b = left[-1], right[0]
+        if a.get("mount") != b.get("mount") or a.get("mount") not in TRAVEL or not trusted(a) or not trusted(b):
+            continue
+        if middle[0].get("mount") not in (*TRAVEL, "unknown"):
+            continue
+        # Allow one frame of timestamp rounding for nominal four-second samples.
+        if b["t"]-a["t"] > 12050 or middle[-1]["t"]-middle[0]["t"] > 4050:
+            continue
+        span = [a, *middle, b]
+        if (any(y["t"] <= x["t"] for x, y in zip(span, span[1:]))
+                or any(_handling(r) or r.get("handling") or r.get("overridden") or r.get("correction")
+                       or r.get("activity") in ("fall", "crash") or "mount" in r.get("changed", ()) for r in span)):
+            continue
+        # Repeated evidence is required for a positive disagreement unless
+        # two strong placement anchors bracket one weak or very short outlier.
+        isolated = (len(middle) == 1 and min(a.get("mount_confidence", 0), b.get("mount_confidence", 0)) >= .85
+                    and (middle[0].get("mount_confidence", 1) < .85
+                         or (b["t"]-a["t"] <= 4050 and len(groups) == 3)))
+        if middle[0]["mount"] != "unknown" and not isolated:
+            if (len(left) < 2 or len(right) < 2 or not trusted(left[-2]) or not trusted(right[1])
+                    or not 0 < a["t"]-left[-2]["t"] <= 8000 or not 0 < right[1]["t"]-b["t"] <= 8000):
+                continue
+        for row in middle:
+            resolved = dict(row, observed_mount=row["mount"], mount=a["mount"])
+            if "mount_confidence" in row:
+                resolved["observed_mount_confidence"] = row["mount_confidence"]
+                resolved["mount_confidence"] = min(a.get("mount_confidence", .7), b.get("mount_confidence", .7))
+            replacements[id(row)] = resolved
+    return [replacements.get(id(row), row) for row in rows]
+
+
+def stable_batches(batches):
+    """Use neighbours across batch boundaries but preserve batch and slot order."""
+    rows = iter(stable_mounts([row for batch in batches for row in batch["items"]]))
+    return [dict(batch, items=[next(rows) for _ in batch["items"]]) for batch in batches]
+
+
 def decide(item, override="auto"):
     known = override != "auto" or item["mount_confidence"] >= .70
     mount = override if override != "auto" else item["mount"] if known else "unknown"
     situation, intent = item["situation"], item["intent"]
     moving = situation in ("moving", "snow_run")
-    words = set(item["activity"].split("_"))
-    handling = bool(words & {"adjusting", "positioning", "mounting", "removing", "repositioning"}
-                    and words & {"helmet", "camera", "lens", "mount"})
+    handling = _handling(item)
     if handling or situation == "detail" or (situation == "interaction" and intent == "detail"):
         mode = "detail"
     elif situation == "interaction":
@@ -134,7 +189,7 @@ def decide(item, override="auto"):
         signal = "flow"
     if mode == "full_body" and situation == "snow_run" and mount == "selfie":
         signal = "skier"
-    return dict(item, inferred_mount=item["mount"], mount=mount, mode=mode, signal=signal, handling=handling,
+    return dict(item, inferred_mount=item.get("observed_mount", item["mount"]), mount=mount, mode=mode, signal=signal, handling=handling,
                 overridden=override != "auto")
 
 

@@ -58,10 +58,13 @@ def views(cat):
                 out.append(dict(item, analysis="adaptive"))
             signals = cat.get("recap_signal", recap.signal_key(a))
             if signals:
+                from .viewpoint import stable_mounts
+                legacy = []
                 for times in recap.sample_groups(signals, a["range"][1]):
                     batch = recap.saved_batch(cat, a, times)
                     if batch:
-                        out.extend(dict(item, analysis="legacy") for item in batch["items"])
+                        legacy.extend(batch["items"])
+                out.extend(dict(item, analysis="legacy") for item in stable_mounts(legacy))
             row = db.execute("SELECT cache_key FROM library_items WHERE project=? AND asset=?", (p, aid)).fetchone()
             keys = cat.get("analysis", row[0], {}).get("samples", []) if row else []
             mode = "dense"

@@ -257,14 +257,14 @@ def complete(cat, a):
 
 
 def resolved(base, reviews, turns, kind):
-    return revisions.apply(tiered.combine(base,reviews,kind),turns)
+    return viewpoint.stable_batches(revisions.apply(tiered.combine(base,reviews,kind),turns))
 
 
 def batches(cat, a, *, current_only=False):
     base, reviews, turns = evidence(cat,a)
     if not turns and not current_only:
         ids = cat.get("adaptive_index", independent_signature(a), [])
-        return [cat.get("adaptive_batch", k) for k in ids]
+        return viewpoint.stable_batches([cat.get("adaptive_batch", k) for k in ids])
     return resolved(base,reviews,turns,a["kind"])
 
 
@@ -433,6 +433,7 @@ def _recording(cat, project, a, window, state, worker):
             profile = yield images, a["kind"], anchors, "profile", "", None
             profile_key = recording_context.key(a,service.profile_model)
             cat.put("recording_profile",profile_key,profile)
+            profile = recording_context.contextual(profile)
             state["calls"] += 1
             state["astra_calls"] += 1
             state["astra_images"] += len(anchors)

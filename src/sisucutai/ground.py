@@ -125,6 +125,8 @@ def _pair(a, b):
 def _whiteouts(surface, result):
     """Mark a transient bright veil with textured ground on both sides."""
     stats = {i: np.median(pairs, axis=0) for i, pairs in surface.items()}
+    faint = set()
+    candidates = {}
     for i, (light, contrast) in stats.items():
         if light < 145 or contrast > 28:
             continue
@@ -137,7 +139,15 @@ def _whiteouts(surface, result):
             continue
         drop = 1-contrast/max(1., min(c for _, c in sides))
         gain = light-max(v for v, _ in sides)
-        if drop < .4 or gain < 10 or min(c for _, c in sides) < 14:
+        baseline = min(c for _, c in sides)
+        if drop >= .4 and gain >= 10 and baseline >= 14:
+            candidates[i] = (drop, gain)
+        elif drop >= .42 and gain >= 5 and baseline >= 10 and contrast <= 12:
+            # Snow can already be bright. Require persistence for small gains.
+            faint.add(i)
+            candidates[i] = (drop, gain)
+    for i, (drop, gain) in candidates.items():
+        if i in faint and i-1 not in candidates and i+1 not in candidates:
             continue
         slot = result.setdefault(i, {})
         if not isinstance(slot, dict):

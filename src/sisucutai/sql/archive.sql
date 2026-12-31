@@ -174,7 +174,8 @@ SELECT project,asset_id,sha256,kind,start_ms,end_ms,score,
        details ->> 'after_kmh' after_kmh, details ->> 'radius_m' radius_m,
        details ->> 'lateral_g' lateral_g, details ->> 'turn_count' turn_count,
        details ->> 'spray_candidate' spray_candidate, details ->> 'spray_count' spray_count,
-       details ->> 'brightness_gain' brightness_gain
+       details ->> 'brightness_gain' brightness_gain, details ->> 'radius_source' radius_source,
+       details ->> 'arc_fit' arc_fit, details ->> 'arc_kmh' arc_kmh
 FROM candidates WHERE rn=1;
 
 -- Each trace belongs to one motion run. Project ranges share the original clock.
@@ -217,7 +218,7 @@ SELECT project,asset_id,sha256,time_ms, item ->> 'activity' activity, item ->> '
        item ->> 'setting' setting,item ->> 'subject' subject,coalesce(item ->> 'cue',item ->> 'evidence') cue,
        coalesce(item ->> 'tags','[]') tags,coalesce(item ->> 'view',item ->> 'best_view') view,
        coalesce(item ->> 'value',item ->> 'interest') value,item ->> 'confidence' confidence,
-       item ->> 'spray' spray,item ->> 'depth' depth,analysis,
+       item ->> 'spray' spray,item ->> 'depth' depth,analysis, item ->> 'observed_mount' observed_mount,
        was_published(sha256,asset_id,time_ms,time_ms+1) published
 FROM (
     SELECT a.project,a.asset_id,a.sha256,j.value ->> 't' time_ms,j.value ->> 'analysis' analysis,j.value item,

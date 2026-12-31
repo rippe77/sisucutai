@@ -297,7 +297,7 @@ def path(track, start, end, peak):
     return [dict(offset_ms=int(times[i])-start, **aim(values[i])) for i in keep]
 
 
-VERSION = "activity-3"
+VERSION = "activity-4"
 
 
 def cache_id(a, override, model=luna.MODEL):
@@ -327,7 +327,9 @@ def saved(cat, a, project):
             a["kind"] == "x4" and not a.get("proxy")):
         return None
     override = cat.get("mount_override", option_key(project, a), "auto")
-    return stored(cat, a, override) or legacy(cat, a, override)
+    previous = (cat.get("tracking", digest("activity-3", viewpoint.key(a, m), override))
+                for m in providers.models(cat))
+    return stored(cat, a, override) or next(filter(None, previous), None) or legacy(cat, a, override)
 
 
 def current(cat, a, project):
@@ -356,14 +358,10 @@ def split(a, labels, override):
     """Use midpoint boundaries. Do not pan from one subject or placement into another."""
     lo, hi = a["range"]
     segments = []
+    if override == "auto":
+        labels = viewpoint.stable_mounts(labels)
     for i, label in enumerate(labels):
         item = viewpoint.decide(label, override)
-        # A single weak disagreement surrounded by the same placement is suspect.
-        if (override == "auto" and 0 < i < len(labels)-1 and label["mount_confidence"] < .85
-                and labels[i-1]["mount"] == labels[i+1]["mount"] != label["mount"]
-                and min(labels[i-1]["mount_confidence"], labels[i+1]["mount_confidence"]) >= .85):
-            item = viewpoint.decide(label, labels[i-1]["mount"])
-            item.update(overridden=False, inferred_mount=label["mount"])
         if a["kind"] == "flat":
             item["signal"] = None
         signature = {name: item[name] for name in ("mount", "mode", "signal", "handling")}

@@ -281,7 +281,7 @@ def report(cat, project, combined=True):
         batches = [saved_batch(cat, a, times) for times in groups]
         videos.append(dict(number=index, asset_id=a["asset_id"], seconds=a["duration_ms"]/1000,
                            ready=bool(batches and all(batches)), measurements=len(rows or []),
-                           batches=[b for b in batches if b]))
+                           batches=viewpoint.stable_batches([b for b in batches if b])))
     result = dict(project=project, manifest=inv["id"], ready=sum(v["ready"] for v in videos),
                   images=sum(len(b["items"]) for v in videos for b in v["batches"]), videos=videos)
     if combined:

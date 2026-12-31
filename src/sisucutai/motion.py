@@ -676,7 +676,9 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     if mount in ("unknown", "selfie", "helmet", "backpack"):
         estimate, lever = riding.mount_model(s)
     world, swing = speed.kinematics(s, lever) if len(s.t) >= speed.STEP else (None, None)
-    series = speed.estimate(s, load, air, hits, optical, pole=pole, world=world, swing=swing)
+    pending = {}
+    series = speed.estimate(s, load, air, hits, optical, pole=pole, world=world, swing=swing,
+                            pending_headings=pending)
     if lever is not None:
         series[0]["lever_model"] = dict(arm_m=np.round(lever.arm, 4).tolist(), fit=round(lever.fit, 3))
     _fall_sequences(s, load, series, hits, pole, levelled)
@@ -686,6 +688,7 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
                                           for h in hits)
     _jump_loads(air, load, round(s.t[0]))
     _classify(levelled, air, hits, series, surroundings, pole=pole)
+    speed.resolve_headings(series, pending, air, hits)
     _recovery(s, series, hits, pole)
     coarse = rows[::500//STEP_MS]
     events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]

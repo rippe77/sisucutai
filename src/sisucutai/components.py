@@ -3,7 +3,6 @@ from importlib import metadata
 from pathlib import Path
 import platform
 import re
-import shutil
 import tempfile
 import tomllib
 
@@ -42,8 +41,7 @@ def renderer_revision(cfg):
     return None
 
 
-def version(tool):
-    exe = shutil.which(tool)
+def version(exe):
     if exe:
         try:
             return run([exe, "--version"], 8).decode(errors="replace").strip().splitlines()[0]
@@ -81,7 +79,7 @@ def proof(cfg):
 def report(cfg, status, deep=False):
     browser = graphics.browser_path()
     installed = graphics.installed(graphics.location(cfg))
-    node = version("node")
+    node = version(graphics.node_tools(cfg)[0])
     revision = renderer_revision(cfg)
     renderer = dict(**NATIVE, installed_commit=revision,
                     mode="managed" if cfg.managed_renderer else "external" if cfg.tools["reframe360"] else "missing",

@@ -30,6 +30,21 @@ def test_pins_are_consistent_and_public():
     assert args.deep and args.updates
 
 
+def test_portable_node_and_npm_stay_paired(tmp_path, monkeypatch):
+    cfg = config(tmp_path)
+    monkeypatch.setattr(graphics.shutil, "which", lambda name: "system-" + name)
+    assert graphics.node_tools(cfg) == ("system-node", "system-npm.cmd")
+    cfg.settings["tools"]["node"] = "portable/node.exe"
+    assert graphics.node_tools(cfg) == (None, None)
+    folder = tmp_path/"portable"
+    folder.mkdir()
+    node, npm = folder/"node.exe", folder/"npm.cmd"
+    node.touch()
+    assert graphics.node_tools(cfg) == (str(node), None)
+    npm.touch()
+    assert graphics.node_tools(cfg) == (str(node), str(npm))
+
+
 def test_graphics_ci_side_by_side_and_failure(tmp_path, monkeypatch):
     cfg = config(tmp_path)
     legacy = graphics.location(cfg)
@@ -152,8 +167,9 @@ def test_model_download_respects_offline(tmp_path, monkeypatch):
 
 
 def test_outside_python_range_and_npm_major_need_review(monkeypatch):
-    monkeypatch.setattr(maintenance, "latest", lambda name: "5.1.0.95")
-    assert maintenance.compare(("opencv-python-headless", "4.14.0.94"))[1]["state"] == "outside_range"
+    assert "5.1.0.95" in components.PYTHON["opencv-python-headless"]
+    monkeypatch.setattr(maintenance, "latest", lambda name: "6.0.0")
+    assert maintenance.compare(("opencv-python-headless", "5.1.0.95"))[1]["state"] == "outside_range"
     assert maintenance.compare(("gsap", "3.14.2"))[1]["state"] == "new_major"
 
 

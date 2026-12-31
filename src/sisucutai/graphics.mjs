@@ -2,15 +2,19 @@
 import { createRequire } from "node:module";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const [tools, executablePath, output, w, h, count] = process.argv.slice(2);
 const require = createRequire(resolve(tools, "package.json"));
-const puppeteer = require("puppeteer-core").default;
+const { default: puppeteer } = await import(pathToFileURL(require.resolve("puppeteer-core")).href);
 const width = Number(w), height = Number(h), frames = Number(count);
 const html = await readFile(resolve(output, "source.html"), "utf8");
 const {three, targets} = JSON.parse(await readFile(resolve(output, "options.json"), "utf8"));
-// The pinned CommonJS build is self-contained. Do not expose Node or enable imports.
-const library = three ? await readFile(require.resolve("three"), "utf8") : "";
+// Three.js now ships browser ES modules. Bundle only the locked library, never the composition.
+const library = three ? (await require("esbuild").build({
+    stdin: { contents: 'export * from "three";', resolveDir: tools },
+    bundle: true, platform: "browser", format: "iife", globalName: "THREE", write: false,
+})).outputFiles[0].text : "";
 const policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
     "img-src data:; font-src data:; base-uri 'none'; form-action 'none'";
 const browser = await puppeteer.launch({
@@ -50,7 +54,7 @@ try {
         <style>body{margin:0;overflow:hidden}</style>
         <script>document.addEventListener("securitypolicyviolation",()=>window.blocked=true);
         window.__timelines={};window.sisu={width:${width},height:${height},frames:${frames},fps:30,tracking:${!!targets}};</script>
-        ${three ? `<script>((exports)=>{${library}\n})(window.THREE={});</script>` : ""}
+        ${three ? `<script>${library}</script>` : ""}
         <script>${gsap}</script>${html}`);
     await page.addScriptTag({path: resolve(tools, "node_modules/hyperframes/dist/hyperframe.runtime.iife.js")});
     await page.waitForFunction(() => window.__playerReady, { timeout: 10000 });

@@ -10,8 +10,7 @@ from .core import ROOT, ScoutError, digest, fingerprint, load, publish, require,
 
 MANIFEST = ROOT/"tools"/"hyperframes"
 PACKAGES = load(MANIFEST/"package.json")["dependencies"]
-VERSIONS = {k: v for k, v in PACKAGES.items() if k != "three"}
-THREE = {"three": PACKAGES["three"]}
+VERSIONS = {k: v for k, v in PACKAGES.items() if k not in ("three", "esbuild")}
 BRIDGE = Path(__file__).with_name("graphics.mjs")
 
 
@@ -44,9 +43,18 @@ def browser_path():
     return next((Path(p) for p in browsers if p and Path(p).is_file()), None)
 
 
+def node_tools(cfg):
+    """Use a configured Windows Node distribution and its matching npm together."""
+    if path := cfg.settings["tools"].get("node"):
+        node = (cfg.path.parent/path).resolve()
+        npm = node.with_name("npm.cmd")
+        return (str(node) if node.is_file() else None, str(npm) if npm.is_file() else None)
+    return shutil.which("node"), shutil.which("npm.cmd") or shutil.which("npm")
+
+
 def dependencies(cfg, versions=VERSIONS):
     tools = location(cfg)
-    node = shutil.which("node")
+    node, _ = node_tools(cfg)
     found = installed(tools)
     require(node and all(found[k] == v for k, v in versions.items()),
             "Missing or incompatible local animation tools.", r"Run .\scripts\setup.ps1 -Graphics.")
@@ -101,7 +109,7 @@ def render(cfg, project, html, aspect, frames, hd=False, *, three=False, video=N
             "Use a trusted HTML file inside the data root.")
     size = (HD if hd else SIZES)[aspect]
     text = source.read_text(encoding="utf-8-sig")
-    versions = VERSIONS | THREE if three else VERSIONS
+    versions = PACKAGES if three else VERSIONS
     path, seeds = tracking_input(cfg.root, video, start, boxes, frames)
     track_key = digest("overlay-1", fingerprint(path), start, frames, seeds, aspect) if path else None
     key = digest(text, size, frames, versions, lock_id(), track_key, BRIDGE.read_text(encoding="utf-8"))

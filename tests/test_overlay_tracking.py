@@ -101,11 +101,11 @@ def test_local_three_is_optional_and_tracking_survives_style_changes(tmp_path, m
                                boxes=[[0, 100, 100, 200, 300]], **options)
 
     first = proof(three=True)
-    assert first["webgl"] == "software" and "three" in first["versions"]
+    assert first["webgl"] == "software" and {"three", "esbuild"} <= first["versions"].keys()
     assert first["tracking"]["visible"] == 1 and first["tracking"]["first_missing"] == 1
     assert proof(three=True)["reused"]
     flat = proof()
-    assert "three" not in flat["versions"] and flat["art"] != first["art"]
+    assert not {"three", "esbuild"} & flat["versions"].keys() and flat["art"] != first["art"]
     source.write_text("new style")
     assert proof()["art"] != flat["art"] and len(calls) == 1
     assert proof(start=30)["art"] != flat["art"] and len(calls) == 2

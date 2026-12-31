@@ -13,7 +13,7 @@ Use Node.js 24 with npm and a local Chrome or Edge. Full setup includes graphics
 
 Set `HYPERFRAMES_BROWSER_PATH` for a nonstandard browser. The helper loads the pinned [HyperFrames runtime](https://github.com/heygen-com/hyperframes) directly, without CLI telemetry, update checks, hosted rendering or a preview server. It uses an offline browser page with a restrictive content policy. The browser receives only the composition, local animation libraries and optional target measurements. The video stays outside the browser. Review third-party licences before distributing code, fonts or artwork.
 
-The renderer only loads Three.js for `--three`. Older private installations can keep using matching packages. See [component maintenance](DEPENDENCIES.md) for upgrades.
+For `--three`, the renderer uses local esbuild to bundle the pinned Three.js modules in memory. Existing compositions keep using `window.THREE`. Older private installations can keep using matching packages. See [component maintenance](DEPENDENCIES.md) for upgrades.
 
 ## Make a graphic
 

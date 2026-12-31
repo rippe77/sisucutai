@@ -34,7 +34,7 @@ Tell the agent when the command completes. It should verify the same workspace w
 ## What setup manages
 
 - Python uses the checkout's [uv.lock](../uv.lock), including the audio extra on full installs. The audio model revisions and weight checksums are in [dependencies.toml](../dependencies.toml). Existing matching weights are reused. New model revisions use their own folders. Custom model locations remain explicit.
-- Graphics uses [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/) with lifecycle scripts disabled and the [committed lock](../tools/hyperframes/package-lock.json). Each lock gets a separate folder under `tools/hyperframes/managed` in the data root. A failed install leaves existing folders intact. Matching legacy packages can still render older compositions. Node.js, npm and the local Chrome or Edge installation are prerequisites.
+- Graphics uses [npm ci](https://docs.npmjs.com/cli/v11/commands/npm-ci/) with lifecycle scripts disabled and the [committed lock](../tools/hyperframes/package-lock.json). Each lock gets a separate folder under `tools/hyperframes/managed` in the data root. A failed install leaves existing folders intact. Matching legacy packages can still render older compositions. Node.js, npm and the local Chrome or Edge installation are prerequisites. For a private Windows runtime, extract the official Node.js 24 ZIP and set `node` under `[tools]` to the path of `node.exe` relative to the settings file. Setup uses the adjacent `npm.cmd`. Leave the setting unset to use `PATH`.
 - On Windows x64, setup manages the native camera bundle when `tools.reframe360` is unset. The bundle contains reframe360, FFmpeg and FFprobe. Keep explicit tool paths only for tools you want to manage yourself. To opt in from a manual installation, keep the old directory and remove the three explicit paths from your private configuration. Run setup again.
 - GPU drivers, service sign-ins, optional Ollama, fonts, [InQik LUTs](FINISHING.md#install-the-inqik-luts) and DaVinci Resolve stay under the editor's control. See [third-party notices](../THIRD_PARTY.md).
 
@@ -62,7 +62,7 @@ Work in a development checkout. Review one component or a related group at a tim
 
 ```powershell
 uv lock --upgrade-package numpy
-npm install --prefix .\tools\hyperframes --package-lock-only --save-exact --ignore-scripts --no-audit --no-fund three@0.180.0
+npm install --prefix .\tools\hyperframes --package-lock-only --save-exact --ignore-scripts --no-audit --no-fund three@0.188.0
 ```
 
 For the native fork, select a successful trusted build on the preferred branch and verify the full commit. Check the artifact metadata in GitHub Actions, including the archive digest. Review and update the version, commit, run, artifact and checksum together. Keep the repository and branch explicit. For model changes review the repository, revision, file list, licence and weight digest.

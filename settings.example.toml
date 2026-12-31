@@ -5,6 +5,8 @@ data_root = '.vs-data'
 profiles_dir = 'profiles'
 
 [tools]
+# Optional portable Node.js distribution with npm.cmd beside node.exe. Defaults to PATH.
+# node = 'tools\node\node.exe'
 # Full setup manages one native bundle. Uncomment paths to manage your own tools.
 # reframe360 = '..\reframe360\dist\reframe360.exe'
 # ffmpeg = '..\reframe360\dist\ffmpeg.exe'

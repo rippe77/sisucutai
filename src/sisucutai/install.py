@@ -35,8 +35,8 @@ def graphics_install(cfg, offline=False):
         require(graphics.installed(target) == graphics.PACKAGES,
                 "Incomplete managed graphics install.", f"Move {target} aside and retry setup.")
         return "current"
-    npm = shutil.which("npm.cmd") or shutil.which("npm")
-    require(npm and shutil.which("node"), "Install Node.js with npm and run setup again.")
+    node, npm = graphics.node_tools(cfg)
+    require(npm and node, "Install Node.js with npm and run setup again.")
     base.mkdir(parents=True, exist_ok=True)
     with staging(base) as tmp:
         stage = tmp/"packages"

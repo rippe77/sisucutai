@@ -13,9 +13,11 @@ import numpy as np
 from . import gpmf, speed
 from .core import require
 
-VERSION = "7"
+VERSION = "8"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
-SETTINGS = dict(aftermath_ms=4500, drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180, merge_ms=60, impact_shake_g=1.5, tumble_deg=180,
+SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
+                drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,
+                merge_ms=60, impact_shake_g=1.5, tumble_deg=180,
                 action_energy=.25, still_rad_s=.08, still_ms=4000, g_force=1.8, surge_g=.6,
                 fall_tilt_deg=60, fall_turn_deg=150, soft_shake_g=.9, soft_tilt_deg=75,
                 landing_g=1.5, low_fraction=.75, gyro_step_noise=.0005, tilt_noise=.1,
@@ -369,7 +371,9 @@ def _speed_context(event, series, before, after):
     pre = [r for r in series if before-1400 <= r["t_ms"] < before-200]
     post = [r for r in series if after+200 <= r["t_ms"] < after+1400]
     for key in ("flow_per_s", "imu_kmh"):
-        sides = [[r[key] for r in group if r.get(key) is not None and not r.get("pole_swing")] for group in (pre, post)]
+        sides = [[r[key]*(r.get("height_ratio", 1.) if key == "flow_per_s" else 1.)
+                  for r in group if r.get(key) is not None and not r.get("pole_swing")
+                  and not (key == "flow_per_s" and r.get("height_uncertain"))] for group in (pre, post)]
         if min(map(len, sides)) < 4:
             continue
         x, y = (float(np.median(v)) for v in sides)
@@ -414,7 +418,17 @@ def _fall_sequences(s, load, series, hits, pole):
     dot = (pose[:-10]*pose[10:]).sum(1)
     tilt = np.degrees(np.arccos(np.clip(dot, -1., 1.)))
     turn = np.degrees(mean(rate, 10)[2:2+len(dot), 0]*2)
-    quiet = (mean(rate, 5)[:, 0] < .55) & (mean(shake, 5)[:, 0] < .16**2)
+    # Adapt to the quieter parts of this recording, within physical limits.
+    quiet_rate, quiet_load = SETTINGS["adaptive_quiet_rad_s"], SETTINGS["adaptive_quiet_g"]
+    if n >= 100:
+        quiet_rate = float(np.clip(np.percentile(rate, 25)*2, .4, .65))
+        quiet_load = float(np.clip(np.percentile(np.sqrt(shake), 25)*2, .12, .18))
+    rotation, energy = mean(rate, 5)[:, 0], mean(shake, 5)[:, 0]
+    quiet = (rotation < quiet_rate) & (energy < quiet_load**2)
+    # Keep borderline cases searchable when a quiet recording tightens
+    # either threshold. They still need the same braking and pose evidence.
+    marginal = ((rotation < SETTINGS["adaptive_quiet_rad_s"]) &
+                (energy < SETTINGS["adaptive_quiet_g"]**2))
     possible = ((tilt >= SETTINGS["drop_tilt_deg"]) & (turn >= 120) &
                 (norms[:-10] > .6) & (norms[10:] > .6))
     candidates = []
@@ -423,11 +437,14 @@ def _fall_sequences(s, load, series, hits, pole):
         j = i+7
         rest = np.flatnonzero(quiet[j+3:j+13])
         if not len(rest):
-            continue
+            rest = np.flatnonzero(marginal[j+3:j+13])
+            if not len(rest):
+                continue
         ms = series[j]["t_ms"]
-        calm = series[j+3+int(rest[0])]["t_ms"]
-        candidates.append((float(tilt[i]*turn[i]), ms, calm, i, j))
-    for _, ms, calm, i, j in sorted(candidates, reverse=True):
+        q = j+3+int(rest[0])
+        candidates.append((float(tilt[i]*turn[i]), ms, q, i, j))
+    for _, ms, q, i, j in sorted(candidates, reverse=True):
+        calm = series[q]["t_ms"]
         nearest = min(hits, key=lambda h: abs(ms-h["peak_ms"]), default=None)
         gap = ms-nearest["peak_ms"] if nearest else None
         if nearest and -2000 <= gap <= SETTINGS["aftermath_ms"]:
@@ -460,10 +477,94 @@ def _fall_sequences(s, load, series, hits, pole):
         peak = a+int(np.argmax(average(load[a:b], 40)))
         hits.append(dict(kind="impact", start_ms=round(s.t[a]), end_ms=ms+1000, peak_ms=round(s.t[peak]),
                          fall_ms=ms, quiet_after_ms=calm, soft_fall=True, stopped_after=stopped,
+                         marginal_quiet=not quiet[q],
                          fall_candidate=True, compression=False, settled=False, tumble=bool(turn[i] >= 180),
                          tilt_deg=round(float(tilt[i])), turn_deg=round(float(turn[i])),
                          shake_g=round(rms, 2), peak_g=round(float(load[a:b].max()), 1),
                          score=round(rms+float(turn[i])/360, 2)))
+
+
+def _recovery(s, series, hits, pole):
+    """Report a possible return to the approach pose, independently of resuming travel."""
+    if pole or not series:
+        return
+    step = speed.STEP
+    bins = s.accel[:len(series)*step].reshape(-1, step, 3).mean(1)
+    times = np.array([r["t_ms"] for r in series])
+    for h in hits:
+        if not h["fall_candidate"]:
+            continue
+        peak = h["peak_ms"]
+        drop = h.get("fall_ms", peak)
+        limit = min([drop+SETTINGS["recovery_ms"]] +
+                    [other["peak_ms"] for other in hits if other["peak_ms"] > drop])
+        before = bins[(times >= peak-2400) & (times < peak-800)]
+        if len(before) < 5:
+            continue
+        up = np.median(before, axis=0)
+        if np.linalg.norm(up) < .6:
+            continue
+        up /= np.linalg.norm(up)
+        down = restored = 0
+        for i in np.flatnonzero((times >= drop) & (times < limit)):
+            pose = bins[i]
+            norm = np.linalg.norm(pose)
+            alignment = pose@up/max(norm, .01)
+            if "down_pose_ms" not in h:
+                down = down+1 if .65 < norm < 1.4 and alignment < .55 else 0
+                if down >= 5:
+                    h["down_pose_ms"] = int(times[i-4])
+                continue
+            if "pose_return_ms" not in h:
+                restored = restored+1 if .65 < norm < 1.4 and alignment > .86 else 0
+                if restored >= 5:
+                    h["pose_return_ms"] = int(times[i-4])
+                continue
+            if times[i] < h["pose_return_ms"]+1600:
+                continue
+            span = series[i-7:i+1]
+            if all(r.get("flow_supported") and r["flow_per_s"] >= 1. and
+                   not r.get("height_uncertain") and not r.get("disrupted") for r in span):
+                h["travel_after_ms"] = span[0]["t_ms"]
+                break
+
+
+def _jump_loads(air, load, origin):
+    """Magnitude impulses tolerate temporary attitude drift, but include lateral forces."""
+    for event in air:
+        a, b = event["start_ms"]-origin, event["end_ms"]+1-origin
+        if a < 500 or b+450 > len(load):
+            continue
+        for name, window in (("launch", load[a-500:a][::-1]), ("landing", load[b:b+450])):
+            impulse = np.max(np.cumsum(window-1., dtype=float), initial=0)*G/RATE
+            event[name+"_load_m_s"] = round(float(impulse), 2)
+
+
+def _jump_trend(jump, series, hits):
+    start, end = jump["start_ms"], jump["landing_ms"]
+    trend = _speed_context(jump, series, start, end)
+    if trend != "unknown" or any(h["start_ms"] < end+3000 and h["end_ms"] > start-3000 for h in hits):
+        return trend
+    # Search a wider window for texture. Only infer continued travel, since a
+    # delayed slowdown may have nothing to do with the landing.
+    sides = []
+    for lo, hi in ((start-3000, start-200), (end+200, end+3000)):
+        rows = [r for r in series if lo <= r["t_ms"] < hi]
+        if any(r["status"] == "stop" or r.get("pole_swing") for r in rows):
+            return trend
+        flow = [r["flow_per_s"]*r.get("height_ratio", 1.) for r in rows
+                if "flow_per_s" in r and not r.get("height_uncertain") and not r.get("disrupted")]
+        if len(flow) < 4:
+            return trend
+        centre = float(np.median(flow))
+        if centre < .8 or np.median(np.abs(np.array(flow)-centre)) > .3*centre:
+            return trend
+        sides.append(centre)
+    if sides[0] >= 1. and SETTINGS["carry_fraction"] <= sides[1]/sides[0] <= 1.6:
+        jump.update(before_flow_per_s=round(sides[0], 2), after_flow_per_s=round(sides[1], 2),
+                    flow_window_ms=3000)
+        return "carried"
+    return trend
 
 
 def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
@@ -499,14 +600,14 @@ def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
             approach = [r for r in series if end-SETTINGS["stop_ms"] <= r["t_ms"] < end]
             h["stopped_before"] = (len(approach)*speed.STEP >= SETTINGS["stop_ms"]
                                    and all(r["status"] == "stop" for r in approach))
-            weak = ((pole and trend not in ("slowed", "scene_slowed")) or trend in ("carried", "scene_carried") or h["settled"] or
+            weak = (h.get("marginal_quiet") or (pole and trend not in ("slowed", "scene_slowed")) or trend in ("carried", "scene_carried") or h["settled"] or
                     (h["stopped_before"] and trend == "unknown") or
                     (h.get("horizontal_dv_kmh", 10) < 5 and h["tilt_deg"] < 90))
             h["fall_support"] = ("weak" if weak else "strong" if trend in ("slowed", "scene_slowed")
                                  else "possible")
     for jump in air:
         start, end = jump["start_ms"], jump["end_ms"]
-        jump["speed_trend"] = _speed_context(jump, series, start, jump["landing_ms"])
+        jump["speed_trend"] = _jump_trend(jump, series, hits)
         # Downward velocity gained in flight and regained upward on landing,
         # along the gravity axis. A single high-g spike may have little impulse.
         x, y, z = np.searchsorted(t, [start, end, end+650])
@@ -517,8 +618,18 @@ def _classify(levelled, air, hits, series, surroundings=None, *, pole=False):
             jump["recovery_supported"] = bool(down > 0 and up >= SETTINGS["recovery_fraction"]*down)
         jump["near_fall"] = any(h["fall_candidate"] and h["start_ms"] <= jump["landing_ms"] < h["end_ms"]
                                 for h in hits)
+        # A substantial launch and landing can corroborate borderline
+        # vertical recovery. A swinging selfie stick can mimic both impulses.
+        down = jump.get("air_dv_m_s", 0)
+        paired = (not pole and not jump.get("recovery_supported") and down >= 2.
+                  and jump.get("recovery_m_s", 0) >= .28*down
+                  and jump.get("launch_load_m_s", 0) >= .45*down
+                  and jump.get("landing_load_m_s", 0) >= .35*down
+                  and jump.get("turn_deg", 360) <= 35)
+        jump["paired_impulses"] = paired
         jump["jump_supported"] = (jump["landing_supported"] and not jump["near_fall"]
-                                  and jump.get("recovery_supported", False) and jump["speed_trend"] != "slowed")
+                                  and (jump.get("recovery_supported", False) or paired)
+                                  and jump["speed_trend"] != "slowed")
 
 
 def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unknown"):
@@ -540,7 +651,9 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
         if event["kind"] == "surge":
             event["impact_overlap"] = any(h["start_ms"] < event["end_ms"] and event["start_ms"] < h["end_ms"]
                                           for h in hits)
+    _jump_loads(air, load, round(s.t[0]))
     _classify(levelled, air, hits, series, surroundings, pole=pole)
+    _recovery(s, series, hits, pole)
     coarse = rows[::500//STEP_MS]
     events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]
     for event in events:

@@ -7,24 +7,29 @@ import numpy as np
 
 from . import audio
 
-VERSION = "2"
+VERSION = "3"
 RATE = audio.RATE
 SIZE, HOP = 1024, 640
 CHUNK_MS = 60000
 LOW, HIGH = 100, 1100  # Search low voices too, so that an overtone is not mistaken for a high voice.
 # Saved with every result, like the motion settings.
-SETTINGS = dict(shout_hz=280, shout_above_db=10, periodicity=.6, laughter_score=.12, shout_score=.15,
+SETTINGS = dict(contact_db=8, shout_hz=280, shout_above_db=10, periodicity=.6, laughter_score=.12, shout_score=.15,
                 speech_score=.7)
 TAPER = np.fft.irfft(np.abs(np.fft.rfft(np.hanning(SIZE), 2*SIZE))**2)[:SIZE]
 
 
-def measure(samples):
+def measure(samples, *, bands=False):
     """Return level in dB, pitch in Hz and periodicity from 0 to 1 for each 40 ms step."""
     count = max(0, (len(samples)-SIZE)//HOP+1)
     if not count:
-        return np.empty((0, 3))
+        return np.empty((0, 5 if bands else 3))
     frames = np.lib.stride_tricks.sliding_window_view(samples, SIZE)[::HOP][:count]*np.hanning(SIZE)
     power = np.abs(np.fft.rfft(frames, 2*SIZE))**2
+    if bands:
+        def db(lo, hi):
+            segment = power[:, round(lo*2*SIZE/RATE):round(hi*2*SIZE/RATE)]
+            return 10*np.log10(segment.sum(1)/SIZE**2+1e-10)
+        rumble, hiss = db(40, 200), db(2500, 7500)
     # Ignore rumble and wind below the voice range.
     power[:, :round(250*2*SIZE/RATE)] = 0
     wave = np.fft.irfft(power)[:, :SIZE]
@@ -35,7 +40,8 @@ def measure(samples):
     inner = similar[:, 1:-1]
     peak = (inner >= similar[:, :-2]) & (inner >= similar[:, 2:]) & (inner >= .88*strength[:, None])
     lag = np.where(peak.any(axis=1), peak.argmax(axis=1)+1, similar.argmax(axis=1))
-    return np.column_stack([10*np.log10(wave[:, 0]/SIZE+1e-10), RATE/(a+lag), np.minimum(1, strength)])
+    cols = [10*np.log10(wave[:, 0]/SIZE+1e-10), RATE/(a+lag), np.minimum(1, strength)]
+    return np.column_stack(cols+[rumble, hiss] if bands else cols)
 
 
 def detect(rows, start_ms):
@@ -113,17 +119,59 @@ def combine(events, labelled, speech=()):
     return sorted(events, key=lambda e: (e["start_ms"], e["kind"]))
 
 
-def analyze(cfg, asset, model=None):
+def envelope(rows, start):
+    """Keep 40 ms band levels only, with tonal frames marked as unreliable."""
+    return dict(start_ms=start+SIZE*500//RATE, levels=np.rint(rows[:, 0]).astype(int).tolist(),
+                tonal=(rows[:, 2] >= SETTINGS["periodicity"]).tolist(),
+                rumble=np.rint(rows[:, 3]).astype(int).tolist() if rows.shape[1] > 3 else [],
+                hiss=np.rint(rows[:, 4]).astype(int).tolist() if rows.shape[1] > 4 else [])
+
+
+def contact(event, trace, lo, hi):
+    """Look for changes around physical contact, independent of voice labels."""
+    jump = event["kind"] == "jump"
+    anchor = event["landing_ms"] if jump else event["peak_ms"]
+    origin = trace["start_ms"]
+    def band(start, end, key="levels"):
+        seq = trace[key]
+        i = max(0, (max(start, lo)-origin+39)//40)
+        j = min(len(seq), (min(end, hi)-origin+39)//40)
+        return [seq[k] for k in range(i, j) if not trace["tonal"][k]]
+
+    approach = event["start_ms"] if jump else anchor
+    before = band(approach-750, approach-100)
+    hit = band(anchor-160, anchor+200)
+    if len(before) < 7 or len(hit) < 3 or np.median(before) < -75:
+        return
+    base = float(np.median(before))
+    rise = max(hit)-base
+    event["contact_rise_db"] = round(rise, 1)
+    if jump:
+        air = band(approach+40, event["end_ms"]-40)
+        if len(air) >= 3:
+            event["air_quieter_db"] = round(base-float(np.median(air)), 1)
+    after = event.get("fall_ms", anchor)
+    for key in ("levels", "rumble", "hiss"):
+        pre, post = band(approach-750, approach-100, key), band(after+400, after+1800, key)
+        if len(pre) >= 7 and len(post) >= 14:
+            event[key+"_drop_db"] = round(float(np.median(pre)-np.median(post)), 1)
+    event["contact_audio"] = bool(rise >= SETTINGS["contact_db"] and
+                                  (not jump or event.get("air_quieter_db", 0) >= 3 or rise >= 12))
+
+
+def analyze(cfg, asset, model=None, *, with_levels=False):
     lo, hi = asset["range"]
     rows, labelled, speech = [], [], []
     # Whole steps per block keep the 40 ms grid continuous.
     for start in range(lo, hi, CHUNK_MS):
         end = min(hi, start+CHUNK_MS+(SIZE-HOP)*1000//RATE)
         samples = audio.decode(cfg, asset, start, end)
-        rows.append(measure(samples)[:CHUNK_MS*RATE//HOP//1000])
+        rows.append(measure(samples, bands=with_levels)[:CHUNK_MS*RATE//HOP//1000])
         if model and len(samples) >= RATE and np.abs(samples).max() > .001:
             scores = model.scores(clean(samples))
             speech.extend(start+480*i for i in np.flatnonzero(scores[:, 0] >= SETTINGS["speech_score"]).tolist())
             labelled += [dict(e, end_ms=min(hi, e["end_ms"])) for e in classify(scores, start)
                          if e["start_ms"] < min(hi, start+CHUNK_MS)]
-    return combine(detect(np.concatenate(rows), lo), labelled, speech)
+    measured = np.concatenate(rows)
+    found = combine(detect(measured[:, :3], lo), labelled, speech)
+    return (found, envelope(measured, lo)) if with_levels else found

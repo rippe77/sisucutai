@@ -412,7 +412,7 @@ def test_broken_sound_model_keeps_pitch_and_retries_only_the_upgrade(library, mo
     assert moments.search(cat, "p", asset="x4-a")["recordings_pending"] == 1
     assert moments.update(cat, "p", "x4-a")["computed"] == {}
     monkeypatch.setattr(moments, "sound_model", lambda cfg: (object(), "fixed"))
-    monkeypatch.setattr(voices, "analyze", lambda cfg, a, model: [])
+    monkeypatch.setattr(voices, "analyze", lambda cfg, a, model, with_levels: ([], None))
     assert moments.update(cat, "p", "x4-a")["computed"] == dict(sound=1)
     assert moments.latest(cat, a, "voices")["model"] == "fixed"
     assert not moments.search(cat, "p", asset="x4-a")["recordings_pending"]
@@ -507,3 +507,53 @@ def test_motion_mount_is_saved_by_content_and_can_be_reset(library):
     assert moments.update(cat, "q", "x4-a")["computed"] == {}
     assert moments.update(cat, "p", "x4-a", mount="unknown")["computed"] == {"motion": 1}
     assert moments.motion_mount(moments.latest(cat, a, "motion")) == "unknown"
+
+
+def test_delay_retains_reactions_to_each_hit_and_reads_sound_trace(library):
+    cat, a = library
+    event = dict(kind="impact", start_ms=1000, end_ms=5900, peak_ms=1700, fall_ms=4900, score=1.)
+    moments.save(cat, a, "motion", "synthetic", [event])
+    reactions = [dict(kind=kind, start_ms=t, end_ms=t+300, score=1., evidence=["sound_model"])
+                 for kind, t in (("laughter", 1900), ("shout", 6100))]
+    trace = dict(start_ms=20, levels=[-30]*275, tonal=[False]*275, hiss=[], rumble=[])
+    trace["levels"][42] = -12
+    moments.save(cat, a, "voices", "synthetic", reactions, series=trace)
+    hit, = of("impact", moments.events(cat, a))
+    assert hit["nearby_voice"] == ["laughter", "shout"] and hit["contact_audio"]
+    assert hit["contact_rise_db"] == 18
+    assert archive.query(cat.cfg, "SELECT fall_ms FROM archive_moments WHERE kind='impact'")["items"] == [
+        dict(fall_ms=4900)]
+
+
+def test_ground_refresh_retains_geometry_across_mount_change(library, monkeypatch):
+    from sisucutai import ground, speed
+    cat, a = library
+    calls = []
+    def scan(cfg, media):
+        calls.append(media["asset_id"])
+        return {i: dict(flow_per_s=2., clearance_rate=.02, apparent_slope_deg=8.) for i in range(55)}
+    monkeypatch.setattr(ground, "scan", scan)
+    first = speed.report(cat, "p", "x4-a", visual=True)
+    args = cli.parser().parse_args(["speed", "--project", "p", "--asset", "x4-a", "--refresh-ground"])
+    assert cli.dispatch(cat, args)["run"] != first["run"]
+    moments.update(cat, "p", "x4-a", mount="selfie")
+    again = speed.report(cat, "p", "x4-a", visual=True)
+    assert again["items"][3]["clearance_rate"] == .02 and again["mount"] == "selfie"
+    assert len(calls) == 2
+
+
+def test_measured_height_curve_is_read_only_on_the_source_clock(library):
+    cat, a = library
+    trace = [dict(t_ms=t, status="model", imu_kmh=18., flow_per_s=4., flow_supported=True, height_ratio=1.3)
+             for t in range(100, 11000, 200)]
+    moments.save(cat, a, "motion", "synthetic", [], model="ground", series=trace)
+    def report(*options):
+        return cli.dispatch(cat, cli.parser().parse_args(["speed", "--project", "p", "--asset", "x4-a", *options]))
+    out = report("--height-at", "1.1", "1", "--height-at", "5.1", "2")
+    assert [out["items"][i]["height_m"] for i in (0, 15, 54)] == [1., 1.5, 2.]
+    assert out["items"][15]["visual_kmh"] == 21.6
+    assert cat.get("speed", str(out["run"])) == trace
+    for args in (["--height-at", "9", "2"], ["--height-at", "5", "2", "--height-at", "1", "2"],
+                 ["--height-at", "1", "1", "--height-at", "12", "2"], ["--asset", "flat-b", "--height-at", "1", "1"]):
+        with pytest.raises(ScoutError):
+            report(*args)

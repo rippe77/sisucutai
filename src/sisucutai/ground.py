@@ -17,7 +17,47 @@ SIZE = 448
 FOCAL = SIZE/(2*math.tan(math.radians(FOV/2)))
 
 
-def displacement(a, b):
+def _geometry(points):
+    """Fit translation and expansion separately in the stabilised nadir view.
+
+    For a locally planar surface, the affine part of the displacement is
+    approximately radial scale plus translation times a slope vector.
+    Zoom along travel measures the change in camera-to-surface clearance.
+    """
+    if len(points) < 10:
+        return None
+    xy = points[:, [1, 0]]-112.
+    shifts = points[:, 2:]
+    design = np.column_stack((xy, np.ones(len(xy))))
+    mask = np.ones(len(xy), bool)
+    for _ in range(2):
+        centered = xy[mask]-xy[mask].mean(0)
+        if np.linalg.eigvalsh(centered.T@centered/len(centered))[0] < 25**2:
+            return None
+        fit = np.linalg.lstsq(design[mask], shifts[mask], rcond=None)[0]
+        residual = np.linalg.norm(design@fit-shifts, axis=1)
+        mask = residual < 1.
+        if mask.sum() < max(10, .8*len(xy)):
+            return None
+    shift = fit[2]
+    length = float(np.linalg.norm(shift))
+    if length < 3 or np.median(residual) > .55:
+        return None
+    along = shift/length
+    across = np.array([-along[1], along[0]])
+    matrix = fit[:2].T
+    scale = float(along@matrix@along)
+    # Large transverse rotation suggests a moving foreground or bad stabilisation.
+    if abs(scale) > .07 or abs(across@matrix@along) > .009:
+        return None
+    radial = across@matrix@across
+    slope = np.linalg.norm(along@(matrix-radial*np.eye(2)))*FOCAL/(2*length)
+    if slope > 1:
+        return None
+    return -math.log1p(scale), math.degrees(math.atan(slope))
+
+
+def displacement(a, b, *, details=False):
     """Match textured ground tiles, allowing a stationary bike or skier in the foreground."""
     # High-pass half-size frames leave room to search a wide range of speeds.
     def texture(im):
@@ -62,7 +102,10 @@ def displacement(a, b):
             continue
         spread = np.ptp(pts[best, :2], axis=0)
         if spread.max() >= 60 and spread.min() >= 30:
-            return float(np.linalg.norm(np.median(shift[best], axis=0)))*2
+            pixels = float(np.linalg.norm(np.median(shift[best], axis=0)))*2
+            if details:
+                return pixels, _geometry(pts[best])
+            return pixels
     return None
 
 
@@ -73,7 +116,7 @@ def _workers():
 
 
 def _pair(a, b):
-    return displacement(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), cv2.cvtColor(b, cv2.COLOR_BGR2GRAY))
+    return displacement(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), details=True)
 
 
 def _matches(movie, workers):
@@ -106,7 +149,7 @@ def _matches(movie, workers):
 def measure(path):
     """Track adjacent frames at their native cadence. Return camera heights per second."""
     movie = cv2.VideoCapture(str(path))
-    samples = defaultdict(list)
+    samples, geometry = defaultdict(list), defaultdict(list)
     threads = cv2.getNumThreads()
     try:
         # Keep each small OpenCV operation single-threaded inside the pair pool.
@@ -115,7 +158,12 @@ def measure(path):
         require(movie.isOpened() and fps > 0, "Cannot read the stabilised ground preview.")
         for index, pixels in _matches(movie, _workers()):
             if pixels is not None:
-                samples[int((index-.5)*1000/fps/speed.STEP)].append(pixels*fps/FOCAL)
+                slot = int((index-.5)*1000/fps/speed.STEP)
+                if isinstance(pixels, tuple):
+                    pixels, fit = pixels
+                    if fit is not None:
+                        geometry[slot].append((pixels*fps/FOCAL, fit[0]*fps, fit[1]))
+                samples[slot].append(pixels*fps/FOCAL)
     finally:
         cv2.setNumThreads(threads)
         movie.release()
@@ -126,6 +174,12 @@ def measure(path):
         good = [v for v in nearby if abs(v-mid) <= max(.3, .35*mid)]
         if len(good) >= 3 and any(v in good for v in current):
             result[i] = round(float(np.median(good)), 4)
+            # Only use expansion from the same surface in the current bin.
+            pairs = [(r, s) for v, r, s in geometry[i] if v in good]
+            if len(pairs) >= 2 and np.ptp([r for r, _ in pairs]) < .45:
+                rate, slope = np.median(pairs, axis=0)
+                result[i] = dict(flow_per_s=result[i], clearance_rate=round(float(rate), 4),
+                                 apparent_slope_deg=round(float(slope), 1))
     return result
 
 

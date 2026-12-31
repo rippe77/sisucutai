@@ -68,7 +68,7 @@ def save(cat, a, detector, signal, found, model="", span=None, series=None, moun
             [(run, e["kind"], e["start_ms"], e["end_ms"], e["score"],
               encode({k: v for k, v in e.items() if k not in ("kind", "start_ms", "end_ms", "score")})) for e in found])
         if series is not None:
-            cat.put("speed", str(run), series)
+            cat.put("speed" if detector == "motion" else "sound_levels", str(run), series)
         cat.db.commit()
     except BaseException:
         cat.db.rollback()
@@ -94,7 +94,7 @@ def _update_motion(cat, a, samples, mount=None):
     if samples and previous and previous["model"] == "ground":
         from .speed import STEP
         trace = cat.get("speed", str(previous["id"]), [])
-        optical = {r["t_ms"]//STEP: r["flow_per_s"] for r in trace if "flow_per_s" in r}
+        optical = {r["t_ms"]//STEP: r for r in trace if "flow_per_s" in r}
         scenes = {(e["start_ms"], e["end_ms"]): (e["scene_before_px"], e["scene_after_px"])
                   for e in events(cat, a) if "scene_before_px" in e}
         options = dict(optical=optical, surroundings=lambda h: scenes.get((h["start_ms"], h["end_ms"])))
@@ -163,12 +163,14 @@ def update(cat, project, asset=None, tick=None, *, mount=None):
             queue = [a for a in queue if not current(cat, a, "voices")]
     pool = ThreadPoolExecutor(WORKERS)
     try:
-        tasks = [(a, pool.submit(voices.analyze, cat.cfg, a, model)) for a in queue]
+        tasks = [(a, pool.submit(voices.analyze, cat.cfg, a, model, with_levels=True)) for a in queue]
         for a, task in tasks:
             if tick:
                 tick()
             try:
-                save(cat, a, "voices", "camera sound", task.result(), identity)
+                found, levels = task.result()
+                save(cat, a, "voices", "camera sound", found, identity,
+                     series=levels if a["kind"] in motion.READERS else None)
                 computed["sound"] += 1
             except Exception as exc:
                 problem(a, "sound", exc)
@@ -183,6 +185,7 @@ def events(cat, a):
     """Return the newest findings inside the asset's range, each with its origin."""
     lo, hi = a["range"]
     out = []
+    levels = None
     for detector in DETECTORS:
         run = latest(cat, a, detector)
         if run:
@@ -190,6 +193,8 @@ def events(cat, a):
                           **({"model": run["model"]} if run["model"] else {}))
             if detector == "motion":
                 origin["mount"] = motion_mount(run)
+            elif any(e["kind"] in ("impact", "jump") for e in out):
+                levels = cat.get("sound_levels", str(run["id"]))
             out += [dict(json.loads(details), kind=kind, start_ms=start, end_ms=end, score=score, source=origin)
                     for kind, start, end, score, details in cat.db.execute(
                         "SELECT kind, start_ms, end_ms, score, details FROM moments "
@@ -198,8 +203,11 @@ def events(cat, a):
     voices_found = [e for e in out if "sound_model" in e.get("evidence", [])]
     for event in out:
         if event["kind"] in ("impact", "jump"):
-            anchor = event.get("peak_ms", event.get("landing_ms", event["end_ms"]))
-            nearby = sorted({v["kind"] for v in voices_found
+            if levels and ("peak_ms" in event or "landing_ms" in event):
+                voices.contact(event, levels, lo, hi)
+            peak = event.get("peak_ms", event.get("landing_ms", event["end_ms"]))
+            anchors = {peak, event.get("fall_ms", peak)}
+            nearby = sorted({v["kind"] for anchor in anchors for v in voices_found
                              if v["end_ms"] > max(anchor, lo) and v["start_ms"] < min(anchor+3000, hi)})
             if nearby:
                 event["nearby_voice"] = nearby
@@ -217,7 +225,7 @@ def priority(event):
     if event["kind"] == "jump":
         if event.get("near_fall") or not event.get("jump_supported", event.get("landing_supported", True)):
             return 2, score
-        if event.get("speed_trend") == "carried":
+        if event.get("speed_trend") == "carried" or event.get("contact_audio"):
             return 0, score
     if event["kind"] == "shout" and "pitch" in evidence:
         if "sound_model" in evidence:

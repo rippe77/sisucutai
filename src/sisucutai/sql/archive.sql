@@ -162,7 +162,10 @@ SELECT project,asset_id,sha256,kind,start_ms,end_ms,score,
        details ->> 'near_fall' near_fall, details ->> 'speech_overlap' speech_overlap,
        details ->> 'jump_supported' jump_supported, details ->> 'fall_support' fall_support,
        details ->> 'speed_trend' speed_trend, details ->> 'speed_delta_kmh' speed_delta_kmh,
-       details ->> 'direction' direction, details ->> 'heading_change_deg' heading_change_deg
+       details ->> 'direction' direction, details ->> 'heading_change_deg' heading_change_deg,
+       details ->> 'fall_ms' fall_ms, details ->> 'down_pose_ms' down_pose_ms,
+       details ->> 'pose_return_ms' pose_return_ms, details ->> 'travel_after_ms' travel_after_ms,
+       details ->> 'launch_load_m_s' launch_load_m_s, details ->> 'landing_load_m_s' landing_load_m_s
 FROM candidates WHERE rn=1;
 
 -- Each trace belongs to one motion run. Project ranges share the original clock.
@@ -172,7 +175,10 @@ SELECT s.project,s.asset_id,s.sha256,d.id run_id,d.version,d.input,
        v.value ->> 'status' status,v.value ->> 'flow_per_s' flow_per_s,
        v.value ->> 'imu_error_kmh' imu_error_kmh,v.value ->> 'delta_1s_kmh' delta_1s_kmh,
        v.value ->> 'delta_3s_kmh' delta_3s_kmh,v.value ->> 'heading_change_deg' heading_change_deg,
-       v.value ->> 'flow_supported' flow_supported
+       v.value ->> 'flow_supported' flow_supported, v.value ->> 'clearance_rate' clearance_rate,
+       v.value ->> 'height_ratio' height_ratio, v.value ->> 'heave_m' heave_m,
+       v.value ->> 'lift_supported' lift_supported, v.value ->> 'height_uncertain' height_uncertain,
+       v.value ->> 'apparent_slope_deg' apparent_slope_deg
 FROM archive_sources s JOIN detections d ON d.id=(
     SELECT max(r.id) FROM detections r WHERE r.content=s.sha256 AND r.detector='motion'
     AND r.start_ms<=s.start_ms AND r.end_ms>=s.end_ms)

@@ -132,7 +132,12 @@ def parser():
                              help="Recording ID. Repeat for batch summaries and overlapping visual scans")
             sub.add_argument("--visual", action="store_true",
                              help="Measure ground motion locally and refine the recording's motion results")
-            sub.add_argument("--height-m", type=float, help="Camera height above ground for visual speed estimates")
+            sub.add_argument("--refresh-ground", action="store_true",
+                             help="Recompute ground motion including clearance on the specified recordings")
+            heights = sub.add_mutually_exclusive_group()
+            heights.add_argument("--height-m", type=float, help="Nominal camera height above ground in metres")
+            heights.add_argument("--height-at", nargs=2, type=float, action="append", metavar=("SECONDS", "METRES"),
+                                 help="Repeat for measured heights on one recording's original clock")
         if name == "graphics":
             sub.add_argument("--html", required=True, help="Trusted inline HTML inside the data root")
             sub.add_argument("--aspect", choices=("16:9", "9:16"), required=True)
@@ -284,8 +289,10 @@ def dispatch(cat, args):
     if cmd == "speed":
         from . import speed
         if len(args.asset) == 1:
-            return speed.report(cat, p, args.asset[0], args.visual, args.height_m)
-        return speed.batch(cat, p, args.asset, args.visual, args.height_m)
+            return speed.report(cat, p, args.asset[0], args.visual, args.height_m, args.refresh_ground,
+                                height_at=args.height_at)
+        require(not args.height_at, "Use --height-at with one recording at a time.")
+        return speed.batch(cat, p, args.asset, args.visual, args.height_m, args.refresh_ground)
     if cmd == "music":
         from . import music
         grid = music.analyze(cat, args.track, args.bpm, args.beats_per_bar, args.first_downbeat)
@@ -449,7 +456,7 @@ def execute(args):
         if (args.command in ("catalog", "projects", "status", "pause", "summary", "recap", "transcript")
                 or args.command == "feedback" and not args.action
                 or args.command == "moments" and not args.update
-                or args.command == "speed" and not args.visual
+                or args.command == "speed" and not (args.visual or args.refresh_ground)
                 or args.command == "multicam" and args.action == "list"
                 or args.command == "published" and not args.edit
                 or args.command == "vision" and not args.use):

@@ -1,0 +1,55 @@
+<!-- Use graphics --three. Optional tracking keeps the badge on one subject. -->
+<style>
+  #stage, #badge { position:absolute; inset:0; }
+  #name { position:absolute; padding:.25em .6em; color:white; background:#0b152a;
+          font:900 3.2vmin/1 Arial,sans-serif; letter-spacing:.09em;
+          border-radius:.18em; border-bottom:.1em solid #60f7e0;
+          transform-origin:50% 50%; white-space:nowrap; }
+</style>
+<div id="stage" data-composition-id="main" data-start="0" data-fps="30">
+  <canvas id="badge"></canvas><div id="name">RIDER 01</div>
+</div>
+<script>
+{
+  const {width:w, height:h, frames, fps} = sisu;
+  const duration = frames/fps, unit = Math.min(w,h);
+  const stage = document.querySelector("#stage"), name = document.querySelector("#name");
+  Object.assign(stage.dataset, {width:w, height:h, duration});
+  const renderer = new THREE.WebGLRenderer({
+    canvas:document.querySelector("#badge"), alpha:true, antialias:true, preserveDrawingBuffer:true
+  });
+  renderer.setSize(w,h);
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-w/2,w/2,h/2,-h/2,1,4*unit);
+  camera.position.z = 2*unit;
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(1),
+    new THREE.MeshStandardMaterial({color:0x18dfcd, flatShading:true, roughness:.25, metalness:.18}));
+  const key = new THREE.DirectionalLight(0xffffff,3.8);
+  key.position.set(-2,4,3);
+  scene.add(gem,key,new THREE.HemisphereLight(0xc9faff,0x293d68,1.9));
+
+  const turn = {angle:0};
+  window.__timelines.main = gsap.timeline({paused:true})
+    .to(turn, {angle:duration*2.7, ease:"none", duration});
+  sisu.draw = ({target}) => {
+    // Keep an untracked preview centred. Hide on a tracking gap.
+    const shown = !sisu.tracking || !!target;
+    name.hidden = !shown;
+    gem.visible = shown;
+    if (shown) {
+      const {x,y,width,scale} = target ?? {x:w/2, y:h/2, width:0, scale:1};
+      const u = unit*scale;
+      // Use a single side throughout a shot. Mirror this for a subject on the right.
+      const offset = sisu.tracking ? width/2+.033*u : -name.offsetWidth*scale/2-.016*u;
+      gem.position.set(x+offset-w/2,h/2-y,0);
+      gem.scale.set(.019*u,.025*u,.019*u);
+      gem.rotation.set(.16,turn.angle,.05);
+      const half = name.offsetWidth*scale/2;
+      name.style.left = (x+offset+.033*u+half)+"px";
+      name.style.top = y+"px";
+      name.style.transform = "translate(-50%, -50%) scale("+scale+")";
+    }
+    renderer.render(scene,camera);
+  };
+}
+</script>

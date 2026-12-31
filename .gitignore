@@ -20,6 +20,7 @@ settings*.toml
 *.fit
 *.html
 !examples/graphics.html
+!examples/three-label.html
 *.jsonl
 *.csv
 *.ndjson

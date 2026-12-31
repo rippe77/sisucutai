@@ -6,16 +6,17 @@ from uuid import uuid4
 
 from PIL import Image
 
-from .core import digest, load, publish, require, run
+from .core import ScoutError, digest, fingerprint, load, publish, require, run
 
 VERSIONS = {"hyperframes": "0.10.83", "gsap": "3.14.2", "puppeteer-core": "25.19.0"}
+THREE = {"three": "0.180.0"}
 BRIDGE = Path(__file__).with_name("graphics.mjs")
 
 
-def dependencies(cfg):
+def dependencies(cfg, versions=VERSIONS):
     tools = cfg.root/"tools"/"hyperframes"
     node = shutil.which("node")
-    for package, version in VERSIONS.items():
+    for package, version in versions.items():
         manifest = tools/"node_modules"/package/"package.json"
         require(node and manifest.is_file() and load(manifest)["version"] == version,
                 "Missing or incompatible local animation tools.", "See docs/GRAPHICS.md for setup.")
@@ -40,7 +41,34 @@ def validate(folder, size, frames):
             im.verify()
 
 
-def render(cfg, project, html, aspect, frames, hd=False):
+def tracking_input(root, video, start, boxes, count):
+    if not video:
+        require(not boxes and not start, "Use --track-video with --track-box or --track-start.")
+        return None, {}
+    path = (root/video).resolve()
+    require(path.is_relative_to(root) and path.is_file() and path.suffix.lower() in (".mp4", ".mov", ".mkv"),
+            "Choose a local flat MP4, MOV or MKV inside the data root.")
+    require(start >= 0 and boxes, "Choose a non-negative --track-start and at least one --track-box.")
+    seeds = {}
+    for frame, left, top, right, bottom in boxes:
+        require(0 <= frame < count and frame not in seeds and 0 <= left < right <= 1000
+                and 0 <= top < bottom <= 1000, "Use distinct overlay frames and ordered boxes in thousandths.")
+        seeds[frame] = [left, top, right, bottom]
+    return path, seeds
+
+
+def _track(folder, path, key, start, frames, seeds, size):
+    from . import overlay_tracking
+    cache = (folder/"tracks"/(key+".json")).resolve()
+    require(cache.is_relative_to(folder), "Invalid tracking cache location.")
+    if cache.exists():
+        return load(cache)
+    rows = overlay_tracking.trace(path, start, frames, seeds, size)
+    publish(cache, rows)
+    return rows
+
+
+def render(cfg, project, html, aspect, frames, hd=False, *, three=False, video=None, start=0, boxes=None):
     from .film import HD, SIZES
     require(1 <= frames <= 10000, "Use 1 to 10000 frames at 30 fps.")
     source = (cfg.root/html).resolve()
@@ -48,23 +76,41 @@ def render(cfg, project, html, aspect, frames, hd=False):
             "Use a trusted HTML file inside the data root.")
     size = (HD if hd else SIZES)[aspect]
     text = source.read_text(encoding="utf-8-sig")
-    key = digest(text, size, frames, VERSIONS, BRIDGE.read_text(encoding="utf-8"))
+    versions = VERSIONS | THREE if three else VERSIONS
+    path, seeds = tracking_input(cfg.root, video, start, boxes, frames)
+    track_key = digest("overlay-1", fingerprint(path), start, frames, seeds, aspect) if path else None
+    key = digest(text, size, frames, versions, track_key, BRIDGE.read_text(encoding="utf-8"))
     parent = (cfg.analysis_dir(project)/"graphics").resolve()
     dest = parent/key
     require(parent.is_relative_to(cfg.root) and dest.resolve() == dest, "Invalid graphics folder.")
     result = dict(art=dest.relative_to(cfg.root).as_posix(), frames=frames, fps=30,
-                  size=list(size), seconds=frames/30, versions=VERSIONS)
+                  size=list(size), seconds=frames/30, versions=versions)
     if dest.exists():
         validate(dest, size, frames)
-        return dict(result, reused=True)
-    node, tools, browser = dependencies(cfg)
+        return dict(load(dest/"graphics.json"), reused=True)
+    node, tools, browser = dependencies(cfg, versions)
+    targets = _track(parent, path, track_key, start, frames, seeds, size) if path else None
+    if targets:
+        first = min(seeds)
+        result["tracking"] = dict(visible=sum(t is not None for t in targets), start=start,
+                                  boxes={str(i): box for i, box in seeds.items()},
+                                  first_missing=next((i for i in range(first, frames) if targets[i] is None), None))
     parent.mkdir(parents=True, exist_ok=True)
     folder = parent/(uuid4().hex+".partial")
     folder.mkdir()
     try:
         (folder/"source.html").write_text(text, encoding="utf-8")
-        run([node, BRIDGE, tools, browser, folder, *size, frames], timeout=60+frames*4, cwd=tools)
+        publish(folder/"options.json", dict(three=three, targets=targets))
+        try:
+            run([node, BRIDGE, tools, browser, folder, *size, frames], timeout=60+frames*4, cwd=tools)
+        except ScoutError:
+            if three and (folder/"webgl.json").is_file() and load(folder/"webgl.json") is None:
+                raise ScoutError("TOOL_UNAVAILABLE", "WebGL 2 is unavailable in the selected browser.",
+                                 "Choose a WebGL 2 capable browser or render without --three.") from None
+            raise
         validate(folder, size, frames)
+        if three:
+            result["webgl"] = load(folder/"webgl.json")
         publish(folder/"graphics.json", result)
         folder.rename(dest)
     finally:

@@ -15,7 +15,7 @@ def test_graphics_is_local_cached_and_shape_specific(tmp_path, monkeypatch):
     cfg = config(tmp_path)
     source = tmp_path/"intro.html"
     source.write_text("<div></div>")
-    monkeypatch.setattr(graphics, "dependencies", lambda cfg: ("node", tmp_path, "chrome"))
+    monkeypatch.setattr(graphics, "dependencies", lambda cfg, versions: ("node", tmp_path, "chrome"))
     calls = []
 
     def capture(args, **kw):
@@ -50,7 +50,7 @@ def test_graphics_refuses_bad_sources_and_partial_output(tmp_path, monkeypatch):
     with pytest.raises(ScoutError, match="trusted"):
         graphics.render(cfg, "trip", "../outside.html", "16:9", 10)
     (root/"art.html").touch()
-    monkeypatch.setattr(graphics, "dependencies", lambda cfg: ("node", root, "chrome"))
+    monkeypatch.setattr(graphics, "dependencies", lambda cfg, versions: ("node", root, "chrome"))
     monkeypatch.setattr(graphics, "run", lambda args, **kw: Image.new("RGB", (4, 4)).save(args[4]/"0000.png"))
     with pytest.raises(ScoutError, match="RGBA"):
         graphics.render(cfg, "trip", "art.html", "16:9", 1)

@@ -28,7 +28,7 @@ The video is linked externally. The source recordings, sample frames and analysi
 
 ## Animated overlays
 
-Create [optional HyperFrames graphics](docs/GRAPHICS.md) with local HTML, CSS, SVG, Canvas and GSAP. Render transparent artwork for either film shape and reuse the frames in a master or a separate Resolve graphics track.
+Create [optional HyperFrames graphics](docs/GRAPHICS.md) with local HTML, CSS, SVG, Canvas, GSAP and Three.js. [Attach a label](docs/GRAPHICS.md#follow-a-subject) to a skier, vehicle or landmark. Local motion tracking moves and scales the artwork with the subject without per-frame AI calls. Render transparent artwork for either film shape and reuse the frames in a master or a separate Resolve graphics track.
 
 Want **over-the-top graphics**? Let the AI director design the effects or describe the look yourself in a single prompt.
 

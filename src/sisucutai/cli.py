@@ -145,6 +145,12 @@ def parser():
             sub.add_argument("--aspect", choices=("16:9", "9:16"), required=True)
             sub.add_argument("--frames", type=int, required=True, help="Number of frames at 30 fps")
             sub.add_argument("--hd", action="store_true", help="Render at 1080p instead of 4K")
+            sub.add_argument("--three", action="store_true", help="Load local Three.js and check WebGL 2")
+            sub.add_argument("--track-video", help="Local 30 fps flat shot or proof with matching framing")
+            sub.add_argument("--track-start", type=int, default=0, help="Video frame at overlay frame zero")
+            sub.add_argument("--track-box", type=int, nargs=5, action="append",
+                             metavar=("FRAME", "LEFT", "TOP", "RIGHT", "BOTTOM"),
+                             help="Seed or correct one target at an overlay frame, in thousandths of the view")
         if name == "music":
             sub.add_argument("--track", required=True, help="File inside the data root, such as music/score.wav")
             sub.add_argument("--bpm", type=float, help="Known tempo, for example to choose half or double time")
@@ -262,7 +268,8 @@ def dispatch(cat, args):
     if cmd == "graphics":
         from . import graphics
         require(cat.get("manifest", p), "Choose an indexed project.")
-        return graphics.render(cat.cfg, p, args.html, args.aspect, args.frames, args.hd)
+        return graphics.render(cat.cfg, p, args.html, args.aspect, args.frames, args.hd,
+                               three=args.three, video=args.track_video, start=args.track_start, boxes=args.track_box)
     if cmd == "index":
         auto = providers.resolve(cat, p)
         result = library.index(cat, p, args.source, args.replace_roots, args.verify, projections=args.projection,

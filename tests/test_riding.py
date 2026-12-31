@@ -175,3 +175,36 @@ def test_nearly_vertical_pole_with_large_pose_changes():
     gravity = np.stack((np.sin(angle), np.zeros_like(angle), np.cos(angle)), axis=1)
     estimate = riding.mount_estimate(motion.Samples("mock", t, acc+gravity, gyro))
     assert estimate["pose_spread_deg"] > 45 and estimate["hint"] == "selfie"
+
+
+def test_partial_spray_needs_detail_loss_and_motion_and_keeps_flow():
+    surface = {i: [(160., 45., 6.)] for i in range(30)}
+    surface[12] = surface[13] = [(168., 34., 4.)]
+    optical = {12: dict(flow_per_s=4., clearance_rate=.1)}
+    ground._whiteouts(surface, optical)
+    assert set(optical) == {12, 13}
+    assert optical[12]["flow_per_s"] == 4. and optical[12]["clearance_rate"] == .1
+    assert optical[12]["partial_contrast_drop"] == .244 and "contrast_drop" not in optical[12]
+    t = np.arange(6000)
+    s = motion.Samples("mock", t, np.tile([0., 0., 1.], (len(t), 1)), np.zeros((len(t), 3)))
+    events, rows = motion.analyze(s, optical=optical)
+    assert not any(e["kind"] == "spray" for e in events)
+    for r in rows[12:14]:
+        r.update(status="model", horizontal_g=.35)
+    spray, = riding._spray(rows, [])
+    assert spray["partial"] and spray["score"] == .244 and spray["brightness_gain"] == 8.
+    rows[13].update(contrast_drop=.53, brightness_gain=14.)
+    del rows[13]["partial_contrast_drop"]
+    spray, = riding._spray(rows, [])
+    assert "partial" not in spray and spray["score"] == .53
+
+
+@pytest.mark.parametrize("start,end,light,texture", [(12, 13, 168., 4.), (12, 14, 168., 6.),
+                                                     (12, 14, 161., 4.), (12, 30, 168., 4.)])
+def test_partial_spray_rejects_glimpses_preserved_edges_dim_or_no_recovery(start, end, light, texture):
+    surface = {i: [(160., 45., 6.)] for i in range(30)}
+    for i in range(start, end):
+        surface[i] = [(light, 34., texture)]
+    result = {}
+    ground._whiteouts(surface, result)
+    assert not result

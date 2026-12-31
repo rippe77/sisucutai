@@ -3,6 +3,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import cv2
+import numpy as np
 import pytest
 
 from sisucutai import ground
@@ -103,3 +104,10 @@ def test_close_batch_removes_both_previews(tmp_path, monkeypatch):
     assert next(scans) == ("A", {0: 2}, None)
     scans.close()
     assert not list(tmp_path.iterdir())
+
+
+def test_pair_measures_detail_along_both_axes():
+    stripes = np.repeat(np.tile(np.array([140, 180], np.uint8), 32), 7)
+    a = np.broadcast_to(stripes[None, :, None], (448, 448, 3)).copy()
+    for frame in (a, a.transpose(1, 0, 2).copy()):
+        assert ground._pair(frame, frame)["surface"] == pytest.approx((160., 20., 20.))

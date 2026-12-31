@@ -75,7 +75,8 @@ def displacement(a, b, *, details=False):
                 continue
             u, v = max(0, i-53), max(0, j-53)
             block = x[i-12:i+12, j-12:j+12]
-            if block.std() < 1.5:
+            # This runs once per tile. Keep the strided uint8 reduction in OpenCV.
+            if cv2.meanStdDev(block)[1].item() < 1.5:
                 continue
             corr = cv2.matchTemplate(y[u:i+53, v:j+53], block, cv2.TM_CCOEFF_NORMED)
             _, score, _, (dx, dy) = cv2.minMaxLoc(corr)
@@ -119,7 +120,11 @@ def _pair(a, b):
     gray = cv2.cvtColor(a, cv2.COLOR_BGR2GRAY)
     match = displacement(gray, cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), details=True)
     small = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA)
-    return dict(match=match, surface=(float(small.mean()), float(small.std())))
+    # A thin veil can hide fine texture while the skier still dominates the contrast.
+    edges = (cv2.norm(small[1:], small[:-1], cv2.NORM_L1)
+             + cv2.norm(small[:, 1:], small[:, :-1], cv2.NORM_L1))/(2*64*63)
+    light, contrast = cv2.meanStdDev(small)
+    return dict(match=match, surface=(light.item(), contrast.item(), edges))
 
 
 def _whiteouts(surface, result):
@@ -127,8 +132,10 @@ def _whiteouts(surface, result):
     stats = {i: np.median(pairs, axis=0) for i, pairs in surface.items()}
     faint = set()
     candidates = {}
-    for i, (light, contrast) in stats.items():
-        if light < 145 or contrast > 28:
+    partial = {}
+    for i, values in stats.items():
+        light, contrast = values[:2]
+        if light < 145 or contrast > 40:
             continue
         sides = []
         for sign in (-1, 1):
@@ -137,22 +144,29 @@ def _whiteouts(surface, result):
                 sides.append(np.median(nearby, axis=0))
         if len(sides) != 2:
             continue
-        drop = 1-contrast/max(1., min(c for _, c in sides))
-        gain = light-max(v for v, _ in sides)
-        baseline = min(c for _, c in sides)
-        if drop >= .4 and gain >= 10 and baseline >= 14:
+        baseline = min(s[1] for s in sides)
+        drop = 1-contrast/max(1., baseline)
+        gain = light-max(s[0] for s in sides)
+        texture = min(s[2] for s in sides) if len(values) == 3 else 0.
+        if contrast <= 28 and drop >= .4 and gain >= 10 and baseline >= 14:
             candidates[i] = (drop, gain)
         elif drop >= .42 and gain >= 5 and baseline >= 10 and contrast <= 12:
             # Snow can already be bright. Require persistence for small gains.
             faint.add(i)
             candidates[i] = (drop, gain)
-    for i, (drop, gain) in candidates.items():
+        elif baseline >= 16 and drop >= .16 and gain >= 3 and texture >= 2 and values[2] <= .8*texture:
+            partial[i] = (drop, gain)
+    # Keep weaker evidence separate. Only a full whiteout can affect the speed estimate.
+    for i, (drop, gain) in (candidates | partial).items():
+        if i in partial and i-1 not in partial and i+1 not in partial:
+            continue
         if i in faint and i-1 not in candidates and i+1 not in candidates:
             continue
         slot = result.setdefault(i, {})
         if not isinstance(slot, dict):
             slot = result[i] = dict(flow_per_s=slot)
-        slot.update(contrast_drop=round(float(drop), 3), brightness_gain=round(float(gain), 1))
+        slot["partial_contrast_drop" if i in partial else "contrast_drop"] = round(float(drop), 3)
+        slot["brightness_gain"] = round(float(gain), 1)
 
 
 def _matches(movie, workers):

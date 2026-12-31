@@ -426,7 +426,9 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=
         if blocked[i] or shock[i]:
             row["disrupted"] = True
         if isinstance(bins[i], dict):
-            row.update({k: bins[i][k] for k in ("clearance_rate", "apparent_slope_deg", "contrast_drop", "brightness_gain") if k in bins[i]})
+            row.update({k: bins[i][k] for k in ("clearance_rate", "apparent_slope_deg",
+                                                "contrast_drop", "partial_contrast_drop", "brightness_gain")
+                        if k in bins[i]})
         if swinging[i]:
             row["pole_swing"] = True
         if swing is not None:

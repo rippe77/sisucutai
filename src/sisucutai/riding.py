@@ -212,7 +212,8 @@ def _spray(rows, turns):
     """Require motion evidence near the visual change. Merge neighbouring dips."""
     found = []
     for i, row in enumerate(rows):
-        if "contrast_drop" not in row or row["status"] == "stop" or row.get("pole_swing"):
+        drop = row.get("contrast_drop", row.get("partial_contrast_drop"))
+        if drop is None or row["status"] == "stop" or row.get("pole_swing"):
             continue
         t = row["t_ms"]
         near = [e for e in turns if e["start_ms"]-400 <= t < e["end_ms"]+400]
@@ -224,8 +225,12 @@ def _spray(rows, turns):
             found.append(dict(kind="spray", start_ms=t-STEP//2, score=0.))
         e = found[-1]
         e["end_ms"] = t+STEP//2
-        if row["contrast_drop"] > e["score"]:
-            e.update(peak_ms=t, score=row["contrast_drop"], brightness_gain=row["brightness_gain"])
+        if drop > e["score"]:
+            e.update(peak_ms=t, score=drop, brightness_gain=row["brightness_gain"])
+            if "partial_contrast_drop" in row:
+                e["partial"] = True
+            else:
+                e.pop("partial", None)
     return found
 
 

@@ -97,7 +97,8 @@ def _update_motion(cat, a, samples, mount=None):
     if samples and previous and previous["model"] == "ground":
         from .speed import STEP
         trace = cat.get("speed", str(previous["id"]), [])
-        optical = {r["t_ms"]//STEP: r for r in trace if "flow_per_s" in r or "contrast_drop" in r}
+        optical = {r["t_ms"]//STEP: r for r in trace if "flow_per_s" in r
+                   or "contrast_drop" in r or "partial_contrast_drop" in r}
         scenes = {(e["start_ms"], e["end_ms"]): (e["scene_before_px"], e["scene_after_px"])
                   for e in events(cat, a) if "scene_before_px" in e}
         options = dict(optical=optical, surroundings=lambda h: scenes.get((h["start_ms"], h["end_ms"])))

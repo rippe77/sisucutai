@@ -62,6 +62,8 @@ The last command fills in results for footage imported with an earlier version. 
 | `g_force` | Sustained load, such as a compression, a banked corner or a deep turn. Vibration is averaged out. | `peak_g`, `peak_ms` |
 | `surge` | Strong horizontal acceleration during a launch, braking or a fast corner | `peak_g`, `speed_change_kmh`, `impact_overlap` |
 | `turn` | A change of camera heading supported by lateral motion | `peak_ms`, `direction`, `heading_change_deg`, `imu_kmh`, `imu_error_kmh` |
+| `turn_series` | Three or more alternating turns | `turn_count`, `spray_count`, `peak_ms` of the strongest turn |
+| `spray` | A brief bright veil consistent with snow spray and motion | `peak_ms`, `brightness_gain` |
 | `braking_turn` | Sharp deceleration during a turn, possibly followed by a stop | `peak_ms`, `direction`, `heading_change_deg`, `before_kmh`, `after_kmh`, `speed_delta_kmh`, `stopped_after`, optional `stop_ms` |
 | `action` | The most energetic riding. Large snow clouds often fall here. | `score` |
 | `still` | At least four seconds with a steady camera | length |
@@ -99,7 +101,11 @@ Results belong to the content of the recording, so other projects and edits reus
 & $cut --json speed --project $projectId --visual --asset $firstId --asset $secondId
 ```
 
-Motion version 9 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. It recalculates the trace from the sensors and reuses ground motion and scene measurements from a previous visual pass. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. After partial braking, a short integral from a recent stop can also preserve a steady glide when gravity is stable. A violent spin or shock interrupts integration.
+Motion version 10 saves an estimate every 200 ms on the source clock. For older imports run `moments --update` first. It recalculates the trace from the sensors and reuses ground motion and scene measurements from a previous visual pass. The first command reads the saved trace. A probable stop requires at least 1.6 s of quiet evidence outside jumps and impacts. A recording may start at speed. A push followed by quiet coasting should retain its velocity. After partial braking, a short integral from a recent stop can also preserve a steady glide when gravity is stable. A violent spin or shock interrupts integration.
+
+A single speed report groups the trace into `phases`. The travel state uses different entry and exit speeds to avoid flicker. States include `unknown`, `stationary`, `starting`, `riding`, `turning`, `braking`, `jump`, `impact` and `possible_fall`. These are editing cues derived from the same estimates. They provide no independent confirmation. The braking label currently covers detected braking turns.
+
+With an unknown mount, `mount_estimate` may suggest `helmet`, `chest`, `backpack` or `selfie`. The detector estimates an effective lever from angular acceleration and accelerometer changes across several four-second windows. Arm length, orientation and fit consistency are heuristic. The camera can move on its mount. A null result or hint means insufficient evidence. Confirm visually before setting a mount. Only explicit choices change motion processing.
 
 For a confirmed selfie stick, run `moments --project ID --asset ASSET --update --mount selfie`. This applies to the whole recording by content across projects. Use `--mount unknown` to reset. Do not copy a single uncertain visual guess. Other mounts use the default model. A stick needs a longer unconfirmed stop. Fast swings suppress ground speed and braking evidence, raise uncertainty and cannot establish skier turns. The optional visual refinement keeps the mount. This is separate from editorial tracking overrides.
 
@@ -123,6 +129,10 @@ The 12 s limit applies to integration from each stop. From 6 to 12 s the estimat
 The local fit removes initial velocity and slowly varying tilt error. It estimates the angle between a camera axis and travel as well as a speed. This works best on a fixed mount with several bends. Straight paths, swinging poles and head turns make the result uncertain. `imu_error_kmh` is a heuristic uncertainty scale based on time from a stop, fit residual and available direction changes. It has no guaranteed coverage. The general before/after comparison requires a combined uncertainty of at most half the approach speed. Short local impulses have a separate uncertainty estimate.
 
 Use `delta_1s_kmh` and `delta_3s_kmh` for signed changes of estimated inertial speed over the preceding one or three seconds. Compare uncertainty at both ends. Deltas remain null across gaps. The `turn` detector checks a 1.6 s change of heading against the observed change of velocity. Search for left or right turns with `archive_moments`. Positive angles indicate left turns. The angle describes camera heading and can exceed the rider's actual change of course. Verify direction and timing in the picture.
+
+When the gyro supports a wider arc, `arc_deg` gives its signed angle, `duration_ms` its length in time and `turn_rate_deg_s` the mean absolute turning rate. `heading_change_deg` retains the original peak-window measurement. Inspect `before_kmh` and `after_kmh` with the nearby inertial uncertainties. Effective `radius_m` and `lateral_g` require low uncertainty and compatible measured acceleration. These estimates assume a circular path at roughly constant speed. They cannot establish ski edge angle or exact trajectory.
+
+Use `moments --kind turn_series` for sequences of at least three alternating peaks 0.6 to 6 seconds apart. A stop or disruptive event breaks the sequence. Use `--kind spray` for a possible burst of powder. The optional ground pass measures brightness and contrast on frames already being decoded. A bright veil needs contrast recovery and a nearby turn or lateral movement. Plain snow, glare or a moving camera can fool this check. Spray outside the downward view or lingering on the lens can go undetected. Inspect the picture. Older ground passes require an explicit `speed --refresh-ground` to collect these cues.
 
 Use `--visual` on a full X4 or MAX recording for a local second pass. This renders a temporary stabilised downward preview and checks whether multiple patches of the ground move together. Motion in the image can veto a false stop. For a possible fall with an unclear trend, a wider view can supply relative scene motion (`scene_slowed` or `scene_carried`). The pass saves a new motion run shared across projects. Subsequent requests reuse a current pass. If an earlier pass lacks geometry, `moments --update` reuses the saved flow without generating new images. Use `speed --project ID --asset ASSET --refresh-ground` to explicitly measure the ground again. No cloud model is involved.
 
@@ -150,6 +160,7 @@ Use `gps_free_kmh` to see the estimate even where the camera has GPS. Its `gps_f
 | `visual` | Use `visual_kmh` at the supplied height during sustained ground matches. |
 | `fused` | Combine uncertain inertial speed with a consistent group of nearby ground measurements at the supplied height. |
 | `rts` | Smooth a short uncertain interval with a forward Kalman filter and a backward Rauch–Tung–Striebel pass. |
+| `predicted` | Continue recent visual or fused travel through a weak IMU-only tail or the start of a long gap. |
 | `smoothed` | Continuity filtering changed the chosen estimate. |
 | null | No eligible speed. |
 
@@ -158,6 +169,8 @@ Use `gps_free_kmh` to see the estimate even where the camera has GPS. Its `gps_f
 - The inertial status must be `drift`, `model` or `carried`, with uncertainty of at least 25% of the inertial speed.
 - The search extends up to 3.2 s in each direction and stops at a clock gap, unknown speed, motion below 10 km/h or conflicting evidence. Each visual estimate must agree with the corresponding inertial estimate to within its uncertainty and within 50% of its speed. Continuous ground matches remain eligible at any speed.
 - At least eight measurements must agree within 20% of the local visual median, including one within 1.6 s. The median must also pass the speed agreement check at the current time. Fusion gives the median more weight as inertial uncertainty increases. The 20% allowance and inertial uncertainty are heuristic.
+
+The one-sided prediction requires 2.4 seconds of stable visual or fused travel with at least two direct measurements. It uses a fraction of the inertial speed change. The uncertainty grows with elapsed time and horizontal acceleration. The estimate fades back to inertial speed over the last two seconds of a six-second horizon. A clock break, shock, strong speed change, turn or conflicting measurement interrupts prediction. `forecast_ms` and `forecast_error_kmh` identify these bins even if continuity filtering changes the source to `smoothed`. See [held-out GPS comparisons](GOPRO-MAX.md#test-ground-scale-on-other-recordings) to test whether a different effective height transfers.
 
 The two-sided filter runs only if local fusion leaves an IMU-only hole. For gaps up to four seconds it prefers sustained visual measurements at both ends. In patchy coverage it can also repair the IMU-only part between two seconds of combined evidence, one second on each side with at least two direct ground measurements per side. Both speeds must be at least 12 km/h and agree within 25% of the lower speed. Repaired speeds never serve as anchors. It skips stops, shocks, jumps, sharp turns, clock gaps and conflicting evidence. The fitted speed must stay within the inertial uncertainty. `before_rts_kmh` preserves the earlier estimate and `rts_error_kmh` gives a heuristic uncertainty in km/h.
 

@@ -16,13 +16,14 @@ from . import audio, motion, published, voices
 from .core import ScoutError, encode, require
 from .inventory import file_hash
 
-KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter", "turn", "braking_turn")
+KINDS = ("jump", "impact", "g_force", "surge", "action", "still", "shout", "laughter", "turn", "braking_turn", "turn_series", "spray")
 WORDS = {"jump": "jump", "jumps": "jump", "jumping": "jump", "airborne": "jump",
          "fall": "fall", "falls": "fall", "crash": "fall", "crashes": "fall", "impact": "impact",
          "shout": "shout", "shouting": "shout", "whoop": "shout", "scream": "shout", "yell": "shout",
          "laugh": "laughter", "laughing": "laughter", "laughter": "laughter",
          "braking": "surge", "brake": "surge", "acceleration": "surge", "deceleration": "surge",
          "braking_turn": "braking_turn", "stop_turn": "stop_turn",
+         "turn_series": "turn_series", "spray": "spray", "sprays": "spray",
          "compression": "g_force", "turn": "turn", "turns": "turn", "turning": "turn"}
 WORKERS = 4
 MIN_CUE_GAP_MS = 450
@@ -96,7 +97,7 @@ def _update_motion(cat, a, samples, mount=None):
     if samples and previous and previous["model"] == "ground":
         from .speed import STEP
         trace = cat.get("speed", str(previous["id"]), [])
-        optical = {r["t_ms"]//STEP: r for r in trace if "flow_per_s" in r}
+        optical = {r["t_ms"]//STEP: r for r in trace if "flow_per_s" in r or "contrast_drop" in r}
         scenes = {(e["start_ms"], e["end_ms"]): (e["scene_before_px"], e["scene_after_px"])
                   for e in events(cat, a) if "scene_before_px" in e}
         options = dict(optical=optical, surroundings=lambda h: scenes.get((h["start_ms"], h["end_ms"])))
@@ -275,6 +276,7 @@ def requested(query):
     """Map ordinary search words to detector kinds."""
     words = query.lower().replace("_", " ").replace("-", " ")
     words = re.sub(r"\b(braking|stop)\s+turns?\b", r"\1_turn", words)
+    words = re.sub(r"\bturn series\b", "turn_series", words)
     return sorted({WORDS[w] for w in words.split() if w in WORDS})
 
 

@@ -572,3 +572,41 @@ def test_stop_turn_filter_returns_the_subset_without_duplicating_moments(library
     assert archive.query(cat.cfg, "SELECT stop_ms, local_dv_kmh FROM archive_moments "
                                   "WHERE kind='braking_turn' AND stopped_after AND rapid_braking")["items"] == [
         dict(stop_ms=9100, local_dv_kmh=17.)]
+
+
+def test_speed_validation_never_trains_on_target_or_writes_results(library, monkeypatch):
+    from sisucutai import speed
+    cat, a = library
+    inv = cat.get("manifest", "p")
+    inv["assets"]["x4-b"] = dict(a, asset_id="x4-b", sha256="C")
+    cat.put("manifest", "p", inv)
+    for aid in ("x4-a", "x4-b"):
+        rows = [dict(t_ms=100+200*i, status="model", phase="turning", imu_kmh=32., imu_error_kmh=18.,
+                     flow_per_s=10., flow_supported=True) for i in range(50)]
+        moments.save(cat, inv["assets"][aid], "motion", "test", [], series=rows, mount="helmet")
+    monkeypatch.setattr(archive, "install_views", lambda db: None)
+    cat.db.execute("CREATE TEMP TABLE archive_gps(project,asset_id,t_ms,speed_kmh,dop)")
+    cat.db.executemany("INSERT INTO archive_gps VALUES('p',?,?,?,1)",
+                       [(aid, row["t_ms"], v) for aid, v in (("x4-a", 36.), ("x4-b", 43.2)) for row in rows])
+    args = cli.parser().parse_args(["speed", "--project", "p", "--asset", "x4-a", "--asset", "x4-b",
+                                    "--height-m", "1.5", "--calibrate"])
+    a_check, b_check = [x["gps_calibration"] for x in cli.dispatch(cat, args)["recordings"]]
+    assert a_check["effective_height_m"] == 1.2 and b_check["effective_height_m"] == 1.
+    assert a_check["groups"]["phase_turning"]["calibrated_mae_kmh"] == 7.2
+    assert speed.report(cat, "p", "x4-a", height=1.5)["items"][0]["gps_free_kmh"] == 54.
+    with pytest.raises(ScoutError):
+        speed.batch(cat, "p", ["x4-a", "x4-a"], height=1., calibrate=True)
+
+
+def test_turn_series_and_spray_search_with_phase_context(library):
+    cat, a = library
+    events = [dict(kind="turn_series", start_ms=800, end_ms=8000, score=4., turn_count=3, spray_count=1),
+              dict(kind="spray", start_ms=2900, end_ms=3100, score=.6, brightness_gain=25.)]
+    rows = [dict(t_ms=3000, status="model", phase="turning", imu_kmh=18., contrast_drop=.6)]
+    moments.save(cat, a, "motion", "synthetic", events, model="ground", series=rows)
+    args = cli.parser().parse_args(["moments", "--project", "p", "--kind", "turn_series", "--kind", "spray"])
+    assert cli.dispatch(cat, args)["counts"] == {"turn_series": 1, "spray": 1}
+    query = ("SELECT turn_count, spray_count, phase FROM archive_moments m "
+             "JOIN archive_speed s USING (project,asset_id,run_id) WHERE m.kind='turn_series' "
+             "AND s.t_ms BETWEEN m.start_ms AND m.end_ms AND s.contrast_drop > .4")
+    assert archive.query(cat.cfg, query)["items"] == [dict(turn_count=3, spray_count=1, phase="turning")]

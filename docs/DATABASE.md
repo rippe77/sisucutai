@@ -41,8 +41,8 @@ Source intervals use integer milliseconds from the start of the recording, inclu
 | `archive_camera_clips` | All source columns plus `camera_id, camera_label, camera_source, detected_id, camera_model, camera_time, created, camera_day, clock_time, clock_basis, offset_ms, origin_ms`. One row per membership. Unknown IDs and clocks stay NULL. Compare origins only within a common clock basis. |
 | `archive_multicam` | `project, asset_a, asset_b, camera_a, camera_b, status, method, score, clock_lag_ms, lag_ms, offset_a_ms, offset_b_ms, a_start_ms, a_end_ms, b_start_ms, b_end_ms, overlap_ms`. One unordered pair per project. Includes rejected and inactive links. See [angle lookup and clock correction](MULTICAM.md). |
 | `archive_recordings` | `sha256, project, asset_id, kind, duration_ms, creation_time, camera_time, time_source, camera_model, width, height, frame_rate, has_audio, has_gps, latitude, longitude, altitude_m, location_source`. One row per original. |
-| `archive_moments` | `project, asset_id, sha256, kind, start_ms, end_ms, score, air_s, landing_g, peak_g, tumble, pitch_hz, model_score, details, detector, version, run_id, published, peak_ms, tilt_deg, fall_candidate, landing_ms, landing_supported, near_fall, speech_overlap, jump_supported, fall_support, speed_trend, speed_delta_kmh, direction, heading_change_deg, fall_ms, down_pose_ms, pose_return_ms, travel_after_ms, launch_load_m_s, landing_load_m_s, local_dv_kmh, local_dv_error_kmh, local_dv_ms, rapid_braking, stopped_after, stop_ms`. The latest detector run covering each source range. Identical hits collapse across projects. Compare scores within one kind. `details` contains other measurements and evidence as JSON. |
-| `archive_speed` | `project, asset_id, sha256, run_id, version, input, t_ms, imu_kmh, status, flow_per_s, imu_error_kmh, delta_1s_kmh, delta_3s_kmh, heading_change_deg, flow_supported, clearance_rate, height_ratio, heave_m, lift_supported, height_uncertain, apparent_slope_deg`. One row per full 200 ms bin of the latest motion trace within a project range. The timestamp is the bin centre. Optional ground flow uses camera heights per second. `flow_supported` marks sustained coverage. Height-dependent speed is calculated on request. See [speed and stops](../EDITING-TOOLS.md#speed-and-stops). |
+| `archive_moments` | `project, asset_id, sha256, kind, start_ms, end_ms, score, air_s, landing_g, peak_g, tumble, pitch_hz, model_score, details, detector, version, run_id, published, peak_ms, tilt_deg, fall_candidate, landing_ms, landing_supported, near_fall, speech_overlap, jump_supported, fall_support, speed_trend, speed_delta_kmh, direction, heading_change_deg, fall_ms, down_pose_ms, pose_return_ms, travel_after_ms, launch_load_m_s, landing_load_m_s, local_dv_kmh, local_dv_error_kmh, local_dv_ms, rapid_braking, stopped_after, stop_ms, duration_ms, arc_deg, turn_rate_deg_s, before_kmh, after_kmh, radius_m, lateral_g, turn_count, spray_candidate, spray_count, brightness_gain`. The latest detector run covering each source range. Identical hits collapse across projects. Compare scores within one kind. `details` contains other measurements and evidence as JSON. |
+| `archive_speed` | `project, asset_id, sha256, run_id, version, input, t_ms, imu_kmh, status, flow_per_s, imu_error_kmh, delta_1s_kmh, delta_3s_kmh, heading_change_deg, flow_supported, clearance_rate, height_ratio, heave_m, lift_supported, height_uncertain, apparent_slope_deg, phase, horizontal_g, contrast_drop, brightness_gain`. One row per full 200 ms bin of the latest motion trace within a project range. The timestamp is the bin centre. Optional ground flow uses camera heights per second. `flow_supported` marks sustained coverage. Height-dependent speed is calculated on request. See [speed and stops](../EDITING-TOOLS.md#speed-and-stops). |
 | `archive_observations` | `project, asset_id, sha256, time_ms, activity, mount, setting, subject, cue, tags, view, value, confidence, spray, depth, analysis, published`. One sample per source time and analysis mode (adaptive, legacy, dense or pilot). Tags are a JSON array. Adaptive observations include saved corrections. |
 | `archive_speech` | `project, asset_id, sha256, start_ms, end_ms, kind, text, language, confidence, published`. Cached speech (`speech`) and sound labels (`events`). Missing analysis can mean no rows. |
 | `archive_published` | `project, edit, revision, title, date, shot_id, asset_id, sha256, start_ms, end_ms, source_project`. One source interval per published shot. `project` owns the edit. |
@@ -100,6 +100,16 @@ FROM archive_moments m JOIN speeds s USING (project, asset_id, run_id)
 WHERE m.kind='turn' AND m.direction='right' AND s.t_ms=m.peak_ms
 ORDER BY abs(m.heading_change_deg) DESC;
 ```
+
+### Find alternating bends and likely powder bursts
+
+```sql
+SELECT project, asset_id, start_ms, end_ms, turn_count, spray_count
+FROM archive_moments WHERE kind='turn_series' AND turn_count >= 4
+ORDER BY turn_count DESC;
+```
+
+Search for `kind='spray'` to include bursts outside a turn. In `archive_speed`, filter on `phase='braking'` or `phase='possible_fall'` to inspect nearby 200 ms estimates. The raw `contrast_drop` and `brightness_gain` fields mark visual candidates before motion checks. Older traces lack these fields.
 
 ### Find sharp braking turns
 

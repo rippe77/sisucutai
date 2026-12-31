@@ -116,7 +116,33 @@ def _workers():
 
 
 def _pair(a, b):
-    return displacement(cv2.cvtColor(a, cv2.COLOR_BGR2GRAY), cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), details=True)
+    gray = cv2.cvtColor(a, cv2.COLOR_BGR2GRAY)
+    match = displacement(gray, cv2.cvtColor(b, cv2.COLOR_BGR2GRAY), details=True)
+    small = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA)
+    return dict(match=match, surface=(float(small.mean()), float(small.std())))
+
+
+def _whiteouts(surface, result):
+    """Mark a transient bright veil with textured ground on both sides."""
+    stats = {i: np.median(pairs, axis=0) for i, pairs in surface.items()}
+    for i, (light, contrast) in stats.items():
+        if light < 145 or contrast > 28:
+            continue
+        sides = []
+        for sign in (-1, 1):
+            nearby = [stats[i+sign*d] for d in range(2, 8) if i+sign*d in stats]
+            if len(nearby) >= 3:
+                sides.append(np.median(nearby, axis=0))
+        if len(sides) != 2:
+            continue
+        drop = 1-contrast/max(1., min(c for _, c in sides))
+        gain = light-max(v for v, _ in sides)
+        if drop < .4 or gain < 10 or min(c for _, c in sides) < 14:
+            continue
+        slot = result.setdefault(i, {})
+        if not isinstance(slot, dict):
+            slot = result[i] = dict(flow_per_s=slot)
+        slot.update(contrast_drop=round(float(drop), 3), brightness_gain=round(float(gain), 1))
 
 
 def _matches(movie, workers):
@@ -149,7 +175,7 @@ def _matches(movie, workers):
 def measure(path):
     """Track adjacent frames at their native cadence. Return camera heights per second."""
     movie = cv2.VideoCapture(str(path))
-    samples, geometry = defaultdict(list), defaultdict(list)
+    samples, geometry, surface = defaultdict(list), defaultdict(list), defaultdict(list)
     threads = cv2.getNumThreads()
     try:
         # Keep each small OpenCV operation single-threaded inside the pair pool.
@@ -157,8 +183,11 @@ def measure(path):
         fps = movie.get(cv2.CAP_PROP_FPS)
         require(movie.isOpened() and fps > 0, "Cannot read the stabilised ground preview.")
         for index, pixels in _matches(movie, _workers()):
+            slot = int((index-.5)*1000/fps/speed.STEP)
+            if isinstance(pixels, dict):
+                surface[slot].append(pixels["surface"])
+                pixels = pixels["match"]
             if pixels is not None:
-                slot = int((index-.5)*1000/fps/speed.STEP)
                 if isinstance(pixels, tuple):
                     pixels, fit = pixels
                     if fit is not None:
@@ -180,6 +209,7 @@ def measure(path):
                 rate, slope = np.median(pairs, axis=0)
                 result[i] = dict(flow_per_s=result[i], clearance_rate=round(float(rate), 4),
                                  apparent_slope_deg=round(float(slope), 1))
+    _whiteouts(surface, result)
     return result
 
 

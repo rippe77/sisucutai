@@ -8,7 +8,7 @@ from .core import ScoutError, require
 
 STEP = 200
 G = 9.80665
-SETTINGS = dict(gap_ms=4000, speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
+SETTINGS = dict(gap_ms=4000, forecast_ms=6000, speed_step_ms=STEP, stop_rms_g=.07, stop_rad_s=.25, stop_ms=1600, stop_step_g=.09,
                 bias_pair_ms=3000, max_bias_deg_s=2., coast_kmh=6., max_drift_ms=12000,
                 reliable_ms=6000, flow_stop=.18, flow_support_ms=1600, turn_min_deg=15)
 
@@ -273,7 +273,7 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
     # A violent spin or a shock can corrupt the attitude estimate. Restart on the other side.
     shock = (rms > 4) | (rate > 6)
     bins = [(optical or {}).get(int(x//STEP)) for x in t]
-    flow = np.array([v["flow_per_s"] if isinstance(v, dict) else v if v is not None else np.nan
+    flow = np.array([v.get("flow_per_s", np.nan) if isinstance(v, dict) else v if v is not None else np.nan
                      for v in bins], dtype=float)
     # A moving hand or pole can match across several adjacent frame pairs.
     # Keep every measurement for inspection, but require sustained coverage
@@ -353,7 +353,7 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
         if blocked[i] or shock[i]:
             row["disrupted"] = True
         if isinstance(bins[i], dict):
-            row.update({k: bins[i][k] for k in ("clearance_rate", "apparent_slope_deg") if k in bins[i]})
+            row.update({k: bins[i][k] for k in ("clearance_rate", "apparent_slope_deg", "contrast_drop", "brightness_gain") if k in bins[i]})
         if swing[i]:
             row["pole_swing"] = True
         if np.isfinite(f):
@@ -605,6 +605,52 @@ def _repair(rows, estimates, window, i, j, left, right):
         estimates[k] = (round(v, 1), "rts")
 
 
+def _forecast(rows, estimates):
+    """Continue a stable ground speed briefly through weak inertial estimates."""
+    from .motion import runs
+
+    def unsafe(row):
+        return (row.get("disrupted") or row.get("pole_swing") or row.get("height_uncertain")
+                or row.get("heading_change_deg") or row.get("phase") in ("braking", "starting", "turning")
+                or row["status"] == "stop" or abs(row.get("delta_1s_kmh", 0)) > 8)
+
+    for i, j in runs(np.array([src == "imu" for _, src in estimates])):
+        if i < 12 or j-i < 2 or (j < len(rows) and (j-i)*STEP <= SETTINGS["forecast_ms"]):
+            continue
+        anchor = rows[i-12:i]
+        recent = [v for v, src in estimates[i-12:i] if src in ("visual", "fused")]
+        if len(recent) != 12 or any(map(unsafe, anchor)):
+            continue
+        centre = median(recent)
+        direct = [r["visual_kmh"] for r in anchor if "visual_kmh" in r]
+        if (centre < 12 or max(recent)-min(recent) > .2*centre or len(direct) < 2
+                or any(abs(v-centre) > .2*centre for v in direct)
+                or any(b["t_ms"]-a["t_ms"] != STEP for a, b in zip(anchor, anchor[1:]))):
+            continue
+        base = anchor[-1]["imu_kmh"]
+        if base is None or abs(base-centre) > .35*centre:
+            continue
+        uncertainty = max(3., .12*centre, max(abs(v-centre) for v in direct))
+        for k in range(i, min(j, i+SETTINGS["forecast_ms"]//STEP)):
+            row = rows[k]
+            age = (k-i+1)*STEP
+            imu = row["imu_kmh"]
+            if (unsafe(row) or row["status"] not in ("model", "drift", "carried")
+                    or row["t_ms"]-rows[k-1]["t_ms"] != STEP or abs(imu-base) > .4*centre
+                    or abs(row.get("visual_kmh", centre)-centre) > .3*centre):
+                break
+            # Shrink uncertain changes, then taper back to the IMU as the anchor ages.
+            uncertainty += .35 + .5*min(1., row.get("horizontal_g", 0.))
+            if (row.get("imu_error_kmh") or 0) <= uncertainty:
+                break
+            weight = min(1., (SETTINGS["forecast_ms"]-age)/2000)
+            if weight <= 0:
+                break
+            value = centre+.3*(imu-base)
+            row.update(forecast_ms=age, forecast_error_kmh=round(uncertainty, 1))
+            estimates[k] = (round(imu+weight*(value-imu), 1), "predicted")
+
+
 def _continuous(rows, estimates):
     """Limit unsupported jumps in ground estimates, preserving the raw measurements.
 
@@ -614,7 +660,7 @@ def _continuous(rows, estimates):
     """
     from .motion import runs
     values = [v for v, _ in estimates]
-    for lo, hi in runs(np.array([src in ("visual", "fused", "rts") for _, src in estimates])):
+    for lo, hi in runs(np.array([src in ("visual", "fused", "rts", "predicted") for _, src in estimates])):
         # A single bad correspondence can spoil even a long textured run.
         for i in range(lo+1, hi-1):
             w = min(2, i-lo, hi-1-i)
@@ -641,11 +687,13 @@ def compare(rows, fixes, height=None, *, span=None):
     for t, kmh in fixes:
         gps[(t-origin)//STEP].append(kmh)
     for row in rows:
-        for key in ("visual_kmh", "height_m", "rts_error_kmh", "before_rts_kmh"):
+        for key in ("visual_kmh", "height_m", "rts_error_kmh", "before_rts_kmh",
+                    "forecast_ms", "forecast_error_kmh"):
             row.pop(key, None)
     estimates = [_gps_free(rows, i, height) for i in range(len(rows))]
     if height is not None:
         _bridge(rows, estimates)
+        _forecast(rows, estimates)
     continuous = _continuous(rows, estimates) if height is not None else estimates
     for i, row in enumerate(rows):
         if span is not None and not span[0] <= row["t_ms"] < span[1]:
@@ -722,10 +770,57 @@ def report(cat, project, asset, visual=False, height=None, refresh=False, *, hei
     return _trace(cat, project, a, height, height_at)
 
 
-def batch(cat, project, ids, visual=False, height=None, refresh=False):
+def _training_scale(target, recordings, assets):
+    """Leave out the whole target content, including aliases and trims."""
+    mount = target["mount"]
+    asset = assets[target["asset_id"]]
+    if mount == "unknown":
+        return None
+    scales = {}
+    for other in recordings:
+        a = assets[other["asset_id"]]
+        check = other["gps_scale_check"]
+        if (a["sha256"] != asset["sha256"] and a["kind"] == asset["kind"] and other["mount"] == mount
+                and check and .2 <= check["median_m"] <= 10
+                and check["p90_m"]-check["p10_m"] <= .6*check["median_m"]):
+            scales.setdefault(a["sha256"], check["median_m"])
+    return (len(scales), round(median(scales.values()), 3)) if scales else None
+
+
+def _validate_scale(series, scale):
+    """Score paired bins only. Never supply validation GPS to the predictor."""
+    reference = {r["t_ms"]: (r["gps_kmh"], r["gps_free_kmh"]) for r in series
+                 if "gps_kmh" in r and r.get("gps_free_kmh") is not None}
+    trial = [r.copy() for r in series]
+    compare(trial, [], scale)
+    groups = defaultdict(list)
+    for r in trial:
+        if r["t_ms"] not in reference or r["gps_free_kmh"] is None:
+            continue
+        gps, before = reference[r["t_ms"]]
+        bucket = "under_10" if gps < 10 else "10_to_30" if gps < 30 else "30_plus"
+        labels = ["all", bucket, "phase_"+r.get("phase", "unknown")]
+        if r.get("contrast_drop"):
+            labels.append("spray_cue")
+        if "forecast_ms" in r:
+            labels.append("forecast")
+        for key in labels:
+            groups[key].append((abs(before-gps), abs(r["gps_free_kmh"]-gps)))
+    result = {}
+    for key, pairs in groups.items():
+        before, after = np.mean(pairs, axis=0)
+        result[key] = dict(samples=len(pairs), baseline_mae_kmh=round(float(before), 2),
+                           calibrated_mae_kmh=round(float(after), 2))
+    return result
+
+
+def batch(cat, project, ids, visual=False, height=None, refresh=False, *, calibrate=False):
     """Keep full traces in the catalogue. Process only explicitly requested recordings."""
     from . import ground
     assets = _assets(cat, project, ids, height)
+    if calibrate:
+        require(height is not None and len({a["sha256"] for a in assets}) >= 2,
+                "Use --calibrate with --height-m and at least two distinct recordings.")
     errors = {}
     def reason(exc):
         return str(exc) if isinstance(exc, ScoutError) else type(exc).__name__
@@ -761,11 +856,27 @@ def batch(cat, project, ids, visual=False, height=None, refresh=False):
             recordings.append(trace)
         except (ScoutError, OSError) as exc:
             failed.append(dict(asset_id=aid, reason=reason(exc)))
+    if calibrate:
+        by_id = {a["asset_id"]: a for a in assets}
+        for target in recordings:
+            comparison = target["gps_comparison"]
+            if not (comparison.get("gps_free") and comparison.get("visual")):
+                target["gps_calibration"] = dict(skipped="No overlapping GPS and ground measurements.")
+                continue
+            training = _training_scale(target, recordings, by_id)
+            if training is None:
+                target["gps_calibration"] = dict(skipped="Need another stable ground scale with the same "
+                                                         "camera type and confirmed mount.")
+                continue
+            count, scale = training
+            report = _trace(cat, project, by_id[target["asset_id"]], height, validation_scale=scale)
+            target["gps_calibration"] = dict(training_recordings=count, effective_height_m=scale,
+                                             groups=report["validation"])
     return dict(recordings=recordings, failed=failed)
 
 
-def _trace(cat, project, a, height, height_at=None):
-    from . import archive, moments
+def _trace(cat, project, a, height, height_at=None, *, validation_scale=None):
+    from . import archive, moments, riding
     asset = a["asset_id"]
     run = moments.latest(cat, a, "motion")
     require(run and moments.current(cat, a, "motion"), "Run moments --update for this recording first.")
@@ -787,7 +898,10 @@ def _trace(cat, project, a, height, height_at=None):
         times = [r["t_ms"] for r in series]
         scale = dict(zip(times, np.interp(times, np.array(seconds)*1000, metres).tolist()))
     comparison = compare(series, fixes, scale, span=(lo, hi))
+    if validation_scale is not None:
+        return dict(validation=_validate_scale(series, validation_scale))
     return dict(asset_id=asset, run=run["id"], input=run["input"], mount=moments.motion_mount(run), step_ms=STEP, height_m=height,
+                mount_estimate=series[0].get("mount_estimate"), phases=riding.intervals(rows, lo, hi),
                 status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
                 height_at=height_at, gps_scale_check=_scale_check(rows),
                 note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "

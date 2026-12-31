@@ -132,6 +132,8 @@ def parser():
                              help="Recording ID. Repeat for batch summaries and overlapping visual scans")
             sub.add_argument("--visual", action="store_true",
                              help="Measure ground motion locally and refine the recording's motion results")
+            sub.add_argument("--calibrate", action="store_true",
+                             help="Evaluate ground scale on held-out recordings with GPS and confirmed mounts")
             sub.add_argument("--refresh-ground", action="store_true",
                              help="Recompute ground motion including clearance on the specified recordings")
             heights = sub.add_mutually_exclusive_group()
@@ -289,10 +291,12 @@ def dispatch(cat, args):
     if cmd == "speed":
         from . import speed
         if len(args.asset) == 1:
+            require(not args.calibrate, "Use --calibrate with at least two different recordings.")
             return speed.report(cat, p, args.asset[0], args.visual, args.height_m, args.refresh_ground,
                                 height_at=args.height_at)
         require(not args.height_at, "Use --height-at with one recording at a time.")
-        return speed.batch(cat, p, args.asset, args.visual, args.height_m, args.refresh_ground)
+        return speed.batch(cat, p, args.asset, args.visual, args.height_m, args.refresh_ground,
+                           calibrate=args.calibrate)
     if cmd == "music":
         from . import music
         grid = music.analyze(cat, args.track, args.bpm, args.beats_per_bar, args.first_downbeat)

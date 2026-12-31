@@ -10,10 +10,10 @@ import struct
 
 import numpy as np
 
-from . import gpmf, maneuvers, speed
+from . import gpmf, maneuvers, riding, speed
 from .core import require
 
-VERSION = "9"
+VERSION = "10"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
                 drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,
@@ -664,6 +664,7 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]
     if world is not None and not pole:
         events.extend(maneuvers.braking_turns(series, world, levelled, air+hits))
+    riding.describe(s, series, events, world, levelled, mount)
     for event in events:
         event["end_ms"] = min(event["end_ms"], round(s.t[-1])+1)
     return sorted(events, key=lambda e: (e["start_ms"], e["kind"])), series

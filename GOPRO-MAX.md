@@ -60,6 +60,22 @@ Re-index an older library to import the embedded GPS track. For an inertial base
 
 Replace 1.8 with the estimated camera height in metres. Check both JSON replies for `ok`. Match samples by `t_ms` and compare the first trace's `imu_kmh`, the second trace's `visual_kmh` and its `gps_free_kmh` with `gps_kmh` on the same bins. The second trace's inertial speed already includes visual stop checks. Leave missing measurements out and report how many bins remain. Using `speed_kmh` as a prediction would compare GPS with itself. See [speed and stops](EDITING-TOOLS.md#speed-and-stops).
 
+### Test ground scale on other recordings
+
+Choose at least two separate runs with the same camera type, confirmed mount and similar height. Prefer different descents. Check any provisional mount hint before setting the mount. For a helmet, replace the example height with an independent estimate.
+
+```powershell
+& $cut --json moments --project $project --asset $firstId --update --mount helmet
+& $cut --json moments --project $project --asset $secondId --update --mount helmet
+& $cut --json speed --project $project --asset $firstId --asset $secondId --visual --height-m 1.8 --calibrate
+```
+
+Add more `--asset` options for additional recordings. To reuse existing ground measurements, omit `--visual`. To investigate spray with an old ground pass, use `--refresh-ground` explicitly. Check `failed` and each recording's `gps_calibration`. For each held-out recording the report takes the median of other recordings' effective scales. It excludes all trims and aliases of the target content. Each training file needs at least five seconds of reliable overlap and a stable scale. A different file can still show the same descent, so choose the inputs carefully.
+
+Compare `baseline_mae_kmh` and `calibrated_mae_kmh` on paired samples, including speed bands and travel phases. Smaller is better. Check sample counts and results on individual runs. The report never applies the fitted height to saved traces or camera settings. Slope, posture and moving poles can make a transferred scale worse.
+
+For field feedback, include counts, mean errors, mount and approximate timestamps for correct, missed or false turns, stops, jumps, falls and spray. Check predicted sections during a loss of ground texture. Keep exact locations, source paths and original media private.
+
 ## Choose a stitched recording
 
 Use a stitched, upright, monoscopic **2:1 MP4** that covers the entire sphere in equirectangular projection. The catalogue calls it `equirect`. A 2:1 frame size alone cannot identify a sphere. A flat export has already discarded the other directions. In [Insta360 Studio](https://onlinemanual.insta360.com/studio/en-us/operation-guide/file-management/instructions-for-vr-panoramic-video-editing-and-export), choose **2:1 (360° Panorama)** on the Project page and export an SDR MP4. Apply stitching and any desired stabilisation before export.

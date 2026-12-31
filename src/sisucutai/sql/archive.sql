@@ -168,7 +168,13 @@ SELECT project,asset_id,sha256,kind,start_ms,end_ms,score,
        details ->> 'launch_load_m_s' launch_load_m_s, details ->> 'landing_load_m_s' landing_load_m_s,
        details ->> 'local_dv_kmh' local_dv_kmh, details ->> 'local_dv_error_kmh' local_dv_error_kmh,
        details ->> 'local_dv_ms' local_dv_ms, details ->> 'rapid_braking' rapid_braking,
-       details ->> 'stopped_after' stopped_after, details ->> 'stop_ms' stop_ms
+       details ->> 'stopped_after' stopped_after, details ->> 'stop_ms' stop_ms,
+       details ->> 'duration_ms' duration_ms, details ->> 'arc_deg' arc_deg,
+       details ->> 'turn_rate_deg_s' turn_rate_deg_s, details ->> 'before_kmh' before_kmh,
+       details ->> 'after_kmh' after_kmh, details ->> 'radius_m' radius_m,
+       details ->> 'lateral_g' lateral_g, details ->> 'turn_count' turn_count,
+       details ->> 'spray_candidate' spray_candidate, details ->> 'spray_count' spray_count,
+       details ->> 'brightness_gain' brightness_gain
 FROM candidates WHERE rn=1;
 
 -- Each trace belongs to one motion run. Project ranges share the original clock.
@@ -181,7 +187,9 @@ SELECT s.project,s.asset_id,s.sha256,d.id run_id,d.version,d.input,
        v.value ->> 'flow_supported' flow_supported, v.value ->> 'clearance_rate' clearance_rate,
        v.value ->> 'height_ratio' height_ratio, v.value ->> 'heave_m' heave_m,
        v.value ->> 'lift_supported' lift_supported, v.value ->> 'height_uncertain' height_uncertain,
-       v.value ->> 'apparent_slope_deg' apparent_slope_deg
+       v.value ->> 'apparent_slope_deg' apparent_slope_deg,
+       v.value ->> 'phase' phase, v.value ->> 'horizontal_g' horizontal_g,
+       v.value ->> 'contrast_drop' contrast_drop, v.value ->> 'brightness_gain' brightness_gain
 FROM archive_sources s JOIN detections d ON d.id=(
     SELECT max(r.id) FROM detections r WHERE r.content=s.sha256 AND r.detector='motion'
     AND r.start_ms<=s.start_ms AND r.end_ms>=s.end_ms)

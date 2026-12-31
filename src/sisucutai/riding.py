@@ -146,6 +146,12 @@ def _curve_fit(yaw, xy, i, j):
     return v, quality
 
 
+def _turn_break(row):
+    # A rejected flight can retain a validated heading. Keep the disruption
+    # for speed, radius and stop estimates, which need reliable translation.
+    return row["status"] == "stop" or (row.get("disrupted") and not row.get("heading_restored"))
+
+
 def _arcs(rows, turns, world, xy):
     """Extend supported peaks only while gyro direction agrees."""
     yaw = _yaw(world)
@@ -155,7 +161,7 @@ def _arcs(rows, turns, world, xy):
         sign = 1 if e["direction"] == "left" else -1
 
         def valid(i):
-            return yaw[i]*sign > .65 and not rows[i].get("disrupted") and rows[i]["status"] != "stop"
+            return yaw[i]*sign > .65 and not _turn_break(rows[i])
 
         i = j = k
         if not valid(k):
@@ -178,6 +184,8 @@ def _arcs(rows, turns, world, xy):
         if "before_kmh" in e and "after_kmh" in e:
             e["speed_delta_kmh"] = round(e["after_kmh"]-e["before_kmh"], 1)
         span = rows[i:j+1]
+        if any(r.get("disrupted") for r in span):
+            continue
         if all(r["imu_kmh"] and r["imu_kmh"] >= max(6, 4*r["imu_error_kmh"]) for r in span):
             v = median(r["imu_kmh"] for r in span)/3.6
             source = "trace"
@@ -228,7 +236,7 @@ def _sequences(rows, turns):
             prev = groups[-1][-1]
             a, b = ((e["peak_ms"]-rows[0]["t_ms"])//STEP for e in (prev, turn))
             if (turn["direction"] != prev["direction"] and 600 <= (b-a)*STEP <= 6000
-                    and not any(r["status"] == "stop" or r.get("disrupted") or r["phase"] == "possible_fall"
+                    and not any(_turn_break(r) or r["phase"] == "possible_fall"
                                 for r in rows[a:b+1])):
                 groups[-1].append(turn)
                 continue

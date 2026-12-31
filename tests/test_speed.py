@@ -159,12 +159,20 @@ def test_unloading_during_a_turn_only_masks_heading_for_a_supported_jump(landing
     if supported:
         assert "heading_change_deg" not in peak
         assert peak["phase"] == "jump"
+        assert not peak.get("heading_restored")
+        assert not any(e["kind"] == "turn_series" and e["start_ms"] < 9500 < e["end_ms"]
+                       for e in events)
     else:
         # A hole in the middle of this fit used to split one turn into two.
         turns = [e for e in events if e["kind"] == "turn" and 8000 < e["peak_ms"] < 11000]
         assert [(e["peak_ms"], e["direction"]) for e in turns] == [(9500, "left")]
         assert peak["phase"] == "turning"
         assert peak["heading_change_deg"] > 15
+        assert peak["heading_restored"]
+        assert turns[0]["arc_deg"] == pytest.approx(60, abs=4)
+        assert "radius_m" not in turns[0]
+        chain, = [e for e in events if e["kind"] == "turn_series"]
+        assert chain["turn_count"] == 5
 
 
 def test_overlapping_impact_or_supported_flight_keeps_heading_masked():
@@ -175,6 +183,7 @@ def test_overlapping_impact_or_supported_flight_keeps_heading_masked():
     speed.resolve_headings(rows, {i: 20. for i in [8, 1, 5, 6, 4]}, [weak, flight], [hit])
     assert [r["t_ms"] for r in rows if "heading_change_deg" in r] == [1100, 1300]
     assert all(r["disrupted"] for r in rows)
+    assert [r["t_ms"] for r in rows if r.get("heading_restored")] == [1100, 1300]
 
 
 def test_recovery_and_speed_influence_jump_classification():

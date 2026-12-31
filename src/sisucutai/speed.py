@@ -316,6 +316,7 @@ def resolve_headings(series, pending, air, hits):
     for (i, angle), masked in zip(pending.items(), blocked):
         if not masked:
             series[i]["heading_change_deg"] = angle
+            series[i]["heading_restored"] = True
 
 
 def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=None, pending_headings=None):

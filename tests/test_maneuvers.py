@@ -137,3 +137,19 @@ def test_stable_or_resumed_ground_motion_separates_a_later_stop(flow):
             row["flow_per_s"] = value
     rows.append(dict(t_ms=1100, status="stop", imu_kmh=0.))
     assert maneuvers._stop_after(rows, 0, 7., []) is None
+
+
+@pytest.mark.parametrize("dip", [.8, None])
+def test_renewed_motion_after_a_sliding_exception_breaks_the_link(dip):
+    # Three declining bins already used the sliding exception. Two more
+    # moving bins after losing that trend must not start a fresh grace period.
+    flow = [1.4, 1.2, 1.05, dip, 1.6, 2., .8, .4, .1]
+    rows = [dict(t_ms=100+200*i, imu_kmh=v, status="short")
+            for i, v in enumerate([.2, .0, .2, .1, 1., 1.7, 1.3, .4, .0])]
+    for row, value in zip(rows, flow):
+        if value is not None:
+            row["flow_per_s"] = value
+    rows[-1]["status"] = "stop"
+    assert maneuvers._stop_after(rows, 0, .2, []) is None
+    # The original allowance for a short isolated optical spike still applies.
+    assert maneuvers._stop_after(rows, 3, .1, []) == 1700

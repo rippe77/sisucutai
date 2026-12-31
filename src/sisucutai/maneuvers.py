@@ -102,6 +102,7 @@ def _stop_after(rows, j, slowest, events):
     follow = SETTINGS["stop_follow_ms"]
     limit = (follow+speed.SETTINGS["stop_ms"])//speed.STEP
     moving = near_rest = 0
+    sliding = False
     slowing = True
     previous_flow = None
     for offset, r in enumerate(rows[j:j+limit+1]):
@@ -122,7 +123,13 @@ def _stop_after(rows, j, slowest, events):
                    and (previous_flow is None or flow < previous_flow))
         previous_flow = flow
         moving = moving+1 if slowest < 6 and flow >= 1. else 0
-        if moving >= 3 and (not slowing or flow > .8*rows[j+offset-2]["flow_per_s"]):
+        if moving >= 3:
+            if not slowing or flow > .8*rows[j+offset-2]["flow_per_s"]:
+                break
+            sliding = True
+        elif sliding and moving:
+            # Motion has returned after a dip or missing measurement. Do
+            # not grant a second three-bin grace period on the same slide.
             break
         if r["status"] == "stop":
             return r["t_ms"]

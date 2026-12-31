@@ -13,7 +13,7 @@ import numpy as np
 from . import gpmf, maneuvers, riding, speed
 from .core import require
 
-VERSION = "11"
+VERSION = "12"
 # Saved with every result. Change the version or a threshold and the next import computes a new result.
 SETTINGS = dict(recovery_ms=30000, adaptive_quiet_g=.16, adaptive_quiet_rad_s=.55, aftermath_ms=4500,
                 drop_tilt_deg=50, soft_approach_kmh=10, free_fall_g=.5, min_air_ms=180,
@@ -650,8 +650,13 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     hits = impacts(s, load, rows, forces_found)
     air = jumps(s, load)
     pole = mount == "selfie"
-    world = speed._world(s) if len(s.t) >= speed.STEP else None
-    series = speed.estimate(s, load, air, hits, optical, pole=pole, world=world)
+    estimate, lever = None, None
+    if mount in ("unknown", "selfie", "helmet", "backpack"):
+        estimate, lever = riding.mount_model(s)
+    world, swing = speed.kinematics(s, lever) if len(s.t) >= speed.STEP else (None, None)
+    series = speed.estimate(s, load, air, hits, optical, pole=pole, world=world, swing=swing)
+    if lever is not None:
+        series[0]["lever_model"] = dict(arm_m=np.round(lever.arm, 4).tolist(), fit=round(lever.fit, 3))
     _fall_sequences(s, load, series, hits, pole, levelled)
     for event in forces_found:
         if event["kind"] == "surge":
@@ -664,7 +669,7 @@ def analyze(s, duration_ms=None, *, optical=None, surroundings=None, mount="unkn
     events = [*air, *hits, *action(coarse), *still(coarse), *forces_found, *speed.turns(series)]
     if world is not None and not pole:
         events.extend(maneuvers.braking_turns(series, world, levelled, air+hits))
-    riding.describe(s, series, events, world, levelled, mount)
+    riding.describe(s, series, events, world, levelled, mount, estimate=estimate)
     for event in events:
         event["end_ms"] = min(event["end_ms"], round(s.t[-1])+1)
     return sorted(events, key=lambda e: (e["start_ms"], e["kind"])), series

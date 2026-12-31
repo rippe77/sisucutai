@@ -63,7 +63,7 @@ def test_weak_fit_is_continuous_across_integration_limit(monkeypatch, backward):
     accel = np.zeros((n, 3))
     accel[:, 1] = 1.
     accel[:, 0] = (age == 10)
-    monkeypatch.setattr(speed, "_fit", lambda a, axes, k: (np.nan if a[k, 0] else 12., 17., 0.))
+    monkeypatch.setattr(speed, "_fit", lambda a, axes, k, swing=None: (np.nan if a[k, 0] else 12., 17., 0.))
     err, _ = speed._extend(accel, np.zeros((n, 3, 3)), np.zeros(n, bool), status, v, age)
     assert np.all(v[age <= 6] == 72.)
     assert np.allclose(v[age >= 12], 12.)

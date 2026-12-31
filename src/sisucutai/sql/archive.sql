@@ -190,7 +190,8 @@ SELECT s.project,s.asset_id,s.sha256,d.id run_id,d.version,d.input,
        v.value ->> 'lift_supported' lift_supported, v.value ->> 'height_uncertain' height_uncertain,
        v.value ->> 'apparent_slope_deg' apparent_slope_deg,
        v.value ->> 'phase' phase, v.value ->> 'horizontal_g' horizontal_g,
-       v.value ->> 'contrast_drop' contrast_drop, v.value ->> 'brightness_gain' brightness_gain
+       v.value ->> 'contrast_drop' contrast_drop, v.value ->> 'brightness_gain' brightness_gain,
+       v.value ->> 'lever_kmh' lever_kmh, v.value ->> 'lever_gain' lever_gain
 FROM archive_sources s JOIN detections d ON d.id=(
     SELECT max(r.id) FROM detections r WHERE r.content=s.sha256 AND r.detector='motion'
     AND r.start_ms<=s.start_ms AND r.end_ms>=s.end_ms)

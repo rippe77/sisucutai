@@ -1,6 +1,8 @@
 """Inertial speed, uncertainty and turns on the video clock."""
 from collections import Counter, defaultdict
+import math
 from statistics import median
+from typing import NamedTuple
 
 import numpy as np
 
@@ -13,7 +15,41 @@ SETTINGS = dict(gap_ms=4000, anchored_gap_ms=6000, forecast_ms=6000, speed_step_
                 reliable_ms=6000, flow_stop=.18, flow_support_ms=1600, turn_min_deg=15)
 
 
+class Swing(NamedTuple):
+    acceleration_g: np.ndarray
+    velocity_kmh: np.ndarray
+    gain: np.ndarray
+
+
+def _swing(lever, rotations, gyro, n, size):
+    """Rotational velocity and its change in the common inertial frame.
+
+    d(R (omega x r))/dt includes both angular acceleration x r and
+    omega x (omega x r). Differences at bin faces avoid differentiating
+    noisy gyro samples and keep integrated corrections bounded.
+    """
+    count = n*size
+    velocity = np.einsum("nij,nj->ni", rotations[:count], np.cross(gyro[:count], lever.arm))
+    boundaries = np.arange(n+1)*size
+    # Average 50 ms around each face. Use the actual one-sided edge samples.
+    sums = np.vstack((np.zeros(3), velocity.cumsum(axis=0)))
+    left, right = np.maximum(0, boundaries-5), np.minimum(count, boundaries+5)
+    faces = (sums[right]-sums[left])/(right-left)[:, None]
+    centres = (np.arange(len(lever.weights))+.5)*4000
+    gain = np.interp(np.arange(n+1)*STEP, centres, lever.weights)
+    faces *= gain[:, None]
+    correction = np.diff(faces, axis=0)*(1000/(STEP*G))
+    # Keep a speed scale for weighting scalar image flow. Direction of
+    # travel relative to the pole is unknown, so never subtract magnitudes.
+    swing = velocity.reshape(n, size, 3).mean(1)*3.6
+    return Swing(correction, swing, .5*(gain[:-1]+gain[1:]))
+
+
 def _world(s):
+    return kinematics(s, None)[0]
+
+
+def kinematics(s, lever):
     """Integrate gyro rotations between 5 ms sample centres, retaining sustained acceleration.
 
     Use a parallel prefix product of Rodrigues rotations. The resulting frame has
@@ -41,8 +77,9 @@ def _world(s):
     n = len(s.t)//STEP
     size = STEP//5
     world = (rotations @ a[:, :, None])[:, :, 0]
-    return (world[:n*size].reshape(n, size, 3).mean(axis=1),
-            rotations[:n*size].reshape(n, size, 3, 3).mean(axis=1))
+    raw = (world[:n*size].reshape(n, size, 3).mean(axis=1),
+           rotations[:n*size].reshape(n, size, 3, 3).mean(axis=1))
+    return raw, _swing(lever, rotations, w, n, size) if lever is not None else None
 
 
 def _gyro_bias(accel, axes, rms, rate, stops):
@@ -123,7 +160,7 @@ def _stops(a, rms, rate, blocked, flow, *, pole=False):
     return result
 
 
-def _fit(a, axes, k):
+def _fit(a, axes, k, swing=None):
     """Fit a constant camera-to-travel angle and a local speed from changes of heading."""
     up = a.mean(0)
     up /= max(float(np.linalg.norm(up)), 1e-6)
@@ -162,6 +199,11 @@ def _fit(a, axes, k):
     observable = accelerating and gain >= .005 and np.std(v) >= .1 and ratio < .98 and abs(estimate) <= 120
     supported = (gain >= .03 and ratio < .9 and abs(delta) >= 3 and diff <= .8*abs(expected)
                  and abs(estimate) >= 6 and i1-i0 == 8)
+    # Keep observability and the travel direction fit on the camera
+    # measurements. Subtract the arm velocity in that same horizontal
+    # plane and over the same averaging window as the speed estimate.
+    if observable and swing is not None:
+        estimate -= (swing[j]@plane).mean()
     return (abs(estimate) if observable else np.nan, uncertainty,
             float(np.degrees(turn)) if observable and supported else 0.)
 
@@ -205,7 +247,7 @@ def _blend(accel, label, age, v, err, model, uncertainty):
     err[drift] += (spread-err[drift])*weight + abs(diff)*weight*(1-weight)
 
 
-def _extend(accel, axes, shock, status, value, age):
+def _extend(accel, axes, shock, status, value, age, swing=None):
     """Continue through long gaps with local fits. Never integrate tilt error for a whole descent."""
     from .motion import runs
     error = 1.+(.22*age)**2
@@ -218,7 +260,8 @@ def _extend(accel, axes, shock, status, value, age):
         for i in range(lo, hi):
             a, b = max(lo, i-50), min(hi, i+50)
             if b-a >= 20 and status[i] != "stop":
-                model[i-lo], uncertainty[i-lo], angles[i] = _fit(accel[a:b], axes[a:b], i-a)
+                shift = swing[a:b] if swing is not None else None
+                model[i-lo], uncertainty[i-lo], angles[i] = _fit(accel[a:b], axes[a:b], i-a, shift)
         section = slice(lo, hi)
         v, label, err = value[section], status[section], error[section]
         # Never borrow a model across a stop or a shock.
@@ -257,7 +300,7 @@ def turns(series):
     return out
 
 
-def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
+def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=None):
     """One local estimate per 200 ms. Leave unsupported speeds unknown and retain the evidence."""
     from .motion import runs
     n = len(s.t)//STEP
@@ -265,6 +308,9 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
         return []
     t = s.t[:n*STEP:STEP].astype(int)+STEP//2
     accel, axes = _world(s) if world is None else world
+    # An arm correction can make a moving pole look quiet. Keep the
+    # original rest, gravity and shock evidence independent of the model.
+    translation = accel if swing is None else accel-swing.acceleration_g
     rms = np.sqrt(((load[:n*STEP]-1)**2).reshape(n, STEP).mean(axis=1))
     rate = np.linalg.norm(s.gyro[:n*STEP], axis=1).reshape(n, STEP).mean(axis=1)
     blocked = np.zeros(n, bool)
@@ -279,8 +325,8 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
     # Keep every measurement for inspection, but require sustained coverage
     # before preferring a height-based speed. Evaluate before range clipping.
     supported = np.zeros(n, bool)
-    swing = (rate > .8) & pole
-    for i, j in runs(np.isfinite(flow) & ~swing):
+    swinging = (rate > .8) & pole
+    for i, j in runs(np.isfinite(flow) & ~swinging):
         if (j-i)*STEP >= SETTINGS["flow_support_ms"]:
             supported[i:j] = True
     stops = _stops(accel, rms, rate, blocked | shock, flow, pole=pole)
@@ -317,7 +363,7 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
             m = min(limit, j-i)
             dest = slice(0, m) if forward else slice(-m, None)
             part = slice(i, i+m) if forward else slice(j-m, j)
-            corrected = accel[part]-np.cross(reach[part]-reach[edge].mean(0), up)
+            corrected = translation[part]-np.cross(reach[part]-reach[edge].mean(0), up)
             v = _integrate(corrected if forward else -corrected[::-1], up)
             if not forward:
                 v = v[::-1]
@@ -331,7 +377,13 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
         value[i:j][good] = speed
         age[i:j][good] = distance[good]*STEP/1000
         status[i:j][good] = np.where(distance[good]*STEP <= SETTINGS["reliable_ms"], "short", "drift")
-    error, angles = _extend(accel, axes, shock, status, value, age)
+    shift = None
+    if swing is not None:
+        shift = swing.velocity_kmh*swing.gain[:, None]
+        magnitude = np.linalg.norm(swing.velocity_kmh, axis=1)
+    error, angles = _extend(accel, axes, shock, status, value, age, shift)
+    if swing is not None:
+        error += (.25+.75*(1-swing.gain))*magnitude
     if pole:
         # Heading fits assume that the camera follows the direction of travel.
         # A hand can rotate independently and add tangential velocity.
@@ -354,8 +406,10 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None):
             row["disrupted"] = True
         if isinstance(bins[i], dict):
             row.update({k: bins[i][k] for k in ("clearance_rate", "apparent_slope_deg", "contrast_drop", "brightness_gain") if k in bins[i]})
-        if swing[i]:
+        if swinging[i]:
             row["pole_swing"] = True
+        if swing is not None:
+            row.update(lever_kmh=round(float(magnitude[i]), 2), lever_gain=round(float(swing.gain[i]), 3))
         if np.isfinite(f):
             row["flow_per_s"] = round(float(f), 3)
             row["flow_supported"] = bool(supported[i])
@@ -456,6 +510,44 @@ def _ground_speed(row, height):
     return row["flow_per_s"]*_height(row, height)*3.6
 
 
+def _mix(row, visual, noise, *, sustained):
+    """Combine independent speed candidates using heuristic error scales in km/h."""
+    imu = row["imu_kmh"]
+    error = row.get("imu_error_kmh")
+    noise = math.hypot(noise, row.get("lever_kmh", 0))
+    if row.get("contrast_drop"):
+        noise = math.hypot(noise, .5*visual)
+    row["ground_error_kmh"] = round(noise, 2)
+    weight = 1.
+    if imu is not None and error:
+        # A local fit can be confidently wrong on straight travel. Do not
+        # let it veto a sustained image sequence solely on a small error.
+        if sustained:
+            error = math.hypot(error, .4*(visual-imu))
+        if row.get("disrupted"):
+            error = math.hypot(error, 5.)
+        weight = error**2/(error**2+noise**2)
+        if sustained and weight >= .96:
+            weight = 1.
+    row["ground_weight"] = round(weight, 3)
+    disagreement = 0. if imu is None else abs(visual-imu)
+    row["gps_free_error_kmh"] = round(math.hypot(noise*weight, (error or 0)*(1-weight),
+                                                disagreement*weight*(1-weight)), 2)
+    return visual if weight == 1 else round(imu+weight*(visual-imu), 1)
+
+
+def _sustained(rows, i, height):
+    row = rows[i]
+    visual = row["visual_kmh"]
+    nearby = [_ground_speed(other, height) for other in rows[max(0, i-2):i+3]
+              if other.get("flow_supported") and "flow_per_s" in other
+              and not other.get("height_uncertain") and abs(other["t_ms"]-row["t_ms"]) <= 2*STEP]
+    residual = abs(visual-median(nearby)) if len(nearby) >= 3 else 0.
+    noise = math.hypot(.7, .07*visual, residual)
+    value = _mix(row, visual, noise, sustained=True)
+    return value, "visual" if row["ground_weight"] == 1 else "fused"
+
+
 def _fused_speed(rows, i, height):
     """Use nearby ground motion to constrain an uncertain inertial speed during travel."""
     row = rows[i]
@@ -483,7 +575,7 @@ def _fused_speed(rows, i, height):
                 break
             if other.get("pole_swing") or other.get("height_uncertain"):
                 break
-            if "flow_per_s" not in other:
+            if "flow_per_s" not in other or other.get("contrast_drop"):
                 continue
             visual = _ground_speed(other, height)
             if visual < moving or abs(visual-v) > min(.5*v, other.get("imu_error_kmh") or 0):
@@ -500,8 +592,7 @@ def _fused_speed(rows, i, height):
     close = [step for step, v in matches if abs(v-centre) <= spread]
     if len(close) < needed or min(close) > needed or abs(centre-imu) > min(error, .5*imu):
         return None
-    weight = error**2/(error**2+spread**2)
-    return round(imu+weight*(centre-imu), 1)
+    return _mix(row, centre, spread, sustained=False)
 
 
 def _gps_free(rows, i, height):
@@ -515,10 +606,12 @@ def _gps_free(rows, i, height):
                                            and not row.get("height_uncertain")):
                 row["height_m"] = round(_height(row, height), 3)
             if row.get("flow_supported") and not row.get("height_uncertain"):
-                return row["visual_kmh"], "visual"
+                return _sustained(rows, i, height)
         fused = None if row.get("pole_swing") or row.get("height_uncertain") else _fused_speed(rows, i, height)
         if fused is not None:
             return fused, "fused"
+    row["ground_weight"] = 0.
+    row["gps_free_error_kmh"] = row.get("imu_error_kmh")
     return imu, "imu" if imu is not None else None
 
 
@@ -694,6 +787,27 @@ def _continuous(rows, estimates):
     return [(v, source if v == raw else "smoothed") for v, (raw, source) in zip(values, estimates)]
 
 
+def _with_gps(row, readings):
+    """Prefer a good fix. DOP is a quality cue, not a velocity variance."""
+    speeds, dilution = zip(*readings)
+    reference = float(np.median(speeds))
+    row["gps_kmh"] = round(reference, 1)
+    estimate = row["gps_free_kmh"]
+    error = row.get("gps_free_error_kmh")
+    weight = 1.
+    if estimate is not None and error:
+        dop = median(d for d in dilution if d is not None) if any(d is not None for d in dilution) else 0.
+        spread = median(abs(v-reference) for v in speeds)
+        penalty = math.hypot(1.5*max(0., dop-2.), max(0., spread-1.))
+        weight = error**2/(error**2+penalty**2)
+    row["gps_weight"] = round(weight, 3)
+    if weight == 1:
+        row.update(speed_kmh=row["gps_kmh"], source="gps")
+    else:
+        row.update(speed_kmh=round(estimate+weight*(reference-estimate), 1), source="gps_fused")
+    return reference
+
+
 def compare(rows, fixes, height=None, *, span=None):
     """Compare only simultaneous readings. Never bridge missing fixes or feed GPS into detection."""
     gps = defaultdict(list)
@@ -701,11 +815,12 @@ def compare(rows, fixes, height=None, *, span=None):
     if not rows:
         return {}
     origin = rows[0]["t_ms"]-STEP//2
-    for t, kmh in fixes:
-        gps[(t-origin)//STEP].append(kmh)
+    for t, kmh, *quality in fixes:
+        gps[(t-origin)//STEP].append((kmh, quality[0] if quality else None))
     for row in rows:
         for key in ("visual_kmh", "height_m", "rts_error_kmh", "before_rts_kmh",
-                    "forecast_ms", "forecast_error_kmh"):
+                    "forecast_ms", "forecast_error_kmh", "ground_weight", "ground_error_kmh",
+                    "gps_weight", "gps_free_error_kmh"):
             row.pop(key, None)
     estimates = [_gps_free(rows, i, height) for i in range(len(rows))]
     if height is not None:
@@ -721,15 +836,18 @@ def compare(rows, fixes, height=None, *, span=None):
         row.pop("unsmoothed_kmh", None)
         if source == "smoothed":
             row["unsmoothed_kmh"] = estimates[i][0]
+        if "rts_error_kmh" in row or "forecast_error_kmh" in row:
+            row["gps_free_error_kmh"] = row.get("rts_error_kmh", row.get("forecast_error_kmh"))
+            row["ground_weight"] = None  # The neighbours affect these estimates.
+        if source == "smoothed" and row.get("gps_free_error_kmh") is not None:
+            row["gps_free_error_kmh"] = round(math.hypot(row["gps_free_error_kmh"], value-estimates[i][0]), 2)
         row.update(gps_free_kmh=value, gps_free_source=source)
         readings = gps.get((row["t_ms"]-origin)//STEP)
         if readings:
-            reference = float(np.median(readings))
-            row["gps_kmh"] = round(reference, 1)
+            reference = _with_gps(row, readings)
             for name, key in ((row["status"], "imu_kmh"), ("visual", "visual_kmh"), ("gps_free", "gps_free_kmh")):
                 if row.get(key) is not None:
                     errors[name].append(abs(row[key]-reference))
-            row.update(speed_kmh=row["gps_kmh"], source="gps")
         else:
             row.update(speed_kmh=value, source=source)
     return {k: dict(samples=len(v), mae_kmh=round(float(np.mean(v)), 2)) for k, v in errors.items()}
@@ -903,7 +1021,7 @@ def _trace(cat, project, a, height, height_at=None, *, validation_scale=None):
     require(rows, "No speed samples in this interval.")
     archive.install_views(cat.db)
     fixes = cat.db.execute(
-        "SELECT t_ms,speed_kmh FROM archive_gps WHERE project=? AND asset_id=? AND speed_kmh IS NOT NULL "
+        "SELECT t_ms,speed_kmh,dop FROM archive_gps WHERE project=? AND asset_id=? AND speed_kmh IS NOT NULL "
         "AND (dop IS NULL OR dop<=5)", (project, asset))
     # Use the same neighbours for a trim as for the full recording. Only
     # coincident GPS readings in the requested interval count in the report.
@@ -918,7 +1036,8 @@ def _trace(cat, project, a, height, height_at=None, *, validation_scale=None):
     if validation_scale is not None:
         return dict(validation=_validate_scale(series, validation_scale))
     return dict(asset_id=asset, run=run["id"], input=run["input"], mount=moments.motion_mount(run), step_ms=STEP, height_m=height,
-                mount_estimate=series[0].get("mount_estimate"), phases=riding.intervals(rows, lo, hi),
+                mount_estimate=series[0].get("mount_estimate"), lever_model=series[0].get("lever_model"),
+                phases=riding.intervals(rows, lo, hi),
                 status_counts=dict(Counter(r["status"] for r in rows)), gps_comparison=comparison,
                 height_at=height_at, gps_scale_check=_scale_check(rows),
                 note="Horizontal estimates. Stops are tentative. Error is a heuristic scale. "

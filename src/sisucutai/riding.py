@@ -1,13 +1,42 @@
 """Motion context for editing. All times use the source video clock."""
 import math
 from statistics import median
+from typing import NamedTuple
 
 import numpy as np
 
 from .speed import G, STEP
 
 
+class Lever(NamedTuple):
+    arm: np.ndarray
+    weights: np.ndarray
+    fit: float
+
+
+def _lever_model(arm, force, gyro, design, band):
+    """Check the rigid-arm model on all windows, including rejected fits."""
+    # The lever fit used for mount hints is intentionally left unchanged.
+    # Check both angular acceleration and the centripetal term before
+    # using the arm for translation. Gravity and slow travel are band limited.
+    w2 = (gyro*gyro).sum(axis=1, keepdims=True)
+    radial = gyro*(gyro@arm)[:, None]-arm*w2
+    prediction = design.reshape(-1, 3, 3)@arm+band(radial)
+    energy = (force**2).reshape(-1, 600).sum(1)
+    residual = ((force-prediction)**2).reshape(-1, 600).sum(1)
+    scores = np.where(energy >= 24., 1-residual/np.maximum(energy, .001), 0.)
+    fit = float(np.median(scores))
+    if fit < .65:
+        return None
+    # Taper out in quiet, inconsistent or non-rigid sections.
+    return Lever(arm, np.clip((scores-.4)/.4, 0., 1.), fit)
+
+
 def mount_estimate(s):
+    return mount_model(s)[0]
+
+
+def mount_model(s):
     """Fit tangential acceleration = angular acceleration cross effective lever.
 
     Reject quiet, single-axis and inconsistent windows. Translation, flex and
@@ -15,7 +44,7 @@ def mount_estimate(s):
     """
     n = len(s.t)//4000
     if n < 3:
-        return None
+        return None, None
     acc, gyro = (v[:n*4000].reshape(-1, 20, 3).mean(1, dtype=float) for v in (s.accel, s.gyro))
 
     def mean(v, m):
@@ -39,14 +68,14 @@ def mount_estimate(s):
             vectors.append(lever)
             fits.append(quality)
     if len(fits) < max(3, n*.35):
-        return None
+        return None, None
     arm = np.median(vectors, axis=0)
     length = np.linalg.norm(arm)
     error = np.median(np.linalg.norm(vectors-arm, axis=1))
     up = np.median(acc, axis=0)
     vertical = abs(arm@up)/max(length*np.linalg.norm(up), .001)
     if error > .32*length or not .07 < length < 1.3:
-        return None
+        return None, None
     # A pole held upright can resemble a backpack. Look for large changes
     # of attitude across two-second blocks before trusting the median pose.
     poses = acc.reshape(-1, 100, 3).mean(1)
@@ -64,9 +93,11 @@ def mount_estimate(s):
             hint = "backpack"
         elif vertical <= .65 or (vertical < .85 and spread >= 45):
             hint = "selfie"
-    return dict(hint=hint, pose_spread_deg=round(spread, 1), windows=len(fits), effective_lever_m=round(float(length), 3),
-                scatter_m=round(float(error), 3), vertical_fraction=round(float(vertical), 2),
-                fit=round(float(median(fits)), 2))
+    estimate = dict(hint=hint, pose_spread_deg=round(spread, 1), windows=len(fits),
+                    effective_lever_m=round(float(length), 3), scatter_m=round(float(error), 3),
+                    vertical_fraction=round(float(vertical), 2), fit=round(float(median(fits)), 2))
+    lever = _lever_model(arm, force, gyro, design, band) if error <= .2*length else None
+    return estimate, lever
 
 
 def _yaw(world):
@@ -260,13 +291,11 @@ def intervals(rows, lo, hi):
     return out
 
 
-def describe(s, rows, events, world, levelled, mount):
+def describe(s, rows, events, world, levelled, mount, *, estimate=None):
     if not rows:
         return
-    if mount == "unknown":
-        estimate = mount_estimate(s)
-        if estimate:
-            rows[0]["mount_estimate"] = estimate
+    if mount == "unknown" and estimate:
+        rows[0]["mount_estimate"] = estimate
     parts = levelled[1][:10*len(rows), 1:].reshape(-1, 10, 2)
     xy = parts.mean(1)
     for r, g in zip(rows, np.linalg.norm(xy, axis=1)):

@@ -143,6 +143,40 @@ def test_long_run_without_a_stop_and_camera_only_control(direction):
     assert not any(e["kind"] == "turn" for e in motion.detect(s))
 
 
+@pytest.mark.parametrize("landing, supported", [(1., False), (3., True)])
+def test_unloading_during_a_turn_only_masks_heading_for_a_supported_jump(landing, supported):
+    s = ride(20)
+    s.gyro[:, 2] = .45*np.sin(s.t/1200)
+    s.accel[:, 2] = 1.
+    s.accel[:, 1] = s.gyro[:, 2]*8/motion.G
+    s.accel[9350:9650] *= .2
+    s.accel[9650:9850, 2] = landing
+    events, rows = motion.analyze(s)
+    jump, = [e for e in events if e["kind"] == "jump"]
+    assert jump["jump_supported"] is supported
+    peak = rows[47]
+    assert peak["t_ms"] == 9500 and peak["disrupted"]
+    if supported:
+        assert "heading_change_deg" not in peak
+        assert peak["phase"] == "jump"
+    else:
+        # A hole in the middle of this fit used to split one turn into two.
+        turns = [e for e in events if e["kind"] == "turn" and 8000 < e["peak_ms"] < 11000]
+        assert [(e["peak_ms"], e["direction"]) for e in turns] == [(9500, "left")]
+        assert peak["phase"] == "turning"
+        assert peak["heading_change_deg"] > 15
+
+
+def test_overlapping_impact_or_supported_flight_keeps_heading_masked():
+    rows = [dict(t_ms=100+200*i, disrupted=True) for i in range(10)]
+    weak = dict(start_ms=200, end_ms=1600, landing_ms=1700, jump_supported=False)
+    flight = dict(start_ms=400, end_ms=600, landing_ms=700, jump_supported=True)
+    hit = dict(start_ms=1600, end_ms=1800)
+    speed.resolve_headings(rows, {i: 20. for i in [8, 1, 5, 6, 4]}, [weak, flight], [hit])
+    assert [r["t_ms"] for r in rows if "heading_change_deg" in r] == [1100, 1300]
+    assert all(r["disrupted"] for r in rows)
+
+
 def test_recovery_and_speed_influence_jump_classification():
     s = ride(12, .5)
     s.accel[5000:5400] = 0

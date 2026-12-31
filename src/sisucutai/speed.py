@@ -300,7 +300,25 @@ def turns(series):
     return out
 
 
-def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=None):
+def _event_mask(t, events):
+    blocked = np.zeros(len(t), bool)
+    for e in events:
+        blocked |= (t >= e["start_ms"]-STEP) & (t < e.get("landing_ms", e["end_ms"])+2*STEP)
+    return blocked
+
+
+def resolve_headings(series, pending, air, hits):
+    """Unloading in a bend can resemble flight. Keep the disruption for speed and stops."""
+    if not pending:
+        return
+    protected = hits + [e for e in air if e.get("jump_supported") is not False]
+    blocked = _event_mask(np.array([series[i]["t_ms"] for i in pending]), protected)
+    for (i, angle), masked in zip(pending.items(), blocked):
+        if not masked:
+            series[i]["heading_change_deg"] = angle
+
+
+def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=None, pending_headings=None):
     """One local estimate per 200 ms. Leave unsupported speeds unknown and retain the evidence."""
     from .motion import runs
     n = len(s.t)//STEP
@@ -313,9 +331,7 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=
     translation = accel if swing is None else accel-swing.acceleration_g
     rms = np.sqrt(((load[:n*STEP]-1)**2).reshape(n, STEP).mean(axis=1))
     rate = np.linalg.norm(s.gyro[:n*STEP], axis=1).reshape(n, STEP).mean(axis=1)
-    blocked = np.zeros(n, bool)
-    for e in air+hits:
-        blocked |= (t >= e["start_ms"]-STEP) & (t < e.get("landing_ms", e["end_ms"])+2*STEP)
+    blocked = _event_mask(t, air+hits)
     # A violent spin or a shock can corrupt the attitude estimate. Restart on the other side.
     shock = (rms > 4) | (rate > 6)
     bins = [(optical or {}).get(int(x//STEP)) for x in t]
@@ -398,10 +414,14 @@ def estimate(s, load, air, hits, optical=None, *, pole=False, world=None, swing=
             j = i-seconds*1000//STEP
             if j >= 0 and np.isfinite(value[j:i+1]).all():
                 row[f"delta_{seconds}s_kmh"] = round(float(v-value[j]), 1)
-        if (not blocked[i] and SETTINGS["turn_min_deg"] <= abs(angles[i]) < 150
+        if (SETTINGS["turn_min_deg"] <= abs(angles[i]) < 150
                 and imu is not None and imu >= max(6, .8*error[i])
                 and (abs(angles[i]) < 90 or imu >= 12)):
-            row["heading_change_deg"] = round(float(angles[i]), 1)
+            angle = round(float(angles[i]), 1)
+            if not blocked[i]:
+                row["heading_change_deg"] = angle
+            elif pending_headings is not None and not shock[i]:
+                pending_headings[i] = angle
         if blocked[i] or shock[i]:
             row["disrupted"] = True
         if isinstance(bins[i], dict):

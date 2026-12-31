@@ -102,6 +102,8 @@ def _stop_after(rows, j, slowest, events):
     follow = SETTINGS["stop_follow_ms"]
     limit = (follow+speed.SETTINGS["stop_ms"])//speed.STEP
     moving = near_rest = 0
+    slowing = True
+    previous_flow = None
     for offset, r in enumerate(rows[j:j+limit+1]):
         if (r.get("disrupted") or r["imu_kmh"] is None or r["imu_kmh"] > slowest+3
                 or r["t_ms"] != rows[j]["t_ms"]+offset*speed.STEP
@@ -112,8 +114,15 @@ def _stop_after(rows, j, slowest, events):
             break
         near_rest = near_rest+speed.STEP if r["imu_kmh"] <= 3 else 0
         slowest = min(slowest, r["imu_kmh"])
-        moving = moving+1 if slowest < 6 and r.get("flow_per_s", 0) >= 1. else 0
-        if moving >= 3:
+        # A low IMU estimate can precede the end of a sliding stop. Allow
+        # residual travel only while reliable flow keeps falling from exit.
+        # A gap, level glide or renewed push ends this exception.
+        flow = r.get("flow_per_s", 0.)
+        slowing = (slowing and flow >= 1. and not r.get("height_uncertain")
+                   and (previous_flow is None or flow < previous_flow))
+        previous_flow = flow
+        moving = moving+1 if slowest < 6 and flow >= 1. else 0
+        if moving >= 3 and (not slowing or flow > .8*rows[j+offset-2]["flow_per_s"]):
             break
         if r["status"] == "stop":
             return r["t_ms"]

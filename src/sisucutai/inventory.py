@@ -116,23 +116,24 @@ def inspect_max(cfg, path, media, streams, videos):
                             Fraction(v.get("avg_frame_rate", v["r_frame_rate"])) == rate for v in videos),
             "GoPro MAX requires the same constant frame rate on both video tracks.")
     if cfg.native_inspector == "sisu360":
-        return sisu360_adapter.inspect_max(path)
-    with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
-        sheet = Path(tmp) / "inspect.jpg"
-        result = json.loads(run([cfg.native_tool("gopro_max"), "recording", "inspect", path,
-                                 "--original", "--frames", 0, "-o", sheet]))
-        require(sheet.is_file() and sheet.stat().st_size and isinstance(result, dict)
-                and result.get("camera") == "GoPro MAX" and result.get("looked_at") == str(path)
-                and result.get("shown_frames") == [0], "Unexpected GoPro MAX inspection result.")
-    # Native inspection reports seconds and fps rounded to hundredths. Keep the exact video clock.
-    frames = result["frame_count"]
-    tail = result.get("max_unoriented_tail_frames", 0)
-    require(type(tail) is int and tail in (0, 1) and type(frames) is int and frames > 0
-            and frames + tail == min(int(s["nb_frames"]) for s in videos)
-            and all(type(result[k]) in (int, float) for k in ("frames_per_second", "seconds"))
-            and abs(float(rate) - result["frames_per_second"]) <= .0051
-            and abs(float(frames / rate) - result["seconds"]) <= .0051,
-            "GoPro MAX video timing disagrees with native inspection.")
+        frames, tail = sisu360_adapter.inspect_max(path, videos, rate)
+    else:
+        with tempfile.TemporaryDirectory(dir=cfg.root) as tmp:
+            sheet = Path(tmp) / "inspect.jpg"
+            result = json.loads(run([cfg.native_tool("gopro_max"), "recording", "inspect", path,
+                                     "--original", "--frames", 0, "-o", sheet]))
+            require(sheet.is_file() and sheet.stat().st_size and isinstance(result, dict)
+                    and result.get("camera") == "GoPro MAX" and result.get("looked_at") == str(path)
+                    and result.get("shown_frames") == [0], "Unexpected GoPro MAX inspection result.")
+        # Native inspection reports seconds and fps rounded to hundredths. Keep the exact video clock.
+        frames = result["frame_count"]
+        tail = result.get("max_unoriented_tail_frames", 0)
+        require(type(tail) is int and tail in (0, 1) and type(frames) is int and frames > 0
+                and frames + tail == min(int(s["nb_frames"]) for s in videos)
+                and all(type(result[k]) in (int, float) for k in ("frames_per_second", "seconds"))
+                and abs(float(rate) - result["frames_per_second"]) <= .0051
+                and abs(float(frames / rate) - result["seconds"]) <= .0051,
+                "GoPro MAX video timing disagrees with native inspection.")
     if tail:
         media["max_unoriented_tail_frames"] = tail
     media.update(duration_ms=round(1000 * frames / rate), paired_frames=frames, spherical=True,
@@ -419,9 +420,10 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         if path.suffix.lower() == ".360":
             if native is not None:
                 # The experimental probe cannot reuse a legacy renderer's orientation timing.
-                return inspect(cfg, path)
-            probe_key = digest("max-inspect-v2", content, cfg.renderer_id("gopro_max"))
-        saved = cat.get("stream_v3", probe_key) if library and not verify else None
+                probe_key = None
+            else:
+                probe_key = digest("max-inspect-v2", content, cfg.renderer_id("gopro_max"))
+        saved = cat.get("stream_v3", probe_key) if library and not verify and probe_key is not None else None
         if not saved and library and not verify and probe_key == content:
             previous = cat.get("stream_v2", content) or cat.get("stream_v1", content)
             if previous and not previous.get("spherical"):
@@ -438,7 +440,7 @@ def scan(cat, project, options=None, *, roots=None, verify=False, tick=None, pro
         details = result.pop("_capture", None)
         if details:
             capture.store(cat, content, details)
-        if library:
+        if library and probe_key is not None:
             cat.put("stream_v3", probe_key, {k: v for k, v in result.items() if k not in ("path", "quick")})
         return result
 

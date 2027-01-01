@@ -7,7 +7,7 @@ from pathlib import Path
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
-from .core import ScoutError, require
+from .core import ScoutError
 
 
 SUPPORTED = SpecifierSet(">=0.1,<0.2")
@@ -94,13 +94,44 @@ def inspect_pair(native, original, proxy):
     return first.model
 
 
-def inspect_max(path):
-    info = _inspect(load(), path)
-    require(getattr(info, "model", None) == "GoPro MAX" and getattr(info, "layout", None) == "max_eac"
-            and getattr(info, "tracks", None) == 2, "Sisu360 could not verify the GoPro MAX layout.")
-    # Info.duration alone cannot establish the last frame covered by orientation data.
-    raise ScoutError("SISU360_MAX_TIMING", "Sisu360 cannot verify the oriented GoPro MAX frame count. Use legacy.",
-                     "Set native_inspector to legacy and rescan.")
+def inspect_max(path, videos, rate):
+    """Match the native sensor clock to both FFprobe strips using exact rationals."""
+    native = load()
+    try:
+        info = native.inspect(Path(path), motion=True)
+    except TypeError:
+        raise ScoutError("SISU360_VERSION", "GoPro MAX requires motion inspection.",
+                         "Install a Sisu360 wheel with motion coverage or select legacy.") from None
+    except (OSError, RuntimeError, ValueError):
+        raise ScoutError("SISU360_INPUT", "Sisu360 could not verify the GoPro MAX sensor timeline.",
+                         "Check the original and its sensor records or select legacy.") from None
+    try:
+        if (info.model != "GoPro MAX" or info.layout != "max_eac" or info.tracks != 2
+                or info.proxy is not False or info.imu is not True
+                or type(info.start_pts) is not int or info.start_pts != 0):
+            raise ValueError
+        frames, step = info.motion_frames, info.motion_step_pts
+        if not all(type(v) is int and v > 0 for v in (frames, step, info.num, info.den)):
+            raise ValueError
+        clock = Fraction(info.num, info.den)
+        if clock * step * rate != 1 or len(videos) != 2:
+            raise ValueError
+        counts = []
+        for strip in videos:
+            if (type(strip["start_pts"]) is not int or strip["start_pts"] != 0
+                    or Fraction(strip["time_base"]) != clock):
+                raise ValueError
+            count = strip["nb_frames"]
+            if type(count) is not int and not (isinstance(count, str) and count.isdecimal()):
+                raise ValueError
+            counts.append(int(count))
+        tail = min(counts) - frames
+        if abs(counts[0] - counts[1]) > 1 or tail not in (0, 1):
+            raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError, ZeroDivisionError, OverflowError):
+        raise ScoutError("SISU360_MAX_TIMING", "Sisu360 could not verify the oriented GoPro MAX frame count.",
+                         "Check both video clocks and use a wheel with motion coverage or select legacy.") from None
+    return frames, tail
 
 
 def load_renderer():

@@ -101,7 +101,7 @@ def card(tmp_path, monkeypatch):
         video = dict(codec_type="video", index=0, width=3840, height=3840, r_frame_rate="30000/1001",
                      time_base="1/90000", duration="10.01", nb_frames="300")
         if path.suffix == ".360":
-            video.update(width=4096, height=1344)
+            video.update(width=4096, height=1344, start_pts=0)
             streams = [video, dict(video, index=1), dict(codec_type="data", index=2, codec_tag_string="gpmd")]
         elif path == original:
             streams = [video, dict(video, index=1)]
@@ -200,7 +200,8 @@ def test_max_does_not_reuse_legacy_probe_or_guess_oriented_tail(card, monkeypatc
     path.write_bytes(b"synthetic-max")
     calls = []
 
-    def inspect(path):
+    def inspect(path, *, motion):
+        assert motion is True
         calls.append(path)
         return SimpleNamespace(model="GoPro MAX", layout="max_eac", tracks=2, capabilities=[])
 
@@ -234,3 +235,90 @@ def test_rejected_opt_in_never_replaces_prior_manifest(card, monkeypatch):
     with pytest.raises(ScoutError, match="Previous inventory"):
         scan(card)
     assert cat.get("manifest", "p")["id"] == first["id"]
+
+
+def max_evidence(**changes):
+    info = dict(model="GoPro MAX", layout="max_eac", tracks=2, proxy=False, imu=True,
+                start_pts=0, motion_frames=299, motion_step_pts=3003, num=1, den=90000)
+    info.update(changes)
+    return SimpleNamespace(**info)
+
+
+@pytest.mark.parametrize("tail", [0, 1])
+def test_max_inventory_on_exact_clock(card, monkeypatch, tail):
+    cat, original, proxy = card
+    original.unlink()
+    proxy.unlink()
+    path = original.with_suffix(".360")
+    path.write_bytes(b"synthetic-max")
+    calls = []
+
+    def inspect(source, *, motion):
+        calls.append((source, motion))
+        return max_evidence(motion_frames=300 - tail)
+
+    native = SimpleNamespace(__version__="0.1.0", inspect=inspect)
+    monkeypatch.setattr(adapter, "import_module", lambda name: native)
+    result = scan(card)
+    assert calls == [(path, True)]
+    assert not result["summary"]["unresolved"]
+    asset, = result["assets"].values()
+    assert asset["asset_id"] == "gopro_max-" + inventory.file_hash(path)[:20]
+    assert "_capture" not in asset
+    assert asset["paired_frames"] == 300 - tail
+    assert asset.get("max_unoriented_tail_frames", 0) == tail
+    assert asset["duration_ms"] == (9977 if tail else 10010)
+    assert asset["gravity_track"] == 2 and asset["second_video_index"] == 1
+    assert asset["spherical"] and not asset["equirect"]
+    assert asset["mapping"] == {"verified": True, "projection": "gopro_eac"}
+
+
+@pytest.mark.parametrize("changes", [
+    {"imu": False}, {"tracks": 1}, {"proxy": True}, {"model": "MAX2"}, {"layout": "insta"},
+    {"motion_frames": 298}, {"motion_frames": 301}, {"motion_frames": 0}, {"motion_frames": 299.0},
+    {"motion_step_pts": 3000}, {"den": 0}, {"start_pts": 1}, {"num": True},
+])
+def test_reject_max_evidence_before_inventory_update(card, monkeypatch, changes):
+    cat, original, _ = card
+    video = original.with_suffix(".360")
+    streams = cat.cfg.probe(video)["streams"]
+    native = SimpleNamespace(__version__="0.1.0", inspect=lambda path, **opts: max_evidence(**changes))
+    monkeypatch.setattr(adapter, "import_module", lambda name: native)
+    media = {"nominal_rate": "30000/1001"}
+    with pytest.raises(ScoutError, match="GoPro MAX"):
+        inventory.inspect_max(cat.cfg, video, media, streams, streams[:2])
+    assert media == {"nominal_rate": "30000/1001"}
+
+
+@pytest.mark.parametrize("clock", [{"start_pts": 1}, {"time_base": "1/45000"}, {"nb_frames": "297"},
+                                    {"nb_frames": "unknown"}, {"nb_frames": 300.5}, {"start_pts": False}])
+def test_max_cross_checks_both_strips(card, monkeypatch, clock):
+    cat, original, _ = card
+    path = original.with_suffix(".360")
+    streams = cat.cfg.probe(path)["streams"]
+    streams[1].update(clock)
+    native = SimpleNamespace(__version__="0.1.0", inspect=lambda path, **opts: max_evidence())
+    monkeypatch.setattr(adapter, "import_module", lambda name: native)
+    with pytest.raises(ScoutError, match="GoPro MAX"):
+        inventory.inspect_max(cat.cfg, path, {"nominal_rate": "30000/1001"}, streams, streams[:2])
+
+
+@pytest.mark.parametrize("failure,code", [
+    (TypeError("private path"), "SISU360_VERSION"),
+    (ValueError("private path"), "SISU360_INPUT"),
+])
+def test_max_probe_failure_is_private(card, monkeypatch, failure, code):
+    cat, original, _ = card
+    path = original.with_suffix(".360")
+
+    path.write_bytes(b"synthetic-max")
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    native = SimpleNamespace(__version__="0.1.0", inspect=fail)
+    monkeypatch.setattr(adapter, "import_module", lambda name: native)
+    with pytest.raises(ScoutError) as fault:
+        inventory.inspect(cat.cfg, path)
+    assert fault.value.code == code
+    assert "private" not in str(fault.value) + fault.value.hint

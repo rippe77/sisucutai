@@ -215,9 +215,12 @@ any table headers. Run `sisucutai --json doctor` and check `native_inspection`. 
 means the package loaded. Inspection starts no projection or GPU work and does not qualify
 stabilization. The existing camera availability fields still describe legacy rendering.
 
-Only the experimental X4 camera profile is eligible. Import still needs a matching LRV,
-verified clock alignment and the usual lens question. MAX inspection cannot establish the
-last oriented frame, so select legacy for MAX. A failed Sisu360 inspection never retries via
+X4 import still needs a matching LRV, verified clock alignment and the usual lens
+question. For GoPro MAX 5.6K originals, install a wheel with `inspect(..., motion=True)`
+and exact motion coverage. The inspector compares the sensor period to both video
+clocks and excludes a verified one-frame tail without orientation. It does not
+use a legacy cache entry or infer coverage from a rounded duration. Orientation
+quality and MAX proxy rendering remain unqualified. A failed Sisu360 inspection never retries via
 the legacy renderer. Sampling, previews and exports still require the legacy renderer.
 Remove the setting or set it to `"legacy"` to restore the normal import path.
 

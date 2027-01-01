@@ -1,4 +1,5 @@
-"""Opt-in native inventory checks. Rendering remains on the existing renderer."""
+"""Opt-in inventory and isolated frame helpers. Application rendering remains unchanged."""
+from collections.abc import Mapping
 from fractions import Fraction
 from importlib import import_module
 from pathlib import Path
@@ -100,3 +101,80 @@ def inspect_max(path):
     # Info.duration alone cannot establish the last frame covered by orientation data.
     raise ScoutError("SISU360_MAX_TIMING", "Sisu360 cannot verify the oriented GoPro MAX frame count. Use legacy.",
                      "Set native_inspector to legacy and rescan.")
+
+
+def load_renderer():
+    """Check only the optional frame API. This does not qualify a camera or choose a renderer."""
+    native = load()
+    source = getattr(native, "Source", None)
+    frame = getattr(native, "Frame", None)
+    methods = ((native, "open"), (native, "View"), (source, "seek_pts"), (source, "next"),
+               (frame, "render"), (frame, "render_views"))
+    if not all(callable(getattr(owner, name, None)) for owner, name in methods):
+        raise ScoutError("SISU360_VERSION", "Incompatible Sisu360 frame API.",
+                         "Install a compatible Sisu360 >=0.1,<0.2 wheel or select legacy.", 1)
+    return native
+
+
+def _pts(value):
+    # INT64_MIN means unknown to FFmpeg. Never silently round a float.
+    if type(value) is not int or not -(2**63) < value < 2**63:
+        raise ValueError("Expected an absolute integer PTS")
+    return value
+
+
+def _angles(pose):
+    if not isinstance(pose, Mapping):
+        raise ValueError("Expected a camera pose")
+    return {name: pose[name] for name in ("yaw", "pitch", "roll", "fov") if name in pose}
+
+
+def from_y_up(pose):
+    """Adapt only stitched equirect.aim keys. Native X4 and MAX keys already use image roll."""
+    angles = _angles(pose)
+    if "roll" in angles:
+        angles["roll"] = -angles["roll"]
+    return angles
+
+
+def views_at(source, camera_module, pts, angles, size, projection="stereographic", hold="camera"):
+    """Sample BGR views with one seek. Between pictures, seek_pts selects the previous picture."""
+    width, height = size
+    if any(type(n) is not int or n <= 0 for n in (width, height)):
+        raise ValueError("Expected positive integer dimensions")
+    views = [camera_module.View(width=width, height=height, projection=projection,
+                                stabilization=hold, **_angles(pose)) for pose in angles]
+    if not views:
+        raise ValueError("Expected at least one view")
+    frame = source.seek_pts(_pts(pts))
+    if frame is None:
+        raise ValueError("Outside recording")
+    images = frame.render_views(views)
+    if len(images) != len(views):
+        raise ValueError("Incomplete set of views")
+    return images
+
+
+def frames_at(source, positions):
+    """Yield the exact PTS from the selected input stream's presentation table.
+
+    Use a fresh iterator per cut and a single reader per source. Repeated PTS
+    explicitly hold a frame. Forward skips decode intervening pictures. A
+    backwards jump seeks again. No gap or final hold is inferred from FPS.
+    """
+    frame = None
+    for target in positions:
+        pts = _pts(target)
+        if frame is None or pts < frame.pts:
+            frame = source.seek_pts(pts)
+        else:
+            while frame.pts < pts:
+                previous = frame.pts
+                frame = source.next()
+                if frame is None:
+                    break
+                if _pts(frame.pts) <= previous:
+                    raise ValueError("Non-increasing decoder PTS")
+        if frame is None or _pts(frame.pts) != pts:
+            raise ValueError("Missing picture at requested PTS")
+        yield frame

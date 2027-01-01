@@ -14,6 +14,12 @@ If the agent cannot install or update because its sandbox lacks access, use the 
 
 For X4 and GoPro MAX, prefer [`rippe77/reframe360` on `local-render-speed`](USAGE.md#set-up-reframe360-on-windows) when choosing a package or building from source. At setup and on each SisuCutAI upgrade with a native renderer, [check the fork for updates](USAGE.md#check-for-reframe360-updates). Compare the installed build commit with the remote branch tip and report any relevant changes or missing information. Leave the installed renderer and its checkout unchanged during the check.
 
+## Sisu360 integration in SisuCutAI
+
+Keep SisuCutAI `main` usable with reframe360 and without Sisu360 installed. Before making an integration change that requires Sisu360 or could break existing workflows, create `sisu360-integration` from SisuCutAI `main` or resume that branch. Prefer a separate Git worktree so the everyday checkout stays on `main`. Commit and push that work only to the integration branch in the SisuCutAI repository.
+
+Keep the changes there until the intended workflow works end to end and passes its quality and performance checks. Before merging, test SisuCutAI with and without Sisu360, including existing projects, reframe360 rendering and rollback. Changing the default renderer requires separate owner approval.
+
 ## Editing and framing
 
 For archive requests across projects, read [the SQL schema and examples](docs/DATABASE.md). Use `query` with SQL filters and select just the fields needed. Keep paths, exact coordinates and transcripts local. Use [ordered film sources](TRIP-EDITS.md#use-recordings-from-multiple-projects) when an edit spans projects. Review the relevant source projects' feedback and recording settings.

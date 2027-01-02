@@ -206,6 +206,49 @@ def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch
         assert not film.use_sisu360_preview(dict(shot, **changed), {"camera"})
 
 
+def test_review_cache_updates_sync_selection_and_labels(tmp_path, monkeypatch):
+    cfg = SimpleNamespace(root=tmp_path, sisu360_bare_x4_preview={"camera"}, sisu360_preview_cache=True)
+    shot = dict(shot_id="s02", kind="x4", asset_id="camera", number=1, source_in_ms=3000,
+                timeline_in_ms=4000, sync_event=dict(timeline_ms=4250, target="beat"),
+                ease="smooth", keyframes=[
+                    dict(offset_ms=0, yaw=170, pitch=0, roll=0, fov=100),
+                    dict(offset_ms=1000, yaw=-160, pitch=-5, roll=0, fov=120),
+                ])
+    data = dict(shots=[shot], script={"aspect": "16:9"})
+    decoded, labels = [], []
+
+    def render_into(index, out):
+        decoded.append(index)
+        out.fill(index)
+
+    def sheet(images, captions, *args):
+        labels[:] = captions
+        assert [image.getpixel((0, 0))[0] for image in images] == decoded
+        return []
+
+    asset = dict(proxy=dict(path="test.lrv", nominal_rate="24/1"))
+    capture = SimpleNamespace(identity=("test",), open_preview=lambda _:
+                              (SimpleNamespace(render_into=render_into), 24))
+    monkeypatch.setattr(adapter, "X4Capture", lambda _: capture)
+    monkeypatch.setattr(film, "inventory_for_plan", lambda *_a, **_kw: {"assets": {"camera": asset}})
+    monkeypatch.setattr(film, "sheet", sheet)
+    monkeypatch.setattr(cutcheck, "summary", lambda *_: {})
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=2**31))
+
+    def hits():
+        return film.preview(SimpleNamespace(cfg=cfg), data, tmp_path)["sisu360_preview_cache_hits"]
+
+    assert hits() == [] and decoded == [0, 5, 6, 7, 12, 17, 23]
+    assert labels[2] == "s02 #1 +0.25s  beat"
+    shot["sync_event"]["target"] = "downbeat"
+    assert hits() == ["s02"] and labels[2] == "s02 #1 +0.25s  downbeat"
+    decoded.clear()
+    shot["sync_event"]["timeline_ms"] = 4000
+    assert hits() == [] and decoded == [0, 1, 6, 12, 17, 23]
+    assert labels[0] == "s02 #1 +0.00s  downbeat"
+    assert hits() == ["s02"]
+
+
 def test_review_cache_portrait_and_unavailable_storage(tmp_path, monkeypatch):
     cfg = SimpleNamespace(root=tmp_path)
     rendered = []

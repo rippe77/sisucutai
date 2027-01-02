@@ -44,7 +44,7 @@ def views(cat):
     def pilot(p):
         inv = manifest(p)
         engines = providers.engines(cat) if providers.service(cat.cfg) else [scout.engine(cat)]
-        return [k for v in engines for k in cat.get("samples", scout.sample_index_key(p, inv, v), {})]
+        return [k for v in engines for k in cat.get("samples", scout.active_sample_index_key(cat, p, inv, v), {})]
 
     def visual(p, aid):
         # Resolve one recording at a time using the same corrections as recap.

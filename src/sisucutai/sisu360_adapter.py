@@ -147,6 +147,70 @@ def load_renderer():
     return native
 
 
+def load_analysis():
+    native = load()
+    revision = getattr(native, "pixel_revision", None)
+    if not callable(getattr(native, "VideoCapture", None)) or type(revision) is not int or revision < 14:
+        raise ScoutError("SISU360_VERSION", "Sisu360 analysis needs the reference capture API.",
+                         "Install a CUDA-enabled wheel with pixel revision 14 or later.", 1)
+    return native
+
+
+class X4Analysis:
+    """One selected-history capture per analysis batch on an explicitly confirmed X4."""
+
+    def __init__(self, asset):
+        self.native = load_analysis()
+        try:
+            proxy = asset["proxy"]
+            if asset["kind"] != "x4" or not asset["mapping"]["verified"]:
+                raise ValueError("unverified X4 pair")
+            self.original = Path(asset["path"])
+            self.options = dict(lens="bare", proxy=Path(proxy["path"]), motion=True,
+                                orientation="reframe", seam="reframe", seam_history="selected")
+            info = self.native.inspect(self.original, **self.options)
+            time_base = Fraction(info.num, info.den)
+            if (info.model != "Insta360 X4" or info.layout != "insta" or info.mode != "standard"
+                    or info.lens != "bare" or not info.proxy or info.tracks != 1
+                    or info.start_pts != asset["start_pts"] or info.start_pts != proxy["start_pts"]
+                    or time_base != Fraction(asset["time_base"]) or time_base != Fraction(proxy["time_base"])
+                    or info.motion_frames <= 0 or info.motion_step_pts <= 0
+                    or 1 / (time_base * info.motion_step_pts) not in (24, Fraction(30000, 1001))
+                    or info.matrix not in ("bt709", "unknown") or info.transfer not in ("bt709", "unknown")):
+                raise ValueError("unqualified X4 analysis profile")
+            self.info = info
+            self.identity = (self.native.__version__, self.native.pixel_revision,
+                             asset["sha256"], proxy["sha256"], info.calibration_id, info.num,
+                             info.den, info.start_pts, info.motion_step_pts, info.primaries,
+                             info.transfer, info.matrix, info.range, "bare", "cuda")
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError, KeyError, ZeroDivisionError):
+            raise ScoutError("SISU360_ANALYSIS_INPUT", "Sisu360 could not verify the selected X4 pair.",
+                             "Check the original and the aligned bare-lens X4 proxy.") from None
+
+    def render(self, positions, views, size):
+        """Yield the named views of each exact source picture in request order."""
+        width, height = size
+        try:
+            args = [self.native.View(width=width, height=height, projection="stereographic",
+                                     stabilization="world", interpolation="reframe", **_angles(view))
+                    for view in views]
+            divisor = self.native.reframe_divisor(self.info.height, args)
+            with self.native.VideoCapture(self.original, backend="cuda", view=args[0],
+                                          reframe_divisor=divisor, **self.options) as capture:
+                if capture.info.backend != "cuda":
+                    raise ValueError("missing CUDA renderer")
+                for pts in positions:
+                    if not capture.seek_pts(_pts(pts)) or capture.pts != pts:
+                        raise ValueError("missing exact source picture")
+                    images = capture.render_views(args, fine=True)
+                    if len(images) != len(args):
+                        raise ValueError("incomplete analysis views")
+                    yield images
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            raise ScoutError("SISU360_ANALYSIS_RENDER", "Sisu360 could not render the X4 analysis batch.",
+                             "Verify CUDA, the proxy and the source clock in the current environment.") from None
+
+
 def _pts(value):
     # INT64_MIN means unknown to FFmpeg. Never silently round a float.
     if type(value) is not int or not -(2**63) < value < 2**63:

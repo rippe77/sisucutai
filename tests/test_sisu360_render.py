@@ -8,8 +8,123 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sisucutai import camera, equirect, sisu360_adapter as adapter
+from PIL import Image
+
+from sisucutai import camera, equirect, scout, sisu360_adapter as adapter
 from sisucutai.core import ScoutError
+
+
+def test_x4_analysis_uses_one_exact_seek_for_all_four_views(monkeypatch):
+    calls = []
+    info = SimpleNamespace(model="Insta360 X4", layout="insta", mode="standard", lens="bare",
+                           proxy=True, tracks=1, start_pts=0, num=1, den=24000, motion_frames=12,
+                           motion_step_pts=1000, matrix="unknown", transfer="unknown",
+                           primaries="unknown", range="unknown", calibration_id="synthetic", height=1920)
+
+    class Capture:
+        info = SimpleNamespace(backend="cuda")
+
+        def __init__(self, path, **options):
+            calls.append(("open", path.name, options["backend"], options["seam_history"]))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            calls.append(("close",))
+
+        def seek_pts(self, pts):
+            calls.append(("seek", pts))
+            self.pts = pts
+            return True
+
+        def render_views(self, views, *, fine):
+            calls.append(("draw", len(views), fine))
+            w, h = views[0]["width"], views[0]["height"]
+            return [np.full((h, w, 3), (10, 41, 170), np.uint8) for _ in views]
+
+    native = SimpleNamespace(__version__="0.1.0", pixel_revision=14, inspect=lambda *_a, **_kw: info,
+                             View=lambda **kwargs: kwargs, VideoCapture=Capture,
+                             reframe_divisor=lambda _height, _views: 1)
+    monkeypatch.setattr(adapter, "load_analysis", lambda: native)
+    asset = dict(kind="x4", path="test.insv", start_pts=0, time_base="1/24000", sha256="original",
+                 mapping={"verified": True},
+                 proxy=dict(path="test.lrv", start_pts=0, time_base="1/24000", sha256="proxy"))
+    capture = adapter.X4Analysis(asset)
+    sheets = list(camera.capture_analysis(capture, [(12, 1000), (54, 2000)]))
+    assert calls == [("open", "test.insv", "cuda", "selected"),
+                     ("seek", 1000), ("draw", 4, True), ("seek", 2000), ("draw", 4, True), ("close",)]
+    assert [sheet.size for sheet in sheets] == [(768, 480)] * 2
+    assert sheets[0].getpixel((25, 30)) == (170, 41, 10)
+
+    asset["proxy"]["time_base"] = "1/30000"
+    with pytest.raises(ScoutError) as fault:
+        adapter.X4Analysis(asset)
+    assert fault.value.code == "SISU360_ANALYSIS_INPUT"
+
+
+def test_x4_analysis_cache_replays_a_stable_batch_and_allows_rollback(monkeypatch):
+    class Catalogue:
+        cfg = SimpleNamespace(sisu360_bare_x4_analysis=frozenset({"A"}))
+        records = {}
+
+        def get(self, category, key, default=None):
+            return self.records.get((category, key), default)
+
+        def put(self, category, key, value):
+            self.records[category, key] = value
+
+        def error(self, *args):
+            pytest.fail(str(args))
+
+    class MockVision:
+        key = backend = model_id = "mock"
+        live = True
+        retries = calls = 0
+
+        def inference_key(self, views):
+            return tuple(views)
+
+        def observe(self, _key, image, _views, _time):
+            self.calls += 1
+            return {}, image.size
+
+    catalogue = Catalogue()
+    asset = dict(kind="x4", range=[0, 6000], sha256="original", proxy=dict(sha256="proxy"))
+    inventory = dict(id="synthetic", assets={"A": asset})
+    rendered = []
+    frames = [[1000, 20], [3000, 60], [5000, 100]]
+    samples = [tuple(frame) for frame in frames]
+    monkeypatch.setattr(scout, "measures", lambda *_: [])
+    monkeypatch.setattr(camera, "presentation", lambda *_: frames)
+    monkeypatch.setattr(adapter, "load_analysis", lambda: SimpleNamespace(__version__="0.1.0", pixel_revision=14))
+    monkeypatch.setattr(adapter, "X4Analysis", lambda _: SimpleNamespace(identity=("synthetic",)))
+
+    def images(renderer, samples):
+        rendered.append((renderer, list(samples)))
+        return [Image.new("RGB", (768, 480)) for _ in samples]
+
+    monkeypatch.setattr(camera, "capture_analysis", lambda _, samples: images("sisu360", samples))
+    monkeypatch.setattr(camera, "extract", lambda _cfg, _asset, samples: images("legacy", samples))
+
+    first = scout.analyze(catalogue, "test", inv=inventory, vision=MockVision())
+    active_key = scout.active_sample_index_key(catalogue, "test", inventory, MockVision())
+    active_index = catalogue.get("samples", active_key)
+    del catalogue.records["observations", next(iter(active_index))]
+    second = scout.analyze(catalogue, "test", inv=inventory, vision=MockVision())
+    assert (first["vision_calls"], second["vision_calls"], second["cache_hits"]) == (3, 1, 2)
+    assert rendered == [("sisu360", samples), ("sisu360", samples)]
+
+    catalogue.put("roots", "test", ["library"])
+    assert not scout.analysis_assets(catalogue, "test", inventory)
+    catalogue.records.pop(("roots", "test"))
+    catalogue.cfg.sisu360_bare_x4_analysis = frozenset()
+    legacy_key = scout.active_sample_index_key(catalogue, "test", inventory, MockVision())
+    assert legacy_key == scout.sample_index_key("test", inventory, MockVision())
+    assert active_key != legacy_key
+    scout.analyze(catalogue, "test", inv=inventory, vision=MockVision())
+    assert rendered[-1] == ("legacy", samples)
+    assert set(active_index).isdisjoint(catalogue.get("samples", legacy_key))
 
 
 def test_shared_instant():

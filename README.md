@@ -221,8 +221,26 @@ and exact motion coverage. The inspector compares the sensor period to both vide
 clocks and excludes a verified one-frame tail without orientation. It does not
 use a legacy cache entry or infer coverage from a rounded duration. Orientation
 quality and MAX proxy rendering remain unqualified. A failed Sisu360 inspection never retries via
-the legacy renderer. Sampling, previews and exports still require the legacy renderer.
+the legacy renderer. Moving previews and exports still use the legacy renderer.
 Remove the setting or set it to `"legacy"` to restore the normal import path.
+
+### Experimental X4 pilot sampling
+
+The integration branch can use the installed CUDA-enabled Sisu360 wheel (pixel
+revision 14 or newer) for the pilot's four-view analysis sheets. Verify that
+the selected assets were recorded with bare Insta360 X4 lenses and have an
+aligned LRV. The supported pilot combinations use standard mode at 24 or
+30000/1001 fps. Add the confirmed IDs from the pilot catalogue to the top level
+of the private TOML configuration.
+
+```toml
+sisu360_bare_x4_analysis = ["CONFIRMED_ASSET_ID"]
+```
+
+Run `sisucutai analyze --pilot --project PROJECT_ID`. Sisu360 reads each
+requested source picture once and renders the four views in process. Existing
+legacy observations and the new capture observations use separate cache keys.
+Remove the asset IDs to restore the pilot's original analysis path and cache.
 
 ## Licence
 

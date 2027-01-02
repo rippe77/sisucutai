@@ -391,8 +391,7 @@ def native(cfg, a, command, path, keys, times=(), *, size=(1280, 720), original=
     return x4_sheet(cfg, a, command, path, keys, times, size, reference_frame)
 
 
-def tiles(sheet, count):
-    # Native sheets place each caption in a 20 pixel band above the picture.
+def analysis_sheet_size(count):
     cols = 1
     while True:
         w = 1536 // cols // 2 * 2
@@ -401,6 +400,12 @@ def tiles(sheet, count):
         if rows * (h + 20) <= 1536:
             break
         cols += 1
+    return cols, rows, w, h
+
+
+def tiles(sheet, count):
+    # Native sheets place each caption in a 20 pixel band above the picture.
+    cols, rows, w, h = analysis_sheet_size(count)
     require(sheet.size == (min(cols, count)*w, rows*(h+20)), "Unknown native preview layout.",
             "Verify the reframe360 sheet format before using frames for vision.")
     for i in range(count):
@@ -441,6 +446,16 @@ def extract(cfg, a, samples):
         grouped = project(cfg, a, [t for t, _ in samples], VIEWS)
         for t, _ in samples:
             yield mosaic(list(grouped[t].values()), list(VIEWS), 2, (384, 216))
+
+
+def capture_analysis(capture, samples):
+    """Produce the scout's four-view sheets from the exact selected PTS."""
+    _, _, width, height = analysis_sheet_size(len(samples))
+    positions = [pts for _, pts in samples]
+    for rasters in capture.render(positions, VIEWS.values(), (width, height)):
+        images = [Image.fromarray(bgr[..., ::-1]).resize((384, 216), Image.Resampling.LANCZOS)
+                  for bgr in rasters]
+        yield mosaic(images, list(VIEWS), 2, (384, 216))
 
 
 def offsets(shot):

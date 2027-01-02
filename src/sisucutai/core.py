@@ -191,6 +191,11 @@ class Config:
         self.native_inspector = self.settings.get("native_inspector", "legacy")
         require(self.native_inspector in ("legacy", "sisu360"),
                 "Unknown native_inspector. Choose legacy or sisu360.")
+        analysis_assets = self.settings.get("sisu360_bare_x4_analysis", [])
+        require(isinstance(analysis_assets, list) and all(isinstance(asset, str) and asset
+                                                          for asset in analysis_assets),
+                "sisu360_bare_x4_analysis must list confirmed bare X4 asset IDs.")
+        self.sisu360_bare_x4_analysis = frozenset(analysis_assets)
         layout = self.settings.get("storage_layout", "classic")
         require(layout in ("classic", "split"), "Unknown storage_layout. Choose classic or split.")
         self.split = layout == "split"

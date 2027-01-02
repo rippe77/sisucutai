@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from . import camera, providers
+from . import camera, providers, sisu360_adapter
 from .core import SPHERICAL_KINDS, ScoutError, digest, identifier, load, require
 from .inventory import pcm, projection_question
 from .vision import Vision, usage
@@ -72,13 +72,27 @@ def signals(metrics, t, lo):
     return dict(peak, burst=energy(peak))
 
 
-def sample_index_key(project, inv, vision):
+def sample_index_key(project, inv, vision, *, analysis=()):
     keys = [project, inv["id"], vision.key]
     if any(asset["kind"] == "flat" for asset in inv["assets"].values()):
         keys.append(vision.inference_key(["flat"]))
     if any(asset["kind"] == "gopro_max" for asset in inv["assets"].values()):
         keys.append(camera.MAX_PROJECTION)
+    if analysis:
+        native = sisu360_adapter.load_analysis()
+        keys.append(("sisu360-analysis-v1", native.__version__, native.pixel_revision, analysis))
     return digest(*keys)
+
+
+def analysis_assets(cat, project, inv):
+    selected = getattr(cat.cfg, "sisu360_bare_x4_analysis", ())
+    if selected and not cat.get("roots", project):
+        return tuple(sorted(set(selected).intersection(inv["assets"])))
+    return ()
+
+
+def active_sample_index_key(cat, project, inv, vision):
+    return sample_index_key(project, inv, vision, analysis=analysis_assets(cat, project, inv))
 
 
 def engine(cat):
@@ -95,7 +109,7 @@ def catalogue(cat, project):
     if cat.get("roots", project):
         from .library import catalogue as library_catalogue
         return library_catalogue(cat, project, inv, vision) | questions
-    index = cat.get("samples", sample_index_key(project, inv, vision), {})
+    index = cat.get("samples", active_sample_index_key(cat, project, inv, vision), {})
     videos = {aid: dict(asset_id=aid, kind=a["kind"], range_ms=a["range"],
                         coarse=0, refined=0) for aid, a in inv["assets"].items()}
     for key, coarse in index.items():
@@ -119,7 +133,8 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, 
     require(inv["assets"], "No usable recordings.", "Check unresolved entries from scan.")
     vision = vision or engine(cat)
     cloud = vision.backend in providers.SERVICES
-    root_key = sample_index_key(project, inv, vision)
+    opted = analysis_assets(cat, project, inv)
+    root_key = sample_index_key(project, inv, vision, analysis=opted)
     # Dense library passes rebuild their index from exact matches across services.
     # A pilot instead accumulates separate selections under its own service.
     lookup = {} if alternatives else cat.get("samples", root_key, {})
@@ -152,11 +167,35 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, 
             projection = digest("extract-v3", views, a["sha256"], a.get("proxy", {}).get("sha256"),
                                 [384, 216, 2, 2] if a["kind"] in SPHERICAL_KINDS else camera.size(a), 768)
             projection = camera.projection_key(a, projection)
+            if cloud:
+                from .luna import LIMIT
+                batch = LIMIT
+            else:
+                batch = 12 if a["kind"] in SPHERICAL_KINDS else 1
+            requests = [(tuple(camera.nearest(frames, target)), target) for target in targets]
+            capture = None
+            planned = []
+            projection_by_sample = {}
+            if aid in opted:
+                try:
+                    capture = sisu360_adapter.X4Analysis(a)
+                except ScoutError as exc:
+                    cat.error(aid, exc.code, str(exc))
+                    failed += len(targets)
+                    continue
+                # Resolve batches before looking for cached views. The tile
+                # raster and each still's seam history depend on the batch.
+                ordered = sorted({sample for sample, _ in requests})
+                for start in range(0, len(ordered), batch):
+                    group = ordered[start:start+batch]
+                    stamp = digest(projection, capture.identity, group, camera.analysis_sheet_size(len(group)))
+                    projection_by_sample.update((sample, stamp) for sample in group)
+                    planned.append(group)
             pending = {}
             inferences = [v.inference_key(views) for v in (vision, *alternatives)]
-            for target in targets:
-                t, pts = camera.nearest(frames, target)
-                keys = [digest(inference, projection, pts) for inference in inferences]
+            for (t, pts), target in requests:
+                stamp = projection_by_sample.get((t, pts), projection)
+                keys = [digest(inference, stamp, pts) for inference in inferences]
                 key = next((k for k in keys if cat.get("observations", k)), None)
                 if key:
                     hits += 1
@@ -167,19 +206,22 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, 
                 raise ScoutError("MODEL_OFFLINE", "Missing samples require the local model.",
                                  "Start Ollama and verify the configured model in doctor.", 1)
             todo = sorted(pending)
-            if cloud:
-                from .luna import LIMIT
-                batch = LIMIT
-            else:
-                batch = 12 if a["kind"] in SPHERICAL_KINDS else 1
+            if not capture:
+                planned = [todo[i:i+batch] for i in range(0, len(todo), batch)]
             if todo and vision.backend != "mock":
                 print(f"{aid} | {len(todo)} missing samples", file=sys.stderr, flush=True)
-            for i in range(0, len(todo), batch):
+            for render_batch in planned:
                 if stopped and stopped():
                     return
-                group = todo[i:i+batch]
+                group = [sample for sample in render_batch if sample in pending]
+                if not group:
+                    continue
                 try:
-                    images = list(camera.extract(cat.cfg, a, group))
+                    if capture:
+                        rendered = dict(zip(render_batch, camera.capture_analysis(capture, render_batch), strict=True))
+                        images = [rendered[sample] for sample in group]
+                    else:
+                        images = list(camera.extract(cat.cfg, a, group))
                     require(len(images) == len(group), "Missing decoded samples.")
                 except (ScoutError, OSError, ValueError) as exc:
                     cat.error(aid, "EXTRACT_FAILED", str(exc) if isinstance(exc, ScoutError) else type(exc).__name__)
@@ -191,7 +233,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, 
                     thumb = image.convert("L").resize((16, 9)).tobytes().hex()
                     rows.append(dict(key=key, asset_id=aid, kind=a["kind"], t=t, pts=pts, target=target,
                                      appearance=thumb, views=views, size=image.size, model=vision.model_id,
-                                     inference=inferences[0], projection=projection,
+                                     inference=inferences[0], projection=projection_by_sample.get((t, pts), projection),
                                      backend=vision.backend))
                 if stopped and stopped():
                     return
@@ -413,7 +455,7 @@ def select(cat, project, edit, brief_file, refine):
             sum(s["seconds"] for s in brief["sections"]) == 25 and all(s["seconds"] > 0 for s in brief["sections"]),
             "Use the 25-second landscape pilot brief.")
     profile = load(cat.cfg.profiles / (identifier(brief["profile"]) + ".json"))
-    key = sample_index_key(project, inv, vision)
+    key = active_sample_index_key(cat, project, inv, vision)
     index = cat.get("samples", key, {})
     require(index, "No observations for this inventory and backend.", "Run analyze --pilot.")
     coarse = {k: v for k, v in index.items() if v}

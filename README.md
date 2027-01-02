@@ -224,7 +224,7 @@ and exact motion coverage. The inspector compares the sensor period to both vide
 clocks and excludes a verified one-frame tail without orientation. It does not
 use a legacy cache entry or infer coverage from a rounded duration. Orientation
 quality and MAX proxy rendering remain unqualified. A failed Sisu360 inspection never retries via
-the legacy renderer. Moving previews and exports still use the legacy renderer.
+the legacy renderer. Final exports use the legacy renderer.
 Remove the setting or set it to `"legacy"` to restore the normal import path.
 
 ### Experimental X4 pilot sampling
@@ -244,6 +244,16 @@ Run `sisucutai analyze --pilot --project PROJECT_ID`. Sisu360 reads each
 requested source picture once and renders the four views in process. Existing
 legacy observations and the new capture observations use separate cache keys.
 Remove the asset IDs to restore the pilot's original analysis path and cache.
+
+### Experimental X4 film review sheets
+
+Add a confirmed bare X4 asset ID to `sisu360_bare_x4_preview` in the
+private configuration to generate review sheets directly from the proxy
+in `film --stage preview`. The branch uses the installed CUDA wheel
+for one-speed stereographic shots in the World frame. Shots with explicit
+speed, zoom, other reference frames or other lenses continue through the
+existing preview path. The preview report lists the shots rendered in
+process. Remove the asset IDs to restore the original review path.
 
 ## Licence
 

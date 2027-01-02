@@ -168,8 +168,8 @@ def load_analysis():
     return native
 
 
-class X4Analysis:
-    """One selected-history capture per analysis batch on an explicitly confirmed X4."""
+class X4Capture:
+    """Verify one original and proxy for in-process X4 analysis and previews."""
 
     def __init__(self, asset):
         self.native = load_analysis()
@@ -221,6 +221,27 @@ class X4Analysis:
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
             raise ScoutError("SISU360_ANALYSIS_RENDER", "Sisu360 could not render the X4 analysis batch.",
                              "Verify CUDA, the proxy and the source clock in the current environment.") from None
+
+    def open_preview(self, definition):
+        """Use the same shot keys and playback timing as the proxy preview."""
+        try:
+            spec = self.native.ShotSpec()
+            spec.width, spec.height = definition["width"], definition["height"]
+            spec.bits = 8
+            spec.duration_frames = definition["duration_frames"]
+            spec.fps_num = definition["frame_rate"]["frames"]
+            spec.fps_den = definition["frame_rate"]["seconds"]
+            spec.stabilization, spec.projection = definition["reference_frame"], definition["projection"]
+            for name in ("source_time_s", "yaw_deg", "pitch_deg", "roll_deg",
+                         "horizontal_fov_deg", "virtual_shutter_angle_deg"):
+                setattr(spec, name, [self.native.ShotKey(**key) for key in definition[name]])
+            shot = self.native.open_shot(self.original, spec, "cuda", "bare", self.options["proxy"], preview=True)
+            if shot.frame_count != spec.duration_frames or not shot.info.proxy or shot.info.backend != "cuda":
+                raise ValueError("unexpected X4 preview source or clock")
+            return shot, float(Fraction(spec.fps_num, spec.fps_den))
+        except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+            raise ScoutError("SISU360_PREVIEW_RENDER", "Sisu360 could not open the X4 proxy preview.",
+                             "Verify CUDA, proxy alignment and the shot settings.") from None
 
 
 def _pts(value):

@@ -178,7 +178,7 @@ def analyze(cat, project, inv=None, vision=None, windows=None, *, stopped=None, 
             projection_by_sample = {}
             if aid in opted:
                 try:
-                    capture = sisu360_adapter.X4Analysis(a)
+                    capture = sisu360_adapter.X4Capture(a)
                 except ScoutError as exc:
                     cat.error(aid, exc.code, str(exc))
                     failed += len(targets)

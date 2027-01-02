@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from . import camera, grading, looks, music, recap, retime, soundtrack, tracking, follow
+from . import camera, grading, looks, music, recap, retime, sisu360_adapter, soundtrack, tracking, follow
 from .core import SPHERICAL_KINDS, ScoutError, digest, identifier, load, publish, require
 
 SIZES = {"16:9": (3840, 2160), "9:16": (2160, 3840)}
@@ -553,35 +553,77 @@ def compare_reference_frames(cat, data, folder):
     return result
 
 
+def preview_positions(shot, length, fps, count):
+    indices = set(np.linspace(0, length-1, count).round().astype(int))
+    event = None
+    if "sync_event" in shot:
+        time = (shot["sync_event"]["timeline_ms"] - shot["timeline_in_ms"])/1000
+        event = min(length-1, round(time*fps))
+        indices.update(i for i in range(event-1, event+2) if 0 <= i < length)
+    return sorted(map(int, indices)), event
+
+
+def use_sisu360_preview(shot, confirmed):
+    return (bool(confirmed) and shot["asset_id"] in confirmed and shot["kind"] == "x4"
+            and shot.get("lens_profile", "auto") in ("auto", "bare")
+            and shot.get("reference_frame", "world") == "world"
+            and shot.get("projection", camera.DEFAULT_PROJECTION) == camera.DEFAULT_PROJECTION
+            and not {"speed_curve", "zoom_keys", "frame_sampling"}.intersection(shot))
+
+
 def preview(cat, data, folder):
     images, labels = [], []
     frames = {}
     max_sources = {}
-    for path,s in zip(clips(cat, data), data["shots"], strict=True):
+    confirmed = getattr(cat.cfg, "sisu360_bare_x4_preview", ())
+    selected = {shot["shot_id"] for shot in data["shots"] if use_sisu360_preview(shot, confirmed)}
+    legacy = [shot for shot in data["shots"] if shot["shot_id"] not in selected]
+    paths = iter(clips(cat, dict(data, shots=legacy)) if legacy else ())
+    assets = inventory_for_plan(cat, data, check=True)["assets"] if selected else {}
+    aspect = data["script"]["aspect"]
+    count = 6 if aspect == "9:16" else 5
+
+    def add(shot, index, fps, frame, event):
+        image = Image.fromarray(frame[:, :, ::-1])
+        image.thumbnail((640, 640))
+        images.append(image)
+        frames[shot["shot_id"]].append(image)
+        mark = "  " + shot["sync_event"]["target"] if index == event else ""
+        labels.append(f"{shot['shot_id']} #{shot['number']} +{index/fps:.2f}s{mark}")
+
+    for s in data["shots"]:
+        frames[s["shot_id"]] = []
+        if s["shot_id"] in selected:
+            asset = assets[s["asset_id"]]
+            capture = sisu360_adapter.X4Capture(asset)
+            definition = camera.shot_spec(asset["proxy"], camera.recording_times(s), HD[aspect],
+                                          False, lens_profile="bare")
+            reader, fps = capture.open_preview(definition)
+            indices, event = preview_positions(s, reader.frame_count, fps, count)
+            try:
+                for i in indices:
+                    add(s, i, fps, reader.render(i), event)
+            except (OSError, RuntimeError, ValueError):
+                raise ScoutError("SISU360_PREVIEW_RENDER", "Sisu360 could not draw the X4 proxy preview.",
+                                 "Verify the proxy and framing controls.") from None
+            finally:
+                del reader
+            continue
+        path = next(paths)
         if s["kind"] == "gopro_max":
             facts = cat.get("clip_verification", path.stem, {})
             max_sources[s["shot_id"]] = facts.get("source_quality", "unknown")
         with tracking.video(path) as cap:
             length = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-            n = 6 if data["script"]["aspect"] == "9:16" else 5
-            chosen = set(np.linspace(0, length-1, n).round().astype(int))
-            frame_at = None
-            if "sync_event" in s:
-                event = (s["sync_event"]["timeline_ms"]-s["timeline_in_ms"])/1000
-                frame_at = min(length-1,round(event*cap.get(cv2.CAP_PROP_FPS)))
-                chosen.update(i for i in range(frame_at-1,frame_at+2) if 0 <= i < length)
-            samples = frames[s["shot_id"]] = []
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            indices, event = preview_positions(s, length, fps, count)
+            chosen = set(indices)
             for i in range(length):
                 require(cap.grab(), "Preview decode failed.")
                 if i in chosen:
                     ok, frame = cap.retrieve()
                     require(ok, "Missing preview frame.")
-                    image = Image.fromarray(frame[:,:,::-1])
-                    image.thumbnail((640,640))
-                    images.append(image)
-                    samples.append(image)
-                    mark = "  "+s["sync_event"]["target"] if i == frame_at else ""
-                    labels.append(f"{s['shot_id']} #{s['number']} +{i/cap.get(cv2.CAP_PROP_FPS):.2f}s{mark}")
+                    add(s, i, fps, frame, event)
     paths = sheet(images, labels, data["script"]["aspect"] == "9:16", folder, "preview")
     from . import cutcheck
     checks = cutcheck.summary(cat, data)
@@ -596,6 +638,8 @@ def preview(cat, data, folder):
     if data["script"].get("compare_reference_frames"):
         checks["reference_frame_previews"] = compare_reference_frames(cat, data, folder)
     sources = {"max_source_quality": max_sources} if max_sources else {}
+    if selected:
+        sources["sisu360_preview_shots"] = sorted(selected)
     publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks, **sources))
     return dict(previews=paths, checks=checks, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},
                 review=[s["shot_id"] for s in data["shots"] if s.get("framing_review")

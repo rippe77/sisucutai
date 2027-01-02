@@ -10,7 +10,7 @@ import pytest
 
 from PIL import Image
 
-from sisucutai import camera, equirect, scout, sisu360_adapter as adapter
+from sisucutai import camera, cutcheck, equirect, film, scout, sisu360_adapter as adapter
 from sisucutai.core import ScoutError
 
 
@@ -50,7 +50,7 @@ def test_x4_analysis_uses_one_exact_seek_for_all_four_views(monkeypatch):
     asset = dict(kind="x4", path="test.insv", start_pts=0, time_base="1/24000", sha256="original",
                  mapping={"verified": True},
                  proxy=dict(path="test.lrv", start_pts=0, time_base="1/24000", sha256="proxy"))
-    capture = adapter.X4Analysis(asset)
+    capture = adapter.X4Capture(asset)
     sheets = list(camera.capture_analysis(capture, [(12, 1000), (54, 2000)]))
     assert calls == [("open", "test.insv", "cuda", "selected"),
                      ("seek", 1000), ("draw", 4, True), ("seek", 2000), ("draw", 4, True), ("close",)]
@@ -59,7 +59,7 @@ def test_x4_analysis_uses_one_exact_seek_for_all_four_views(monkeypatch):
 
     asset["proxy"]["time_base"] = "1/30000"
     with pytest.raises(ScoutError) as fault:
-        adapter.X4Analysis(asset)
+        adapter.X4Capture(asset)
     assert fault.value.code == "SISU360_ANALYSIS_INPUT"
 
 
@@ -98,7 +98,7 @@ def test_x4_analysis_cache_replays_a_stable_batch_and_allows_rollback(monkeypatc
     monkeypatch.setattr(scout, "measures", lambda *_: [])
     monkeypatch.setattr(camera, "presentation", lambda *_: frames)
     monkeypatch.setattr(adapter, "load_analysis", lambda: SimpleNamespace(__version__="0.1.0", pixel_revision=14))
-    monkeypatch.setattr(adapter, "X4Analysis", lambda _: SimpleNamespace(identity=("synthetic",)))
+    monkeypatch.setattr(adapter, "X4Capture", lambda _: SimpleNamespace(identity=("synthetic",)))
 
     def images(renderer, samples):
         rendered.append((renderer, list(samples)))
@@ -125,6 +125,45 @@ def test_x4_analysis_cache_replays_a_stable_batch_and_allows_rollback(monkeypatc
     scout.analyze(catalogue, "test", inv=inventory, vision=MockVision())
     assert rendered[-1] == ("legacy", samples)
     assert set(active_index).isdisjoint(catalogue.get("samples", legacy_key))
+
+
+def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch):
+    cat = SimpleNamespace(cfg=SimpleNamespace(sisu360_bare_x4_preview={"camera"}))
+    shot = dict(shot_id="s01", kind="x4", asset_id="camera", number=1, source_in_ms=3000,
+                reference_frame="world", ease="smooth", keyframes=[
+                    dict(offset_ms=0, yaw=170, pitch=0, roll=0, fov=100),
+                    dict(offset_ms=1000, yaw=-160, pitch=-5, roll=0, fov=120),
+                ])
+    data = dict(shots=[shot], script={"aspect": "16:9"})
+    asset = dict(proxy=dict(path="test.lrv", nominal_rate="24/1"))
+    monkeypatch.setattr(film, "inventory_for_plan", lambda *_a, **_kw: {"assets": {"camera": asset}})
+    monkeypatch.setattr(film, "clips", lambda *_: pytest.fail("unexpected intermediate preview clip"))
+    monkeypatch.setattr(cutcheck, "summary", lambda *_: {})
+    decoded = []
+
+    def render(index):
+        decoded.append(index)
+        return np.full((30, 40, 3), (10, 41, 170), np.uint8)
+
+    def open_shot(path, spec, backend, lens, proxy, *, preview):
+        assert (path, backend, lens, proxy, preview) == ("test.insv", "cuda", "bare", "test.lrv", True)
+        assert spec.bits == 8 and spec.duration_frames == 24 and (spec.fps_num, spec.fps_den) == (24, 1)
+        assert list(spec.source_time_s) == [dict(frame=0, value=3.0, ease="linear"),
+                                           dict(frame=24, value=4.0, ease="linear")]
+        assert [key["value"] for key in spec.yaw_deg] == [170, -160]
+        return SimpleNamespace(frame_count=24, info=SimpleNamespace(proxy=True, backend="cuda"), render=render)
+
+    capture = object.__new__(adapter.X4Capture)
+    capture.native = SimpleNamespace(ShotSpec=SimpleNamespace, ShotKey=lambda **kwargs: kwargs, open_shot=open_shot)
+    capture.original, capture.options = "test.insv", {"proxy": "test.lrv"}
+    monkeypatch.setattr(adapter, "X4Capture", lambda _: capture)
+    output = film.preview(cat, data, tmp_path)
+    assert decoded == [0, 6, 12, 17, 23]
+    assert output["previews"]
+    assert film.use_sisu360_preview(shot, {"camera"})
+    for changed in (dict(speed_curve=[]), dict(zoom_keys=[]), dict(lens_profile="guard"),
+                    dict(reference_frame="camera_heading"), dict(projection="panini")):
+        assert not film.use_sisu360_preview(dict(shot, **changed), {"camera"})
 
 
 def test_shared_instant():

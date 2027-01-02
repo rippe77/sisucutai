@@ -255,6 +255,21 @@ speed, zoom, other reference frames or other lenses continue through the
 existing preview path. The preview report lists the shots rendered in
 process. Remove the asset IDs to restore the original review path.
 
+For repeated review sheets, optionally set `sisu360_preview_cache = true`
+at the top level. This is off by default. It affects only shots already
+selected for the in-process X4 preview. SisuCutAI still verifies the
+camera pair, rebuilds labels and runs the normal film checks. The report
+lists reused shots under `sisu360_preview_cache_hits`.
+
+The private `cache/film/sisu360` directory under the data root contains
+uncompressed image data. Keep it local and out of Git. Five landscape
+views use about 7.8 MB per shot. New camera keys, selected positions,
+source or proxy digests, calibration, color information or renderer pixel
+revision produce a different entry. A damaged entry is rendered again.
+Writes are skipped if less than 1 GiB would remain free. There is no
+automatic eviction. Disable the option to stop reads and writes. You
+can remove this cache between jobs to reclaim space.
+
 ## Licence
 
 SisuCutAI is released under the [MIT License](LICENSE). See [third-party components and licences](THIRD_PARTY.md) for separate terms. The linked film has its own rights.

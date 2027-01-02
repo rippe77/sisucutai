@@ -196,6 +196,8 @@ class Config:
             require(isinstance(asset_ids, list) and all(isinstance(asset, str) and asset for asset in asset_ids),
                     f"{field} must list confirmed bare X4 asset IDs.")
             setattr(self, field, frozenset(asset_ids))
+        self.sisu360_preview_cache = self.settings.get("sisu360_preview_cache", False)
+        require(type(self.sisu360_preview_cache) is bool, "sisu360_preview_cache must be true or false.")
         layout = self.settings.get("storage_layout", "classic")
         require(layout in ("classic", "split"), "Unknown storage_layout. Choose classic or split.")
         self.split = layout == "split"

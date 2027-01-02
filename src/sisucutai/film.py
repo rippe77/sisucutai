@@ -1,4 +1,9 @@
 """Named trip edits with independent portrait and landscape cameras."""
+import hashlib
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
 import cv2
 import numpy as np
 from PIL import Image
@@ -571,10 +576,59 @@ def use_sisu360_preview(shot, confirmed):
             and not {"speed_curve", "zoom_keys", "frame_sampling"}.intersection(shot))
 
 
+def cached_preview_frames(cfg, capture, definition, indices):
+    """Reuse the exact selected BGR8 images from a verified X4 proxy."""
+    key = digest("sisu360-film-bgr8-v1", capture.identity, definition, indices)
+    path = cfg.root/"cache"/"film"/"sisu360"/(key+".bgr")
+    # The two HD review shapes both use a 960-pixel preview long side.
+    shape = (definition["height"]//2, definition["width"]//2, 3)
+    # Each render_into target must own its allocation.
+    pixels = [np.empty(shape, np.uint8) for _ in indices]
+
+    def checksum():
+        state = hashlib.sha256(key.encode("ascii"))
+        for frame in pixels:
+            state.update(frame)
+        return state.digest()
+
+    try:
+        with path.open("rb") as stream:
+            expected = stream.read(32)
+            if (all(stream.readinto(frame) == frame.nbytes for frame in pixels)
+                    and not stream.read(1) and checksum() == expected):
+                return pixels, True
+    except OSError:
+        pass
+
+    reader, _ = capture.open_preview(definition)
+    try:
+        for index, target in zip(indices, pixels):
+            reader.render_into(index, target)
+    finally:
+        del reader
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        size = 32 + sum(frame.nbytes for frame in pixels)
+        if shutil.disk_usage(path.parent).free >= size + 1024**3:
+            with TemporaryDirectory(dir=path.parent) as stage:
+                pending = Path(stage)/"frames"
+                with pending.open("wb") as stream:
+                    stream.write(checksum())
+                    for frame in pixels:
+                        stream.write(frame)
+                pending.replace(path)
+    except OSError:
+        # A cache write failure must not discard a completed review sheet.
+        pass
+    return pixels, False
+
+
 def preview(cat, data, folder):
     images, labels = [], []
     frames = {}
     max_sources = {}
+    use_cache = getattr(cat.cfg, "sisu360_preview_cache", False)
+    cache_hits = []
     confirmed = getattr(cat.cfg, "sisu360_bare_x4_preview", ())
     selected = {shot["shot_id"] for shot in data["shots"] if use_sisu360_preview(shot, confirmed)}
     legacy = [shot for shot in data["shots"] if shot["shot_id"] not in selected]
@@ -598,16 +652,27 @@ def preview(cat, data, folder):
             capture = sisu360_adapter.X4Capture(asset)
             definition = camera.shot_spec(asset["proxy"], camera.recording_times(s), HD[aspect],
                                           False, lens_profile="bare")
-            reader, fps = capture.open_preview(definition)
-            indices, event = preview_positions(s, reader.frame_count, fps, count)
+            rate = definition["frame_rate"]
+            fps = rate["frames"]/rate["seconds"]
+            indices, event = preview_positions(s, definition["duration_frames"], fps, count)
             try:
-                for i in indices:
-                    add(s, i, fps, reader.render(i), event)
+                if use_cache:
+                    pictures, hit = cached_preview_frames(cat.cfg, capture, definition, indices)
+                    if hit:
+                        cache_hits.append(s["shot_id"])
+                    for position, i in enumerate(indices):
+                        add(s, i, fps, pictures[position], event)
+                    del pictures
+                else:
+                    reader, _ = capture.open_preview(definition)
+                    try:
+                        for i in indices:
+                            add(s, i, fps, reader.render(i), event)
+                    finally:
+                        del reader
             except (OSError, RuntimeError, ValueError):
                 raise ScoutError("SISU360_PREVIEW_RENDER", "Sisu360 could not draw the X4 proxy preview.",
                                  "Verify the proxy and framing controls.") from None
-            finally:
-                del reader
             continue
         path = next(paths)
         if s["kind"] == "gopro_max":
@@ -640,6 +705,8 @@ def preview(cat, data, folder):
     sources = {"max_source_quality": max_sources} if max_sources else {}
     if selected:
         sources["sisu360_preview_shots"] = sorted(selected)
+        if use_cache:
+            sources["sisu360_preview_cache_hits"] = cache_hits
     publish(folder/"preview.json", dict(paths=paths, plan=digest(data), checks=checks, **sources))
     return dict(previews=paths, checks=checks, tracking={s["shot_id"]:s["tracking"] for s in data["shots"] if "tracking" in s},
                 review=[s["shot_id"] for s in data["shots"] if s.get("framing_review")

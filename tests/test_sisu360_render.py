@@ -143,7 +143,7 @@ def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch
 
     def render(index):
         decoded.append(index)
-        return np.full((30, 40, 3), (10, 41, 170), np.uint8)
+        return np.full((540, 960, 3), (10, 41, 170), np.uint8)
 
     def open_shot(path, spec, backend, lens, proxy, *, preview):
         assert (path, backend, lens, proxy, preview) == ("test.insv", "cuda", "bare", "test.lrv", True)
@@ -151,7 +151,13 @@ def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch
         assert list(spec.source_time_s) == [dict(frame=0, value=3.0, ease="linear"),
                                            dict(frame=24, value=4.0, ease="linear")]
         assert [key["value"] for key in spec.yaw_deg] == [170, -160]
-        return SimpleNamespace(frame_count=24, info=SimpleNamespace(proxy=True, backend="cuda"), render=render)
+
+        def render_into(index, out):
+            assert out.flags.owndata and out.flags.c_contiguous
+            out[:] = render(index)
+
+        return SimpleNamespace(frame_count=24, info=SimpleNamespace(proxy=True, backend="cuda"),
+                               render=render, render_into=render_into)
 
     capture = object.__new__(adapter.X4Capture)
     capture.native = SimpleNamespace(ShotSpec=SimpleNamespace, ShotKey=lambda **kwargs: kwargs, open_shot=open_shot)
@@ -160,10 +166,85 @@ def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch
     output = film.preview(cat, data, tmp_path)
     assert decoded == [0, 6, 12, 17, 23]
     assert output["previews"]
+    assert "sisu360_preview_cache_hits" not in output
+    assert not list(tmp_path.rglob("*.bgr"))
+    sheet = (tmp_path / output["previews"][0]).read_bytes()
+    cat.cfg.root = tmp_path
+    cat.cfg.sisu360_preview_cache = True
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=2**31))
+    capture.identity = ("synthetic", 16)
+    indices = [0, 6, 12, 17, 23]
+    decoded.clear()
+    fresh = film.preview(cat, data, tmp_path)
+    assert fresh["sisu360_preview_cache_hits"] == [] and decoded == indices
+    entry, = tmp_path.rglob("*.bgr")
+    assert entry.stat().st_size == 32 + len(indices)*960*540*3
+    decoded.clear()
+    hit = film.preview(cat, data, tmp_path)
+    assert hit["sisu360_preview_cache_hits"] == ["s01"] and not decoded
+    assert (tmp_path / hit["previews"][0]).read_bytes() == sheet
+
+    # A full-length damaged entry must never reach the user.
+    with entry.open("r+b") as stream:
+        stream.seek(33)
+        stream.write(b"\xff")
+    assert not film.preview(cat, data, tmp_path)["sisu360_preview_cache_hits"]
+    assert decoded == indices
+    decoded.clear()
+    capture.identity = ("synthetic", 17)
+    assert not film.preview(cat, data, tmp_path)["sisu360_preview_cache_hits"]
+    assert decoded == indices
+    decoded.clear()
+    shot["keyframes"][0]["pitch"] = 10
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=100))
+    assert not film.preview(cat, data, tmp_path)["sisu360_preview_cache_hits"]
+    assert decoded == indices and len(list(tmp_path.rglob("*.bgr"))) == 2
+
     assert film.use_sisu360_preview(shot, {"camera"})
     for changed in (dict(speed_curve=[]), dict(zoom_keys=[]), dict(lens_profile="guard"),
                     dict(reference_frame="camera_heading"), dict(projection="panini")):
         assert not film.use_sisu360_preview(dict(shot, **changed), {"camera"})
+
+
+def test_review_cache_portrait_and_unavailable_storage(tmp_path, monkeypatch):
+    cfg = SimpleNamespace(root=tmp_path)
+    rendered = []
+
+    def render_into(index, target):
+        assert target.shape == (960, 540, 3) and target.flags.owndata
+        target.fill(index)
+        rendered.append(index)
+
+    capture = SimpleNamespace(identity=("test",), open_preview=lambda _:
+                              (SimpleNamespace(render_into=render_into), 24))
+    definition = dict(width=1080, height=1920)
+
+    def retrieve(indices):
+        pixels, hit = film.cached_preview_frames(cfg, capture, definition, indices)
+        assert [int(frame[0, 0, 0]) for frame in pixels] == indices
+        return hit
+
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=2**31))
+    assert not retrieve([1, 5]) and retrieve([1, 5])
+    assert not retrieve([1, 6])
+    assert rendered == [1, 5, 1, 6]
+
+    def unavailable(*a, **kw):
+        raise OSError("unavailable cache storage")
+
+    monkeypatch.setattr(film, "TemporaryDirectory", unavailable)
+    assert not retrieve([1, 7]) and not retrieve([1, 7])
+    assert retrieve([1, 5])
+    assert len(list(tmp_path.rglob("*.bgr"))) == 2
+
+
+def test_invalid_review_cache_setting(tmp_path):
+    from sisucutai.core import Config
+
+    settings = tmp_path / "test.toml"
+    settings.write_text('sisu360_preview_cache = "false"', encoding="utf-8")
+    with pytest.raises(ScoutError, match="sisu360_preview_cache"):
+        Config(settings)
 
 
 def test_shared_instant():

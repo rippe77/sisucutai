@@ -1,4 +1,4 @@
-"""Opt-in inventory and isolated frame helpers. Application rendering remains unchanged."""
+"""Opt-in inventory, pilot analysis capture and isolated frame helpers."""
 from collections.abc import Mapping
 from fractions import Fraction
 from importlib import import_module
@@ -77,8 +77,20 @@ def inspect_pair(native, original, proxy):
     first = _inspect(native, original["path"])
     second = _inspect(native, original["path"], proxy=Path(proxy["path"]))
     try:
-        for info, stream in ((first, original), (second, proxy)):
-            choose("sisu360", native.__version__, info.capabilities, "camera")
+        pair = ((first, original), (second, proxy))
+        revision = getattr(native, "pixel_revision", 0)
+        metadata_24 = (type(revision) is int and revision >= 14
+                       and all(Fraction(stream.get("frame_rate", "0")) == 24
+                               and Fraction(stream.get("nominal_rate", "0")) == 24
+                               for _, stream in pair))
+        if metadata_24 and ((first.width, first.height) != (3840, 3840)
+                            or (second.width, second.height) != (1664, 832)):
+            raise ValueError
+        for info, stream in pair:
+            # Exact 24 fps gets inventory and alignment only. Analysis qualifies
+            # the sensor clock and requires a separately confirmed lens profile.
+            if not metadata_24:
+                choose("sisu360", native.__version__, info.capabilities, "camera")
             # The consumer's existing x4 identifier, lens question and render path are X4-specific.
             if (info.layout != "insta" or info.model != "Insta360 X4" or info.mode != "standard"
                     or info.lens != "bare" or info.start_pts != stream["start_pts"]

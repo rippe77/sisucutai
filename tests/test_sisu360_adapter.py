@@ -177,6 +177,30 @@ def test_pair_and_clock_stay_mandatory(card, monkeypatch):
     assert "Missing or ambiguous" in scan(card)["summary"]["unresolved"][0]["reason"]
 
 
+@pytest.mark.parametrize(("revision", "proxy_rate", "proxy_width", "valid"), [
+    (14, "24/1", 1664, True),
+    (13, "24/1", 1664, False),
+    (14, "24000/1001", 1664, False),
+    (14, "24/1", 1920, False),
+])
+def test_x4_24_pair_inspection_is_metadata_only(revision, proxy_rate, proxy_width, valid):
+    def inspect(_path, *, proxy=None):
+        return SimpleNamespace(model="Insta360 X4", layout="insta", mode="standard", lens="bare",
+                               capabilities=[], num=1, den=24000, start_pts=0,
+                               calibration_id="synthetic", proxy=bool(proxy), tracks=1 if proxy else 2,
+                               width=proxy_width if proxy else 3840, height=832 if proxy else 3840)
+
+    native = SimpleNamespace(__version__="0.1.0", pixel_revision=revision, inspect=inspect)
+    original = dict(path="mock.insv", start_pts=0, time_base="1/24000", nominal_rate="24/1", frame_rate="24/1")
+    proxy = dict(original, path="mock.lrv", nominal_rate=proxy_rate, frame_rate=proxy_rate)
+    if valid:
+        assert adapter.inspect_pair(native, original, proxy) == "Insta360 X4"
+    else:
+        with pytest.raises(ScoutError) as fault:
+            adapter.inspect_pair(native, original, proxy)
+        assert fault.value.code == "SISU360_PROFILE"
+
+
 def test_missing_wheel_blocks_only_native_inputs(card, monkeypatch):
     _, original, proxy = card
 

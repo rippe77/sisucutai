@@ -215,8 +215,11 @@ any table headers. Run `sisucutai --json doctor` and check `native_inspection`. 
 means the package loaded. Inspection starts no projection or GPU work and does not qualify
 stabilization. The existing camera availability fields still describe legacy rendering.
 
-X4 import still needs a matching LRV, verified clock alignment and the usual lens
-question. For GoPro MAX 5.6K originals, install a wheel with `inspect(..., motion=True)`
+X4 import needs a matching LRV, verified clock alignment and the usual lens
+question. A wheel at pixel revision 14 or newer can also import the
+standard-mode X4 pair with 3840 × 3840 original lens tracks and a 1664 × 832
+LRV at exact 24 fps. This import checks the original and proxy metadata.
+For GoPro MAX 5.6K originals, install a wheel with `inspect(..., motion=True)`
 and exact motion coverage. The inspector compares the sensor period to both video
 clocks and excludes a verified one-frame tail without orientation. It does not
 use a legacy cache entry or infer coverage from a rounded duration. Orientation

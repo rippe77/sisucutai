@@ -414,7 +414,8 @@ def clips(cat, data, original=False):
             from .sisu360_export import X4Clip
             definition = camera.shot_spec(a, camera.recording_times(shot), size, True, lens_profile="bare")
             progress(shot, "preparing")
-            result.append(X4Clip(a, definition, cfg.sisu360_export_backend).cached(cat, cache(cfg)))
+            clip = X4Clip(a, definition, cfg.sisu360_export_backend, cq=cfg.sisu360_export_cq)
+            result.append(clip.cached(cat, cache(cfg)))
             progress(shot, "projected")
             continue
         length = retime.duration_ms(shot)/1000

@@ -32,7 +32,9 @@ def setup_cut(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("line", ['sisu360_bare_x4_export = "all"', 'sisu360_bare_x4_export = [""]',
-                                  'sisu360_export_backend = "auto"'])
+                                  'sisu360_export_backend = "auto"', 'sisu360_export_cq = true',
+                                  'sisu360_export_cq = 0', 'sisu360_export_cq = 52',
+                                  'sisu360_export_cq = "16"'])
 def test_private_export_settings_require_explicit_choices(tmp_path, line):
     path = tmp_path / "settings.toml"
     path.write_text(line, encoding="utf-8")
@@ -267,8 +269,8 @@ def test_nv12_export_uses_device_delivery_and_a_separate_cache(tmp_path, monkeyp
                                render_into=lambda index, out: out.fill(0),
                                render_nv12_dlpack=draw_device)
 
-    def write(av, path, rate, count, size, render, *, hardware, device):
-        assert hardware and rate == Fraction(30000, 1001)
+    def write(av, path, rate, count, size, render, *, hardware, device, cq):
+        assert hardware and rate == Fraction(30000, 1001) and cq == 16
         if device:
             for index in range(count):
                 assert render(index) is video
@@ -289,5 +291,33 @@ def test_nv12_export_uses_device_delivery_and_a_separate_cache(tmp_path, monkeyp
         assert seen == list(range(30))
         facts = cat.get("clip_verification", direct.stem)
         assert (facts["decoder"], facts["input_delivery"], facts["encoder"]) == ("nvdec", "cuda_nv12", "h264_nvenc")
+        assert facts["cq"] == 16
+    finally:
+        cat.db.close()
+
+
+def test_nvenc_target_quality_changes_only_the_nvenc_clip_cache(tmp_path, monkeypatch):
+    cat, _, data, _, _ = setup_cut(tmp_path, monkeypatch)
+    av = SimpleNamespace(__version__="19.1.0", ffmpeg_version_info="9.1", FFmpegError=OSError)
+    monkeypatch.setattr(export, "load_av", lambda: av)
+    seen = []
+
+    def encode(self, path):
+        seen.append(self.cq)
+        path.write_bytes(b"encoded")
+
+    monkeypatch.setattr(export.X4Clip, "encode", encode)
+    try:
+        default, = film.clips(cat, data, original=True)
+        assert cat.get("clip_verification", default.stem)["cq"] == 16
+        cat.cfg.sisu360_export_cq = 18
+        control, = film.clips(cat, data, original=True)
+        assert control != default and cat.get("clip_verification", control.stem)["cq"] == 18
+        assert film.clips(cat, data, original=True) == [control]
+        cat.cfg.sisu360_export_backend = "cpu"
+        software, = film.clips(cat, data, original=True)
+        cat.cfg.sisu360_export_cq = 16
+        assert film.clips(cat, data, original=True) == [software]
+        assert seen == [16, 18, None]
     finally:
         cat.db.close()

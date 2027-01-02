@@ -25,7 +25,7 @@ def load_av():
                          "Install av==19.1.0 or remove the X4 export selection.", 1) from None
 
 
-def write_video(av, path, rate, count, size, render, *, hardware, device=False):
+def write_video(av, path, rate, count, size, render, *, hardware, device=False, cq=16):
     """Match the fork's BGR48 to limited BT.709 conversion and video-only delivery."""
     width, height = size
     clock = 1 / rate
@@ -52,7 +52,7 @@ def write_video(av, path, rate, count, size, render, *, hardware, device=False):
         enc.color_range = enc.colorspace = enc.color_trc = enc.color_primaries = 1
         if hardware:
             enc.bit_rate = 0
-            enc.options = dict(preset="p6", tune="hq", rc="vbr", cq="18", maxrate=str(int(peak * .48)))
+            enc.options = dict(preset="p6", tune="hq", rc="vbr", cq=str(cq), maxrate=str(int(peak * .48)))
         else:
             # PyAV's slice threading changes the x264 bitstream from the first picture.
             enc.thread_type = "FRAME"
@@ -121,12 +121,13 @@ def checksum(path):
 
 
 class X4Clip:
-    def __init__(self, asset, definition, backend):
+    def __init__(self, asset, definition, backend, *, cq=16):
         self.native = adapter.load()
         self.original = Path(asset["path"])
         self.backend = backend
         self.device = backend == "cuda_nv12"
         self.decode_backend = "cuda" if self.device else backend
+        self.cq = cq if self.decode_backend == "cuda" else None
         try:
             if (self.decode_backend not in ("cpu", "cuda") or self.native.pixel_revision < 16
                     or not callable(self.native.open_shot)
@@ -158,6 +159,9 @@ class X4Clip:
                           info.num, info.den, info.start_pts, info.motion_step_pts, info.primaries,
                           info.transfer, info.matrix, info.range, self.native.__version__, self.native.pixel_revision,
                           backend, self.av.__version__, self.av.ffmpeg_version_info)
+        # Existing NVENC clips used CQ 18. Their verified cache remains reusable.
+        if self.cq is not None and self.cq != 18:
+            self.key = digest(self.key, self.cq)
 
     def encode(self, path):
         spec = self.spec
@@ -183,7 +187,7 @@ class X4Clip:
 
         size = spec.width, spec.height
         write_video(self.av, path, self.rate, shot.frame_count, size, render,
-                    hardware=self.decode_backend == "cuda", device=self.device)
+                    hardware=self.decode_backend == "cuda", device=self.device, cq=self.cq)
         verify_video(self.av, path, self.rate, shot.frame_count, size)
 
     def cached(self, cat, folder):
@@ -199,6 +203,7 @@ class X4Clip:
                              decoder="nvdec" if self.decode_backend == "cuda" else "software",
                              encoder="h264_nvenc" if self.decode_backend == "cuda" else "libx264",
                              input_delivery="cuda_nv12" if self.device else "host_bgr16",
+                             cq=self.cq,
                              frames=self.spec.duration_frames, rate=str(self.rate), sha256=checksum(staged))
                 staged.replace(path)
                 cat.put("clip_verification", self.key, facts)

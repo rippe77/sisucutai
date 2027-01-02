@@ -280,6 +280,7 @@ Leave the export list empty to keep the normal renderer for every cut.
 ```toml
 sisu360_bare_x4_export = ["CONFIRMED_ASSET_ID"]
 sisu360_export_backend = "cuda"
+sisu360_export_cq = 16
 ```
 
 Install the Sisu360 0.1 wheel with pixel revision 16 or newer and its
@@ -300,7 +301,9 @@ Choose `"cuda"` for NVDEC, CUDA projection and H.264 NVENC P6 or
 a reusable 16-bit BGR image in host memory to PyAV. With the optional
 DLPack-enabled [Sisu360 CUDA wheel](https://github.com/rippe77/Sisu360#optional-cuda-nv12-for-encoders),
 `"cuda_nv12"` passes NV12 surfaces directly to the same NVENC P6
-writer. This setting serves only the selected source clips. Final
+writer. Both NVENC inputs default to HQ VBR CQ 16. Set
+`sisu360_export_cq = 18` to reproduce the pinned reframe360 clip
+quality setting. The CPU route retains libx264 CRF 18. Final
 assembly, audio, titles, grading and 30 fps output use the project's
 normal tools and codec settings.
 

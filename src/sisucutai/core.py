@@ -197,7 +197,8 @@ class Config:
                     f"{field} must list confirmed bare X4 asset IDs.")
             setattr(self, field, frozenset(asset_ids))
         self.sisu360_export_backend = self.settings.get("sisu360_export_backend", "cuda")
-        require(self.sisu360_export_backend in ("cpu", "cuda"), "sisu360_export_backend must be cpu or cuda.")
+        require(self.sisu360_export_backend in ("cpu", "cuda", "cuda_nv12"),
+                "sisu360_export_backend must be cpu, cuda or cuda_nv12.")
         self.sisu360_preview_cache = self.settings.get("sisu360_preview_cache", False)
         require(type(self.sisu360_preview_cache) is bool, "sisu360_preview_cache must be true or false.")
         layout = self.settings.get("storage_layout", "classic")

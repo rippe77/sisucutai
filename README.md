@@ -297,9 +297,12 @@ A missing dependency, mismatched source or failed draw stops that clip.
 
 Choose `"cuda"` for NVDEC, CUDA projection and H.264 NVENC P6 or
 `"cpu"` for software decoding, CPU projection and libx264. Both pass
-a reusable 16-bit BGR image in host memory to PyAV. The clip has no
-audio. The existing final assembly, mix, titles, grading and 30 fps
-output still use the project's normal tools and codec settings.
+a reusable 16-bit BGR image in host memory to PyAV. With the optional
+DLPack-enabled [Sisu360 CUDA wheel](https://github.com/rippe77/Sisu360#optional-cuda-nv12-for-encoders),
+`"cuda_nv12"` passes NV12 surfaces directly to the same NVENC P6
+writer. This setting serves only the selected source clips. Final
+assembly, audio, titles, grading and 30 fps output use the project's
+normal tools and codec settings.
 
 The private film cache uses separate keys for the render settings,
 source, calibration, color, camera curves, backend and package versions.

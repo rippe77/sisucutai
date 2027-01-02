@@ -217,3 +217,77 @@ def test_cpu_export_retries_after_interrupted_draw(tmp_path, monkeypatch):
         assert cat.get("clip_verification", path.stem)["frames"] == 30
     finally:
         cat.db.close()
+
+
+
+def test_nv12_export_requires_the_optional_binding(tmp_path, monkeypatch):
+    cat, _, data, _, _ = setup_cut(tmp_path, monkeypatch)
+    cat.cfg.sisu360_export_backend = "cuda_nv12"
+    monkeypatch.setattr(export, "load_av", lambda: pytest.fail("the binding check must run first"))
+    try:
+        with pytest.raises(ScoutError) as err:
+            film.clips(cat, data, original=True)
+        assert err.value.code == "SISU360_EXPORT_NV12"
+        assert not list(tmp_path.rglob("*.mp4"))
+    finally:
+        cat.db.close()
+
+
+def test_nv12_export_uses_device_delivery_and_a_separate_cache(tmp_path, monkeypatch):
+    cat, _, data, native, info = setup_cut(tmp_path, monkeypatch)
+    seen = []
+    context = object()
+    planes = object()
+    video = object()
+
+    def create_context(**kwargs):
+        assert kwargs == dict(device_id=0, primary_ctx=False, current_ctx=True)
+        return context
+
+    def import_surface(pair, **kwargs):
+        assert pair is planes and kwargs == dict(format="nv12", cuda_context=context)
+        return video
+
+    av = SimpleNamespace(
+        __version__="19.1.0", ffmpeg_version_info="9.1", FFmpegError=OSError,
+        VideoFrame=SimpleNamespace(from_dlpack=import_surface),
+        video=SimpleNamespace(frame=SimpleNamespace(CudaContext=create_context)),
+    )
+    monkeypatch.setattr(export, "load_av", lambda: av)
+
+    def decode(path, spec, *, backend, lens, prefetch):
+        assert (backend, lens, prefetch) == ("cuda", "bare", True)
+        info.backend = backend
+
+        def draw_device(index, *, consume):
+            seen.append(index)
+            return consume(planes)
+
+        return SimpleNamespace(info=info, frame_count=spec.duration_frames,
+                               render_into=lambda index, out: out.fill(0),
+                               render_nv12_dlpack=draw_device)
+
+    def write(av, path, rate, count, size, render, *, hardware, device):
+        assert hardware and rate == Fraction(30000, 1001)
+        if device:
+            for index in range(count):
+                assert render(index) is video
+        else:
+            assert render(0).dtype == np.uint16
+        path.write_bytes(b"complete")
+
+    monkeypatch.setattr(native, "Shot", SimpleNamespace(render_nv12_dlpack=lambda: None), raising=False)
+    monkeypatch.setattr(native, "open_shot", decode)
+    monkeypatch.setattr(export, "write_video", write)
+    monkeypatch.setattr(export, "verify_video", lambda *args: None)
+    try:
+        host, = film.clips(cat, data, original=True)
+        cat.cfg.sisu360_export_backend = "cuda_nv12"
+        direct, = film.clips(cat, data, original=True)
+        assert direct != host and seen == list(range(30))
+        assert film.clips(cat, data, original=True) == [direct]
+        assert seen == list(range(30))
+        facts = cat.get("clip_verification", direct.stem)
+        assert (facts["decoder"], facts["input_delivery"], facts["encoder"]) == ("nvdec", "cuda_nv12", "h264_nvenc")
+    finally:
+        cat.db.close()

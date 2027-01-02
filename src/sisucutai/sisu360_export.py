@@ -25,23 +25,28 @@ def load_av():
                          "Install av==19.1.0 or remove the X4 export selection.", 1) from None
 
 
-def write_video(av, path, rate, count, size, render, *, hardware):
+def write_video(av, path, rate, count, size, render, *, hardware, device=False):
     """Match the fork's BGR48 to limited BT.709 conversion and video-only delivery."""
     width, height = size
     clock = 1 / rate
     peak = width * height * float(rate)
-    graph = av.filter.Graph()
-    graph.link_nodes(
-        graph.add_buffer(width=width, height=height, format="bgr48le", time_base=clock),
-        graph.add("scale", "out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"),
-        graph.add("setparams", "colorspace=bt709:range=tv:color_primaries=bt709:color_trc=bt709"),
-        graph.add("format", "pix_fmts=yuv420p"), graph.add("buffersink"))
-    graph.configure()
+    graph = None
+    if not device:
+        graph = av.filter.Graph()
+        graph.link_nodes(
+            graph.add_buffer(width=width, height=height, format="bgr48le", time_base=clock),
+            graph.add("scale", "out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"),
+            graph.add("setparams", "colorspace=bt709:range=tv:color_primaries=bt709:color_trc=bt709"),
+            graph.add("format", "pix_fmts=yuv420p"), graph.add("buffersink"))
+        graph.configure()
     opts = {"movflags": "+faststart", "movie_timescale": str(rate.numerator)}
     with av.open(str(path), "w", format="mp4", options=opts) as output:
         stream = output.add_stream("h264_nvenc" if hardware else "libx264", rate=rate)
         enc = stream.cctx
-        enc.width, enc.height, enc.pix_fmt = width, height, "yuv420p"
+        enc.width, enc.height = width, height
+        enc.pix_fmt = "cuda" if device else "yuv420p"
+        if device:
+            enc.sw_format = "nv12"
         enc.time_base = clock
         # The FFmpeg enums for MPEG range and BT.709 matrix, transfer and primaries all use 1.
         enc.color_range = enc.colorspace = enc.color_trc = enc.color_primaries = 1
@@ -52,19 +57,31 @@ def write_video(av, path, rate, count, size, render, *, hardware):
             # PyAV's slice threading changes the x264 bitstream from the first picture.
             enc.thread_type = "FRAME"
             enc.options = dict(preset="fast", crf="18", maxrate=str(int(peak * .35)), bufsize=str(int(peak * .7)))
-        output.start_encoding()
-        if enc.options:
-            raise ValueError("unapplied encoder options")
+        if graph is not None:
+            output.start_encoding()
+            if enc.options:
+                raise ValueError("unapplied encoder options")
         for index in range(count):
-            frame = av.VideoFrame.from_numpy_buffer(render(index), format="bgr48le")
+            pixels = render(index)
+            if graph is None:
+                frame = pixels
+                if frame.format.name != "cuda" or frame.sw_format.name != "nv12":
+                    raise ValueError("expected a CUDA NV12 frame")
+                frame.color_range = frame.colorspace = frame.color_trc = frame.color_primaries = 1
+            else:
+                frame = av.VideoFrame.from_numpy_buffer(pixels, format="bgr48le")
             frame.pts, frame.time_base = index, clock
-            # This graph has no temporal filters. Pull an independently allocated
-            # YUV frame before reusing the caller's BGR array on the next draw.
-            graph.push(frame)
-            yuv = graph.pull()
-            if yuv.pts != index or yuv.time_base != clock:
-                raise ValueError("unexpected conversion timestamp")
-            for packet in stream.encode(yuv):
+            if graph is not None:
+                # The filter returns independent YUV before the next draw reuses BGR.
+                graph.push(frame)
+                frame = graph.pull()
+                if frame.pts != index or frame.time_base != clock:
+                    raise ValueError("unexpected conversion timestamp")
+            # With CUDA input, the first frame supplies the frames context at codec open.
+            packets = stream.encode(frame)
+            if graph is None and not index and enc.options:
+                raise ValueError("unapplied encoder options")
+            for packet in packets:
                 output.mux(packet)
         for packet in stream.encode():
             output.mux(packet)
@@ -108,8 +125,11 @@ class X4Clip:
         self.native = adapter.load()
         self.original = Path(asset["path"])
         self.backend = backend
+        self.device = backend == "cuda_nv12"
+        self.decode_backend = "cuda" if self.device else backend
         try:
-            if (backend not in ("cpu", "cuda") or self.native.pixel_revision < 16 or not callable(self.native.open_shot)
+            if (self.decode_backend not in ("cpu", "cuda") or self.native.pixel_revision < 16
+                    or not callable(self.native.open_shot)
                     or asset["kind"] != "x4" or not asset["mapping"]["verified"]):
                 raise ValueError
             info = self.native.inspect(self.original, lens="bare", motion=True, orientation="reframe",
@@ -130,6 +150,9 @@ class X4Clip:
         except (OSError, RuntimeError, TypeError, ValueError, AttributeError, KeyError, ZeroDivisionError):
             raise ScoutError("SISU360_EXPORT_INPUT", "The selected original does not match the X4 export profile.",
                              "Check the installed wheel, bare lenses, standard color and source clock.") from None
+        if self.device and not callable(getattr(getattr(self.native, "Shot", None), "render_nv12_dlpack", None)):
+            raise ScoutError("SISU360_EXPORT_NV12", "CUDA NV12 export requires a DLPack-enabled Sisu360 wheel.",
+                             "Install a CUDA wheel with SISU360_DLPACK enabled or select the cuda backend.")
         self.av = load_av()
         self.key = digest("sisu360-original-v1", asset["sha256"], definition, info.calibration_id, info.color,
                           info.num, info.den, info.start_pts, info.motion_step_pts, info.primaries,
@@ -138,18 +161,29 @@ class X4Clip:
 
     def encode(self, path):
         spec = self.spec
-        shot = self.native.open_shot(self.original, spec, backend=self.backend, lens="bare", prefetch=True)
-        if (shot.info.proxy or shot.info.backend != self.backend or shot.frame_count != spec.duration_frames
+        shot = self.native.open_shot(self.original, spec, backend=self.decode_backend, lens="bare", prefetch=True)
+        if (shot.info.proxy or shot.info.backend != self.decode_backend or shot.frame_count != spec.duration_frames
                 or shot.info.output_color != "Rec.709"):
             raise ValueError("wrong X4 source, backend or output clock")
-        buffer = np.empty((spec.height, spec.width, 3), dtype=np.uint16)
 
-        def render(index):
-            shot.render_into(index, buffer)
-            return buffer
+        if self.device:
+            context = self.av.video.frame.CudaContext(device_id=0, primary_ctx=False, current_ctx=True)
+
+            def receive(planes):
+                return self.av.VideoFrame.from_dlpack(planes, format="nv12", cuda_context=context)
+
+            def render(index):
+                return shot.render_nv12_dlpack(index, consume=receive)
+        else:
+            buffer = np.empty((spec.height, spec.width, 3), dtype=np.uint16)
+
+            def render(index):
+                shot.render_into(index, buffer)
+                return buffer
 
         size = spec.width, spec.height
-        write_video(self.av, path, self.rate, shot.frame_count, size, render, hardware=self.backend == "cuda")
+        write_video(self.av, path, self.rate, shot.frame_count, size, render,
+                    hardware=self.decode_backend == "cuda", device=self.device)
         verify_video(self.av, path, self.rate, shot.frame_count, size)
 
     def cached(self, cat, folder):
@@ -162,8 +196,9 @@ class X4Clip:
                 staged = Path(temp) / "clip.mp4"
                 self.encode(staged)
                 facts = dict(renderer="sisu360", pixel_revision=self.native.pixel_revision,
-                             decoder="nvdec" if self.backend == "cuda" else "software",
-                             encoder="h264_nvenc" if self.backend == "cuda" else "libx264",
+                             decoder="nvdec" if self.decode_backend == "cuda" else "software",
+                             encoder="h264_nvenc" if self.decode_backend == "cuda" else "libx264",
+                             input_delivery="cuda_nv12" if self.device else "host_bgr16",
                              frames=self.spec.duration_frames, rate=str(self.rate), sha256=checksum(staged))
                 staged.replace(path)
                 cat.put("clip_verification", self.key, facts)

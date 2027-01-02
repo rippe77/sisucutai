@@ -200,10 +200,10 @@ def test_film_preview_samples_the_selected_shot_in_process(tmp_path, monkeypatch
     assert not film.preview(cat, data, tmp_path)["sisu360_preview_cache_hits"]
     assert decoded == indices and len(list(tmp_path.rglob("*.bgr"))) == 2
 
-    assert film.use_sisu360_preview(shot, {"camera"})
+    assert film.use_sisu360_shot(shot, {"camera"})
     for changed in (dict(speed_curve=[]), dict(zoom_keys=[]), dict(lens_profile="guard"),
                     dict(reference_frame="camera_heading"), dict(projection="panini")):
-        assert not film.use_sisu360_preview(dict(shot, **changed), {"camera"})
+        assert not film.use_sisu360_shot(dict(shot, **changed), {"camera"})
 
 
 def test_review_cache_updates_sync_selection_and_labels(tmp_path, monkeypatch):

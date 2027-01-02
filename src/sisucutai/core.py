@@ -191,11 +191,13 @@ class Config:
         self.native_inspector = self.settings.get("native_inspector", "legacy")
         require(self.native_inspector in ("legacy", "sisu360"),
                 "Unknown native_inspector. Choose legacy or sisu360.")
-        for field in ("sisu360_bare_x4_analysis", "sisu360_bare_x4_preview"):
+        for field in ("sisu360_bare_x4_analysis", "sisu360_bare_x4_preview", "sisu360_bare_x4_export"):
             asset_ids = self.settings.get(field, [])
             require(isinstance(asset_ids, list) and all(isinstance(asset, str) and asset for asset in asset_ids),
                     f"{field} must list confirmed bare X4 asset IDs.")
             setattr(self, field, frozenset(asset_ids))
+        self.sisu360_export_backend = self.settings.get("sisu360_export_backend", "cuda")
+        require(self.sisu360_export_backend in ("cpu", "cuda"), "sisu360_export_backend must be cpu or cuda.")
         self.sisu360_preview_cache = self.settings.get("sisu360_preview_cache", False)
         require(type(self.sisu360_preview_cache) is bool, "sisu360_preview_cache must be true or false.")
         layout = self.settings.get("storage_layout", "classic")

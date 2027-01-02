@@ -168,6 +168,21 @@ def load_analysis():
     return native
 
 
+def shot_spec(native, definition, bits):
+    """Use the same recording clock and native camera curves at both precisions."""
+    spec = native.ShotSpec()
+    spec.width, spec.height = definition["width"], definition["height"]
+    spec.bits = bits
+    spec.duration_frames = definition["duration_frames"]
+    spec.fps_num = definition["frame_rate"]["frames"]
+    spec.fps_den = definition["frame_rate"]["seconds"]
+    spec.stabilization, spec.projection = definition["reference_frame"], definition["projection"]
+    for name in ("source_time_s", "yaw_deg", "pitch_deg", "roll_deg",
+                 "horizontal_fov_deg", "virtual_shutter_angle_deg"):
+        setattr(spec, name, [native.ShotKey(**key) for key in definition[name]])
+    return spec
+
+
 class X4Capture:
     """Verify one original and proxy for in-process X4 analysis and previews."""
 
@@ -225,16 +240,7 @@ class X4Capture:
     def open_preview(self, definition):
         """Use the same shot keys and playback timing as the proxy preview."""
         try:
-            spec = self.native.ShotSpec()
-            spec.width, spec.height = definition["width"], definition["height"]
-            spec.bits = 8
-            spec.duration_frames = definition["duration_frames"]
-            spec.fps_num = definition["frame_rate"]["frames"]
-            spec.fps_den = definition["frame_rate"]["seconds"]
-            spec.stabilization, spec.projection = definition["reference_frame"], definition["projection"]
-            for name in ("source_time_s", "yaw_deg", "pitch_deg", "roll_deg",
-                         "horizontal_fov_deg", "virtual_shutter_angle_deg"):
-                setattr(spec, name, [self.native.ShotKey(**key) for key in definition[name]])
+            spec = shot_spec(self.native, definition, 8)
             shot = self.native.open_shot(self.original, spec, "cuda", "bare", self.options["proxy"], preview=True)
             if shot.frame_count != spec.duration_frames or not shot.info.proxy or shot.info.backend != "cuda":
                 raise ValueError("unexpected X4 preview source or clock")

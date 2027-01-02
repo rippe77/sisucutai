@@ -397,12 +397,26 @@ def clips(cat, data, original=False):
     # Native previews enforce their own long-side limit.
     size = output_size(data) if original else HD[data["script"]["aspect"]]
     result = []
-    engines = {kind:cfg.render_id(kind) for kind in {s["kind"] for s in data["shots"]}}
+    confirmed = getattr(cfg, "sisu360_bare_x4_export", ()) if original else ()
+    selected = {s["shot_id"] for s in data["shots"] if use_sisu360_shot(s, confirmed)}
+    engines = {kind:cfg.render_id(kind) for kind in {s["kind"] for s in data["shots"] if s["shot_id"] not in selected}}
+
+    def progress(shot, state):
+        cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
+                original=original, shot=shot["shot_id"], count=len(data["shots"]), state=state))
+
     # A matrix change on the concat input resets the final FFmpeg filter graph.
     # Match flat sources to the tagged spherical clips in mixed deliveries.
     match_colour = original and bool({"equirect", "gopro_max"}.intersection(engines))
     for shot in data["shots"]:
         a = inv["assets"][shot["asset_id"]]
+        if shot["shot_id"] in selected:
+            from .sisu360_export import X4Clip
+            definition = camera.shot_spec(a, camera.recording_times(shot), size, True, lens_profile="bare")
+            progress(shot, "preparing")
+            result.append(X4Clip(a, definition, cfg.sisu360_export_backend).cached(cat, cache(cfg)))
+            progress(shot, "projected")
+            continue
         length = retime.duration_ms(shot)/1000
         source_length = (shot["source_out_ms"]-shot["source_in_ms"])/1000
         change = "speed_curve" in shot
@@ -434,8 +448,7 @@ def clips(cat, data, original=False):
             key = digest(key, "playback-v2", cfg.render_id("flat"), shot.get("speed_curve"), shot.get("frame_sampling"),
                          shot.get("zoom_keys"), length)
         path = cache(cfg)/(key+".mp4")
-        cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
-                original=original, shot=shot["shot_id"], count=len(data["shots"]), state="preparing"))
+        progress(shot, "preparing")
         if not path.exists():
             tmp = path.with_suffix(".partial.mp4")
             facts = {}
@@ -486,8 +499,7 @@ def clips(cat, data, original=False):
                 cat.put("clip_verification", key, facts)
             tmp.replace(path)
         result.append(path)
-        cat.put("film_progress", data["project"], dict(edit=data["edit"], revision=data["revision"],
-                original=original, shot=shot["shot_id"], count=len(data["shots"]), state="projected"))
+        progress(shot, "projected")
     return result
 
 
@@ -568,7 +580,7 @@ def preview_positions(shot, length, fps, count):
     return sorted(map(int, indices)), event
 
 
-def use_sisu360_preview(shot, confirmed):
+def use_sisu360_shot(shot, confirmed):
     return (bool(confirmed) and shot["asset_id"] in confirmed and shot["kind"] == "x4"
             and shot.get("lens_profile", "auto") in ("auto", "bare")
             and shot.get("reference_frame", "world") == "world"
@@ -630,7 +642,7 @@ def preview(cat, data, folder):
     use_cache = getattr(cat.cfg, "sisu360_preview_cache", False)
     cache_hits = []
     confirmed = getattr(cat.cfg, "sisu360_bare_x4_preview", ())
-    selected = {shot["shot_id"] for shot in data["shots"] if use_sisu360_preview(shot, confirmed)}
+    selected = {shot["shot_id"] for shot in data["shots"] if use_sisu360_shot(shot, confirmed)}
     legacy = [shot for shot in data["shots"] if shot["shot_id"] not in selected]
     paths = iter(clips(cat, dict(data, shots=legacy)) if legacy else ())
     assets = inventory_for_plan(cat, data, check=True)["assets"] if selected else {}

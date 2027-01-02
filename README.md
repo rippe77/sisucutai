@@ -270,6 +270,44 @@ Writes are skipped if less than 1 GiB would remain free. There is no
 automatic eviction. Disable the option to stop reads and writes. You
 can remove this cache between jobs to reclaim space.
 
+### Experimental X4 original clips
+
+On the integration branch, opt in only for verified recordings made
+without lens covers. Use the same private asset IDs as for analysis.
+Preview, inspection and original export have independent settings.
+Leave the export list empty to keep the normal renderer for every cut.
+
+```toml
+sisu360_bare_x4_export = ["CONFIRMED_ASSET_ID"]
+sisu360_export_backend = "cuda"
+```
+
+Install the Sisu360 0.1 wheel with pixel revision 16 or newer and its
+FFmpeg 9.1 runtime. This experiment also uses PyAV 19.1 built with
+FFmpeg 9.1. Install it in the same environment if absent, for example
+with `uv pip install --no-deps "av==19.1.0"`. On Linux use the locked
+OpenCV headless wheel or a build with video decoding for film QA.
+
+Eligible cuts use the original X4 at 24 or 30000/1001 fps, standard
+color, World stabilization and stereographic camera keys at recording
+speed. The camera mapping must be verified. Explicit speed curves, frame
+sampling, zoom effects, other lenses or projections and unselected
+assets keep their normal path. Selected clips require the chosen backend.
+A missing dependency, mismatched source or failed draw stops that clip.
+
+Choose `"cuda"` for NVDEC, CUDA projection and H.264 NVENC P6 or
+`"cpu"` for software decoding, CPU projection and libx264. Both pass
+a reusable 16-bit BGR image in host memory to PyAV. The clip has no
+audio. The existing final assembly, mix, titles, grading and 30 fps
+output still use the project's normal tools and codec settings.
+
+The private film cache uses separate keys for the render settings,
+source, calibration, color, camera curves, backend and package versions.
+A clip is published only after checking packet timing and format.
+A changed or damaged file is regenerated. Empty the export list and
+use a new revision to return to the previous renderer. A completed
+revision keeps its existing film.
+
 ## Licence
 
 SisuCutAI is released under the [MIT License](LICENSE). See [third-party components and licences](THIRD_PARTY.md) for separate terms. The linked film has its own rights.
